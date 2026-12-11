@@ -1,0 +1,83 @@
+"use server";
+
+import bcrypt from "bcryptjs";
+import { revalidatePath } from "next/cache";
+import { requireUser, signOut } from "@/auth";
+import { db } from "@/lib/db";
+import { changePasswordSchema, profileSchema } from "@/lib/validators";
+import { run, UserError } from "../action-utils";
+import { getOwnedSharedProjects } from "../queries";
+import { z } from "zod";
+
+export async function updateProfile(input: unknown) {
+  return run(async () => {
+    const user = await requireUser();
+    const data = profileSchema.parse(input);
+    if (data.email !== user.email && (await db.user.findUnique({ where: { email: data.email } })))
+      throw new UserError("이미 사용 중인 이메일입니다.");
+    await db.user.update({ where: { id: user.id }, data });
+    revalidatePath("/", "layout");
+  });
+}
+
+export async function changePassword(input: unknown) {
+  return run(async () => {
+    const user = await requireUser();
+    const { currentPassword, newPassword } = changePasswordSchema.parse(input);
+    const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    if (!(await bcrypt.compare(currentPassword, u.passwordHash))) throw new UserError("현재 비밀번호가 올바르지 않습니다.");
+    await db.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(newPassword, 10) } });
+  });
+}
+
+const withdrawSchema = z.object({
+  password: z.string().min(1, "비밀번호를 입력하세요."),
+  /** 다른 멤버가 있는 소유 프로젝트 처리: projectId -> 새 소유자 userId 또는 "DELETE" */
+  decisions: z.record(z.string(), z.string()),
+});
+
+export async function deleteAccount(input: unknown) {
+  const res = await run(async () => {
+    const user = await requireUser();
+    const { password, decisions } = withdrawSchema.parse(input);
+    const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    if (!(await bcrypt.compare(password, u.passwordHash))) throw new UserError("비밀번호가 올바르지 않습니다.");
+
+    const shared = await getOwnedSharedProjects(user.id);
+    await db.$transaction(async (tx) => {
+      for (const p of shared) {
+        const decision = decisions[p.id];
+        if (!decision) throw new UserError(`'${p.name}' 프로젝트의 처리 방법을 선택하세요.`);
+        if (decision === "DELETE") {
+          await tx.project.delete({ where: { id: p.id } });
+          continue;
+        }
+        if (!p.members.some((m) => m.user.id === decision)) throw new UserError("잘못된 소유자 선택입니다.");
+        await tx.projectMember.update({
+          where: { projectId_userId: { projectId: p.id, userId: decision } },
+          data: { role: "OWNER" },
+        });
+        await tx.project.update({ where: { id: p.id }, data: { ownerId: decision } });
+        // 탈퇴자가 만든 일정/메모가 사라지지 않도록 소유자를 새 소유자로 이관
+        await tx.event.updateMany({ where: { projectId: p.id, ownerId: user.id }, data: { ownerId: decision } });
+        await tx.memo.updateMany({ where: { projectId: p.id, ownerId: user.id }, data: { ownerId: decision } });
+        await tx.todo.updateMany({ where: { projectId: p.id, createdById: user.id }, data: { createdById: decision } });
+      }
+      // 멤버로만 참여한 공유 프로젝트의 내 작성물도 프로젝트 소유자에게 이관 (팀 자료 보존)
+      const memberships = await tx.projectMember.findMany({
+        where: { userId: user.id, role: { not: "OWNER" } },
+        select: { projectId: true, project: { select: { ownerId: true } } },
+      });
+      for (const m of memberships) {
+        const to = m.project.ownerId;
+        await tx.event.updateMany({ where: { projectId: m.projectId, ownerId: user.id }, data: { ownerId: to } });
+        await tx.memo.updateMany({ where: { projectId: m.projectId, ownerId: user.id }, data: { ownerId: to } });
+        await tx.todo.updateMany({ where: { projectId: m.projectId, createdById: user.id }, data: { createdById: to } });
+      }
+      await tx.user.delete({ where: { id: user.id } }); // 개인 프로젝트·개인 자료는 cascade 삭제
+    });
+  });
+  if (!res.ok) return res;
+  await signOut({ redirectTo: "/login?withdrawn=1" });
+  return res;
+}

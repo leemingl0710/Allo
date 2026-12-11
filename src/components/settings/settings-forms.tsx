@@ -1,0 +1,137 @@
+"use client";
+
+import { useState } from "react";
+import { changePassword, deleteAccount, updateProfile } from "@/server/actions/profile";
+import { Button, Card, Field, Input, Select } from "@/components/ui";
+import { handleResult } from "@/components/toast";
+import { ROLE_LABEL, type Role } from "@/lib/permissions";
+
+export function ProfileForm({ user }: { user: { name: string; email: string } }) {
+  const [name, setName] = useState(user.name);
+  const [email, setEmail] = useState(user.email);
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        handleResult(await updateProfile({ name, email }), "개인정보를 수정했습니다.");
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="이름">
+          <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} />
+        </Field>
+        <Field label="이메일 (로그인 ID)">
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+        </Field>
+      </div>
+      <Button type="submit">저장</Button>
+    </form>
+  );
+}
+
+export function PasswordForm() {
+  const [cur, setCur] = useState("");
+  const [next, setNext] = useState("");
+  const [confirmPw, setConfirmPw] = useState("");
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (next !== confirmPw) return handleResult({ ok: false, error: "새 비밀번호가 서로 다릅니다." });
+        if (handleResult(await changePassword({ currentPassword: cur, newPassword: next }), "비밀번호를 변경했습니다.")) {
+          setCur("");
+          setNext("");
+          setConfirmPw("");
+        }
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="현재 비밀번호">
+          <Input type="password" value={cur} onChange={(e) => setCur(e.target.value)} required autoComplete="current-password" />
+        </Field>
+        <Field label="새 비밀번호 (8자 이상)">
+          <Input type="password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} autoComplete="new-password" />
+        </Field>
+        <Field label="새 비밀번호 확인">
+          <Input type="password" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} required minLength={8} autoComplete="new-password" />
+        </Field>
+      </div>
+      <Button type="submit">비밀번호 변경</Button>
+    </form>
+  );
+}
+
+type Shared = { id: string; name: string; members: { role: Role; user: { id: string; name: string; email: string } }[] };
+
+export function WithdrawForm({ shared }: { shared: Shared[] }) {
+  const [password, setPassword] = useState("");
+  const [agree, setAgree] = useState(false);
+  const [decisions, setDecisions] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      shared.map((p) => {
+        // 관리자 → 편집자 → 뷰어 순으로 기본 추천
+        const order: Role[] = ["ADMIN", "EDITOR", "VIEWER"];
+        const best = [...p.members].sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role))[0];
+        return [p.id, best?.user.id ?? "DELETE"];
+      }),
+    ),
+  );
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <Card className="border-red-200 p-5">
+      <h2 className="text-sm font-semibold text-red-700">회원 탈퇴</h2>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
+        <li>개인 일정·할 일·메모와 혼자 쓰던 프로젝트는 즉시 삭제되며 복구할 수 없습니다.</li>
+        <li>공유 프로젝트에 작성한 일정·할 일·메모는 팀 자료로 남고, 작성자가 프로젝트 소유자로 바뀝니다.</li>
+      </ul>
+      <form
+        className="mt-4 space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!confirm("정말 탈퇴할까요? 이 작업은 되돌릴 수 없습니다.")) return;
+          setBusy(true);
+          const res = await deleteAccount({ password, decisions });
+          setBusy(false);
+          handleResult(res);
+        }}
+      >
+        {shared.length > 0 && (
+          <div className="space-y-2 rounded-lg bg-red-50 p-3">
+            <p className="text-sm font-medium">내가 소유한 공유 프로젝트 처리</p>
+            {shared.map((p) => (
+              <div key={p.id} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="min-w-32 flex-1 font-medium">{p.name}</span>
+                <Select
+                  className="w-auto"
+                  value={decisions[p.id]}
+                  onChange={(e) => setDecisions((d) => ({ ...d, [p.id]: e.target.value }))}
+                  aria-label={`${p.name} 처리`}
+                >
+                  {p.members.map((m) => (
+                    <option key={m.user.id} value={m.user.id}>
+                      {m.user.name}({ROLE_LABEL[m.role]})에게 소유권 이전
+                    </option>
+                  ))}
+                  <option value="DELETE">프로젝트 삭제 (팀원 자료도 삭제)</option>
+                </Select>
+              </div>
+            ))}
+          </div>
+        )}
+        <Field label="비밀번호 확인">
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required className="max-w-xs" autoComplete="current-password" />
+        </Field>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="size-4 accent-red-600" />
+          위 내용을 확인했으며 탈퇴에 동의합니다.
+        </label>
+        <Button type="submit" variant="danger" disabled={!agree || busy}>
+          탈퇴하기
+        </Button>
+      </form>
+    </Card>
+  );
+}

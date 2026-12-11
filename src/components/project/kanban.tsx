@@ -1,0 +1,105 @@
+"use client";
+
+import clsx from "clsx";
+import { Plus } from "lucide-react";
+import { useState } from "react";
+import { setEventStatus } from "@/server/actions/events";
+import { Badge, ColorDot } from "@/components/ui";
+import { handleResult } from "@/components/toast";
+import { STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
+import { dday, displayEnd, formatRange } from "@/lib/dates";
+import { describeRrule } from "@/lib/recurrence";
+import { EventDialog, type EventDialogState } from "@/components/event/event-dialog";
+import type { EventDTO, ProjectOption } from "@/components/event/types";
+
+type Item = EventDTO & { assignee: { name: string } | null };
+
+/** 상태별 칸반: 카드를 끌어서 상태 변경 */
+export function Kanban({ events, projects, projectId, canEdit }: { events: Item[]; projects: ProjectOption[]; projectId: string; canEdit: boolean }) {
+  const [dialog, setDialog] = useState<EventDialogState | null>(null);
+  const [dragOver, setDragOver] = useState<Status | null>(null);
+
+  async function drop(status: Status, id: string) {
+    setDragOver(null);
+    const ev = events.find((e) => e.id === id);
+    if (!ev || ev.status === status) return;
+    handleResult(await setEventStatus(id, status), `'${STATUS_META[status].label}'(으)로 변경했습니다.`);
+  }
+
+  return (
+    <>
+      <div className="grid gap-3 md:grid-cols-4">
+        {STATUS_ORDER.map((s) => {
+          const items = events.filter((e) => e.status === s);
+          return (
+            <section
+              key={s}
+              aria-label={`${STATUS_META[s].label} 열`}
+              onDragOver={(e) => {
+                if (!canEdit) return;
+                e.preventDefault();
+                setDragOver(s);
+              }}
+              onDragLeave={() => setDragOver(null)}
+              onDrop={(e) => drop(s, e.dataTransfer.getData("text/plain"))}
+              className={clsx("min-h-40 rounded-xl bg-slate-100/70 p-2 transition", dragOver === s && "ring-2 ring-brand-500")}
+            >
+              <div className="mb-2 flex items-center gap-2 px-1">
+                <ColorDot color={STATUS_META[s].color} />
+                <span className="text-sm font-semibold">{STATUS_META[s].label}</span>
+                <span className="text-xs text-slate-400">{items.length}</span>
+                {canEdit && s === "TODO" && (
+                  <button
+                    className="ml-auto rounded p-0.5 text-slate-400 hover:bg-white"
+                    onClick={() => setDialog({ mode: "create", defaults: { projectId } })}
+                    aria-label="일정 추가"
+                  >
+                    <Plus size={15} />
+                  </button>
+                )}
+              </div>
+              <div className="space-y-2">
+                {items.map((e) => (
+                  <div
+                    key={e.id}
+                    draggable={canEdit}
+                    onDragStart={(ev) => ev.dataTransfer.setData("text/plain", e.id)}
+                    onClick={() => setDialog({ mode: "edit", event: e, readOnly: !canEdit })}
+                    className="cursor-pointer rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-sm hover:border-slate-300"
+                  >
+                    <p className="font-medium">{e.title}</p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {e.rrule ? `↻ ${describeRrule(e.rrule)}` : formatRange(e)}
+                    </p>
+                    <div className="mt-2 flex items-center gap-2 text-xs">
+                      {!e.rrule && s !== "DONE" && (
+                        <Badge className={displayEnd(e) < new Date() ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600"}>
+                          마감 {dday(displayEnd(e))}
+                        </Badge>
+                      )}
+                      {e.assignee && <span className="text-slate-500">@{e.assignee.name}</span>}
+                    </div>
+                    {canEdit && (
+                      <select
+                        value={e.status}
+                        onClick={(ev) => ev.stopPropagation()}
+                        onChange={async (ev) => drop(ev.target.value as Status, e.id)}
+                        className="mt-2 w-full rounded border border-slate-200 px-1 py-0.5 text-xs md:hidden"
+                        aria-label="상태 변경"
+                      >
+                        {STATUS_ORDER.map((x) => (
+                          <option key={x} value={x}>{STATUS_META[x].label}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+      <EventDialog state={dialog} onClose={() => setDialog(null)} projects={projects} />
+    </>
+  );
+}

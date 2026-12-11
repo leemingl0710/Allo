@@ -1,0 +1,221 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [pg_trgm]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  ownedProjects     Project[]          @relation("ProjectOwner")
+  memberships       ProjectMember[]
+  sentInvites       ProjectInvite[]    @relation("Inviter")
+  receivedInvites   ProjectInvite[]    @relation("Invitee")
+  events            Event[]            @relation("EventOwner")
+  assignedEvents    Event[]            @relation("EventAssignee")
+  todos             Todo[]             @relation("TodoCreator")
+  assignedTodos     Todo[]             @relation("TodoAssignee")
+  memos             Memo[]
+  notifications     Notification[]
+  pushSubscriptions PushSubscription[]
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  EDITOR
+  VIEWER
+}
+
+model Project {
+  id          String   @id @default(cuid())
+  name        String
+  description String   @default("")
+  color       String   @default("#6366f1")
+  ownerId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner   User            @relation("ProjectOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members ProjectMember[]
+  invites ProjectInvite[]
+  events  Event[]
+  todos   Todo[]
+  memos   Memo[]
+
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "project_name_trgm")
+}
+
+model ProjectMember {
+  projectId String
+  userId    String
+  role      Role     @default(EDITOR)
+  joinedAt  DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([projectId, userId])
+  @@index([userId])
+}
+
+enum InviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+model ProjectInvite {
+  id        String       @id @default(cuid())
+  projectId String
+  inviterId String
+  inviteeId String
+  role      Role         @default(EDITOR)
+  status    InviteStatus @default(PENDING)
+  createdAt DateTime     @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  inviter User    @relation("Inviter", fields: [inviterId], references: [id], onDelete: Cascade)
+  invitee User    @relation("Invitee", fields: [inviteeId], references: [id], onDelete: Cascade)
+
+  @@index([inviteeId, status])
+}
+
+/// 시작 전 / 진행 중 / QA / 완료
+enum EventStatus {
+  TODO
+  IN_PROGRESS
+  QA
+  DONE
+}
+
+model Event {
+  id                  String      @id @default(cuid())
+  title               String
+  description         String      @default("")
+  start               DateTime
+  end                 DateTime
+  allDay              Boolean     @default(false)
+  status              EventStatus @default(TODO)
+  /// RFC 5545 RRULE (예: FREQ=WEEKLY;BYDAY=MO,WE). null이면 단일 일정
+  rrule               String?
+  /// 반복 일정에서 제외된 회차의 시작 시각
+  exdates             DateTime[]
+  remindMinutesBefore Int?
+  projectId           String?
+  ownerId             String
+  assigneeId          String?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+
+  project  Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  owner    User     @relation("EventOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  assignee User?    @relation("EventAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  todos    Todo[]
+  memos    Memo[]
+
+  @@index([projectId])
+  @@index([ownerId])
+  @@index([start])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "event_title_trgm")
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model Todo {
+  id          String    @id @default(cuid())
+  title       String
+  done        Boolean   @default(false)
+  doneAt      DateTime?
+  dueDate     DateTime?
+  priority    Priority  @default(MEDIUM)
+  order       Int       @default(0)
+  projectId   String?
+  eventId     String?
+  assigneeId  String?
+  createdById String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  event     Event?   @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  assignee  User?    @relation("TodoAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdBy User     @relation("TodoCreator", fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@index([createdById])
+  @@index([dueDate])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "todo_title_trgm")
+}
+
+enum MemoKind {
+  NOTE
+  WORKLOG
+  RETRO
+  LINK
+}
+
+model Memo {
+  id        String   @id @default(cuid())
+  title     String
+  content   String   @default("")
+  kind      MemoKind @default(NOTE)
+  pinned    Boolean  @default(false)
+  ownerId   String
+  projectId String?
+  eventId   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner   User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  event   Event?   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@index([projectId])
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "memo_title_trgm")
+  @@index([content(ops: raw("gin_trgm_ops"))], type: Gin, map: "memo_content_trgm")
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  body      String    @default("")
+  link      String?
+  /// 같은 알림이 두 번 생성되지 않도록 하는 키 (예: event:<id>:<회차시각>)
+  dedupKey  String?   @unique
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}

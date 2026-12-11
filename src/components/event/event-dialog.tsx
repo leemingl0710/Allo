@@ -1,0 +1,256 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { createEvent, deleteEvent, updateEvent } from "@/server/actions/events";
+import { getEventMemos, getProjectMembersForForm } from "@/server/actions/reads";
+import { createMemo } from "@/server/actions/memos";
+import { Button, Field, Input, Modal, Select, Textarea, Badge } from "@/components/ui";
+import { handleResult } from "@/components/toast";
+import { MEMO_KIND_META, REMIND_OPTIONS, STATUS_META, STATUS_ORDER } from "@/lib/constants";
+import { addDays, formatDateTime, fromLocalInput, startOfAppDay, toLocalInput } from "@/lib/dates";
+import { buildRrule, describeRrule, parseRrule } from "@/lib/recurrence";
+import { RepeatEditor, type RepeatValue } from "./repeat-editor";
+import type { EventDTO, ProjectOption } from "./types";
+
+export type EventDialogState =
+  | { mode: "create"; defaults?: Partial<Pick<EventDTO, "start" | "end" | "allDay" | "projectId" | "rrule">> }
+  | { mode: "edit"; event: EventDTO; occurrenceStart?: string; readOnly?: boolean };
+
+export function EventDialog({
+  state,
+  onClose,
+  projects,
+  routine,
+}: {
+  state: EventDialogState | null;
+  onClose: () => void;
+  projects: ProjectOption[];
+  /** 루틴 화면에서 열면 반복 설정을 기본으로 */
+  routine?: boolean;
+}) {
+  const title = !state ? "" : state.mode === "create" ? (routine ? "새 루틴" : "새 일정") : state.readOnly ? "일정 보기" : "일정 수정";
+  return (
+    <Modal open={!!state} onClose={onClose} title={title} wide>
+      {state && <EventForm key={JSON.stringify(state)} state={state} onClose={onClose} projects={projects} routine={routine} />}
+    </Modal>
+  );
+}
+
+function defaultRange() {
+  const now = new Date();
+  const s = new Date(Math.ceil(now.getTime() / 3_600_000) * 3_600_000);
+  return { start: s.toISOString(), end: new Date(s.getTime() + 3_600_000).toISOString() };
+}
+
+function EventForm({
+  state,
+  onClose,
+  projects,
+  routine,
+}: {
+  state: EventDialogState;
+  onClose: () => void;
+  projects: ProjectOption[];
+  routine?: boolean;
+}) {
+  const ev = state.mode === "edit" ? state.event : null;
+  const readOnly = state.mode === "edit" && !!state.readOnly;
+  const init = ev ?? { ...defaultRange(), allDay: false, projectId: null, rrule: null, ...(state.mode === "create" ? state.defaults : {}) };
+
+  const [title, setTitle] = useState(ev?.title ?? "");
+  const [description, setDescription] = useState(ev?.description ?? "");
+  const [allDay, setAllDay] = useState(init.allDay ?? false);
+  const [start, setStart] = useState(toLocalInput(init.start!, init.allDay));
+  // 종일 일정의 end는 "다음날 0시(배타)"로 저장 → 입력에는 마지막 날을 보여준다
+  const [end, setEnd] = useState(
+    init.allDay ? toLocalInput(addDays(new Date(init.end!), -1), true) : toLocalInput(init.end!, false),
+  );
+  const [status, setStatus] = useState<EventDTO["status"]>(ev?.status ?? "TODO");
+  const [projectId, setProjectId] = useState(init.projectId ?? "");
+  const [assigneeId, setAssigneeId] = useState(ev?.assigneeId ?? "");
+  const [remind, setRemind] = useState(ev?.remindMinutesBefore?.toString() ?? (routine ? "10" : ""));
+  const [repeat, setRepeat] = useState<RepeatValue>(
+    init.rrule ? parseRrule(init.rrule) : routine ? { freq: "WEEKLY", interval: 1, weekdays: [], until: null } : null,
+  );
+  const [members, setMembers] = useState<{ id: string; name: string }[]>([]);
+  const [memos, setMemos] = useState<{ id: string; title: string; kind: keyof typeof MEMO_KIND_META }[]>([]);
+  const [newMemo, setNewMemo] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!projectId) return setMembers([]);
+    getProjectMembersForForm(projectId).then(setMembers).catch(() => setMembers([]));
+  }, [projectId]);
+
+  useEffect(() => {
+    if (ev) getEventMemos(ev.id).then(setMemos).catch(() => {});
+  }, [ev]);
+
+  function toggleAllDay(v: boolean) {
+    setAllDay(v);
+    setStart((s) => (v ? s.slice(0, 10) : `${s.slice(0, 10)}T09:00`));
+    setEnd((s) => (v ? s.slice(0, 10) : `${s.slice(0, 10)}T10:00`));
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const s = fromLocalInput(start);
+    const en = allDay ? addDays(startOfAppDay(fromLocalInput(end)), 1) : fromLocalInput(end);
+    const input = {
+      title,
+      description,
+      start: s.toISOString(),
+      end: en.toISOString(),
+      allDay,
+      status,
+      rrule: repeat ? buildRrule(repeat) : null,
+      remindMinutesBefore: remind === "" ? null : Number(remind),
+      projectId: projectId || null,
+      assigneeId: assigneeId || null,
+    };
+    setBusy(true);
+    const res = ev ? await updateEvent(ev.id, input) : await createEvent(input);
+    setBusy(false);
+    if (handleResult(res, ev ? "저장했습니다." : "추가했습니다.")) onClose();
+  }
+
+  async function remove(onlyOccurrence: boolean) {
+    if (!ev) return;
+    const msg = onlyOccurrence ? "이 회차만 삭제할까요?" : ev.rrule ? "반복 일정 전체를 삭제할까요?" : "이 일정을 삭제할까요?";
+    if (!confirm(msg)) return;
+    const occ = state.mode === "edit" ? state.occurrenceStart : undefined;
+    if (handleResult(await deleteEvent(ev.id, onlyOccurrence ? occ : undefined), "삭제했습니다.")) onClose();
+  }
+
+  async function addMemo() {
+    if (!ev || !newMemo.trim()) return;
+    const res = await createMemo({ title: newMemo.trim(), kind: "WORKLOG", eventId: ev.id, projectId: ev.projectId });
+    if (handleResult(res, "메모를 추가했습니다.")) {
+      setNewMemo("");
+      setMemos(await getEventMemos(ev.id));
+    }
+  }
+
+  const editableProjects = projects.filter((p) => p.role !== "VIEWER" || p.id === projectId);
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <fieldset disabled={readOnly} className="space-y-4">
+        <Field label="제목">
+          <Input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} autoFocus />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="프로젝트">
+            <Select value={projectId} onChange={(e) => { setProjectId(e.target.value); setAssigneeId(""); }}>
+              <option value="">개인 일정</option>
+              {editableProjects.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="상태">
+            <Select value={status} onChange={(e) => setStatus(e.target.value as EventDTO["status"])}>
+              {STATUS_ORDER.map((s) => (
+                <option key={s} value={s}>{STATUS_META[s].label}</option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={allDay} onChange={(e) => toggleAllDay(e.target.checked)} className="size-4 accent-brand-600" />
+          종일
+        </label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="시작">
+            <Input type={allDay ? "date" : "datetime-local"} value={start} onChange={(e) => setStart(e.target.value)} required />
+          </Field>
+          <Field label={allDay ? "종료일" : "종료(마감)"}>
+            <Input type={allDay ? "date" : "datetime-local"} value={end} onChange={(e) => setEnd(e.target.value)} required />
+          </Field>
+        </div>
+        <Field label="반복">
+          <RepeatEditor value={repeat} onChange={setRepeat} />
+        </Field>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="알림">
+            <Select value={remind} onChange={(e) => setRemind(e.target.value)}>
+              {REMIND_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </Select>
+          </Field>
+          {projectId && (
+            <Field label="담당자">
+              <Select value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+                <option value="">없음</option>
+                {members.map((m) => (
+                  <option key={m.id} value={m.id}>{m.name}</option>
+                ))}
+              </Select>
+            </Field>
+          )}
+        </div>
+        <Field label="설명">
+          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} />
+        </Field>
+      </fieldset>
+
+      {ev && (
+        <div className="space-y-2 rounded-lg bg-slate-50 p-3">
+          <p className="text-xs font-semibold text-slate-500">연결된 메모</p>
+          {memos.length === 0 && <p className="text-xs text-slate-400">아직 없습니다.</p>}
+          <ul className="space-y-1">
+            {memos.map((m) => (
+              <li key={m.id} className="flex items-center gap-2 text-sm">
+                <Badge className={MEMO_KIND_META[m.kind].cls}>{MEMO_KIND_META[m.kind].label}</Badge>
+                <Link href={`/memos?open=${m.id}`} className="truncate hover:underline">{m.title}</Link>
+              </li>
+            ))}
+          </ul>
+          {!readOnly && (
+            <div className="flex gap-2">
+              <Input
+                value={newMemo}
+                onChange={(e) => setNewMemo(e.target.value)}
+                placeholder="작업 노트 빠르게 추가"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addMemo();
+                  }
+                }}
+              />
+              <Button type="button" variant="secondary" onClick={addMemo}>추가</Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {ev?.rrule && (
+        <p className="text-xs text-slate-500">
+          반복: {describeRrule(ev.rrule)}
+          {state.mode === "edit" && state.occurrenceStart && ` · 이 회차: ${formatDateTime(state.occurrenceStart)}`}
+          {" "}— 수정 내용은 반복 일정 전체에 적용됩니다.
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-2">
+          {ev && !readOnly && ev.rrule && state.mode === "edit" && state.occurrenceStart && (
+            <Button type="button" variant="secondary" onClick={() => remove(true)}>이 회차만 삭제</Button>
+          )}
+          {ev && !readOnly && (
+            <Button type="button" variant="ghost" className="text-red-600 hover:bg-red-50" onClick={() => remove(false)}>
+              {ev.rrule ? "전체 삭제" : "삭제"}
+            </Button>
+          )}
+        </div>
+        <div className="flex gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>{readOnly ? "닫기" : "취소"}</Button>
+          {!readOnly && <Button type="submit" disabled={busy}>{ev ? "저장" : "추가"}</Button>}
+        </div>
+      </div>
+    </form>
+  );
+}

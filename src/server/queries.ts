@@ -1,0 +1,210 @@
+import "server-only";
+import { db } from "@/lib/db";
+import { accessibleProjectIds, getRole } from "@/lib/authz";
+import { expandEvents } from "@/lib/recurrence";
+import { addDays, startOfAppDay } from "@/lib/dates";
+import type { EventStatus, MemoKind, Prisma } from "@prisma/client";
+
+export async function getSidebarProjects(userId: string) {
+  const rows = await db.projectMember.findMany({
+    where: { userId },
+    select: {
+      role: true,
+      project: { select: { id: true, name: true, color: true, _count: { select: { members: true } } } },
+    },
+    orderBy: { project: { createdAt: "asc" } },
+  });
+  return rows.map((r) => ({ ...r.project, role: r.role, memberCount: r.project._count.members }));
+}
+
+export async function getUnreadCount(userId: string) {
+  return db.notification.count({ where: { userId, readAt: null } });
+}
+
+const eventInclude = {
+  project: { select: { id: true, name: true, color: true } },
+  assignee: { select: { id: true, name: true } },
+} satisfies Prisma.EventInclude;
+
+export type CalendarFilter = {
+  start: Date;
+  end: Date;
+  projectIds?: string[]; // 비어 있으면 전체
+  statuses?: EventStatus[];
+  personal?: boolean; // 개인 일정 포함 여부 (기본 true)
+  routines?: boolean; // 반복 일정 포함 여부 (기본 true)
+};
+
+export async function getCalendarEvents(userId: string, f: CalendarFilter) {
+  const accessible = await accessibleProjectIds(userId);
+  const projectIds = f.projectIds?.length ? f.projectIds.filter((id) => accessible.includes(id)) : accessible;
+  const scope: Prisma.EventWhereInput[] = [{ projectId: { in: projectIds } }];
+  if (f.personal !== false && !f.projectIds?.length) scope.push({ projectId: null, ownerId: userId });
+  const events = await db.event.findMany({
+    where: {
+      AND: [
+        { OR: scope },
+        f.statuses?.length ? { status: { in: f.statuses } } : {},
+        f.routines === false ? { rrule: null } : {},
+        // 반복 일정은 일단 모두 가져와서 펼친다 (시작이 범위 끝 이전인 것만)
+        { OR: [{ rrule: { not: null }, start: { lt: f.end } }, { rrule: null, start: { lt: f.end }, end: { gte: f.start } }] },
+      ],
+    },
+    include: eventInclude,
+  });
+  return expandEvents(events, f.start, f.end);
+}
+
+export async function getProjectDetail(userId: string, projectId: string) {
+  const role = await getRole(userId, projectId);
+  if (!role) return null;
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    include: {
+      members: {
+        include: { user: { select: { id: true, name: true, email: true } } },
+        orderBy: { joinedAt: "asc" },
+      },
+      invites: {
+        where: { status: "PENDING" },
+        include: { invitee: { select: { name: true, email: true } } },
+        orderBy: { createdAt: "desc" },
+      },
+      events: { include: eventInclude, orderBy: { start: "asc" } },
+      todos: {
+        include: { assignee: { select: { id: true, name: true } }, event: { select: { id: true, title: true } } },
+        orderBy: [{ done: "asc" }, { order: "asc" }],
+      },
+    },
+  });
+  if (!project) return null;
+  const todoDone = project.todos.filter((t) => t.done).length;
+  const statusCount = { TODO: 0, IN_PROGRESS: 0, QA: 0, DONE: 0 } as Record<EventStatus, number>;
+  for (const e of project.events) statusCount[e.status]++;
+  const eventsDone = statusCount.DONE;
+  const totalItems = project.todos.length + project.events.length;
+  const progress = totalItems ? Math.round(((todoDone + eventsDone) / totalItems) * 100) : 0;
+  return {
+    project,
+    role,
+    stats: {
+      progress,
+      todoDone,
+      todoTotal: project.todos.length,
+      statusCount,
+      eventTotal: project.events.length,
+    },
+  };
+}
+
+export async function getMemos(
+  userId: string,
+  opts: { q?: string; kind?: MemoKind; projectId?: string; eventId?: string; link?: "standalone" | "linked" } = {},
+) {
+  const projectIds = await accessibleProjectIds(userId);
+  const and: Prisma.MemoWhereInput[] = [
+    { OR: [{ projectId: null, ownerId: userId }, { projectId: { in: projectIds } }] },
+  ];
+  if (opts.q) {
+    and.push({
+      OR: [
+        { title: { contains: opts.q, mode: "insensitive" } },
+        { content: { contains: opts.q, mode: "insensitive" } },
+      ],
+    });
+  }
+  if (opts.kind) and.push({ kind: opts.kind });
+  if (opts.projectId) and.push({ projectId: opts.projectId });
+  if (opts.eventId) and.push({ eventId: opts.eventId });
+  if (opts.link === "standalone") and.push({ projectId: null, eventId: null });
+  if (opts.link === "linked") and.push({ OR: [{ projectId: { not: null } }, { eventId: { not: null } }] });
+  return db.memo.findMany({
+    where: { AND: and },
+    include: {
+      project: { select: { id: true, name: true, color: true } },
+      event: { select: { id: true, title: true } },
+      owner: { select: { id: true, name: true } },
+    },
+    orderBy: [{ pinned: "desc" }, { updatedAt: "desc" }],
+    take: 300,
+  });
+}
+
+/** 메모/Todo 폼에서 연결할 일정 목록 */
+export async function getLinkableEvents(userId: string) {
+  const projectIds = await accessibleProjectIds(userId);
+  return db.event.findMany({
+    where: { OR: [{ projectId: null, ownerId: userId }, { projectId: { in: projectIds } }] },
+    select: { id: true, title: true, projectId: true, start: true },
+    orderBy: { start: "desc" },
+    take: 300,
+  });
+}
+
+/** 오늘 할 일 / 마감 임박 */
+export async function getTodayData(userId: string, now = new Date()) {
+  const today = startOfAppDay(now);
+  const tomorrow = addDays(today, 1);
+  const soonEnd = addDays(today, 4); // 오늘 포함 3일 뒤까지
+  const projectIds = await accessibleProjectIds(userId);
+  const todoScope: Prisma.TodoWhereInput = {
+    OR: [{ projectId: null, createdById: userId }, { projectId: { in: projectIds } }],
+  };
+  // 공유 프로젝트에서는 나에게 배정됐거나 미배정인 것만
+  const mine: Prisma.TodoWhereInput = { OR: [{ projectId: null }, { assigneeId: userId }, { assigneeId: null }] };
+
+  const [todos, todayEvents, deadlineEvents] = await Promise.all([
+    db.todo.findMany({
+      where: { AND: [todoScope, mine, { done: false, dueDate: { lt: soonEnd } }] },
+      include: { project: { select: { id: true, name: true, color: true } } },
+      orderBy: [{ dueDate: "asc" }, { priority: "desc" }],
+    }),
+    getCalendarEvents(userId, { start: today, end: tomorrow }),
+    db.event.findMany({
+      where: {
+        AND: [
+          { OR: [{ projectId: null, ownerId: userId }, { projectId: { in: projectIds } }] },
+          { rrule: null, status: { not: "DONE" }, end: { gte: tomorrow, lt: soonEnd } },
+        ],
+      },
+      include: eventInclude,
+      orderBy: { end: "asc" },
+    }),
+  ]);
+
+  return {
+    overdue: todos.filter((t) => t.dueDate! < today),
+    dueToday: todos.filter((t) => t.dueDate! >= today && t.dueDate! < tomorrow),
+    dueSoon: todos.filter((t) => t.dueDate! >= tomorrow),
+    todayEvents,
+    deadlineEvents,
+  };
+}
+
+export async function getNotifications(userId: string) {
+  const [items, invites] = await Promise.all([
+    db.notification.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 100 }),
+    db.projectInvite.findMany({
+      where: { inviteeId: userId, status: "PENDING" },
+      include: { project: { select: { name: true, color: true } }, inviter: { select: { name: true } } },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
+  return { items, invites };
+}
+
+/** 탈퇴 전, 다른 멤버가 있는 내 소유 프로젝트 목록 */
+export async function getOwnedSharedProjects(userId: string) {
+  return db.project.findMany({
+    where: { ownerId: userId, members: { some: { userId: { not: userId } } } },
+    select: {
+      id: true,
+      name: true,
+      members: {
+        where: { userId: { not: userId } },
+        select: { role: true, user: { select: { id: true, name: true, email: true } } },
+        orderBy: { joinedAt: "asc" },
+      },
+    },
+  });
+}

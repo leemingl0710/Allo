@@ -1,0 +1,38 @@
+import NextAuth from "next-auth";
+import Credentials from "next-auth/providers/credentials";
+import bcrypt from "bcryptjs";
+import { redirect } from "next/navigation";
+import { authConfig } from "./auth.config";
+import { db } from "@/lib/db";
+import { loginSchema } from "@/lib/validators";
+
+export const { handlers, auth, signIn, signOut } = NextAuth({
+  ...authConfig,
+  providers: [
+    Credentials({
+      credentials: { email: {}, password: {} },
+      async authorize(raw) {
+        const parsed = loginSchema.safeParse(raw);
+        if (!parsed.success) return null;
+        const user = await db.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
+        if (!user) return null;
+        const ok = await bcrypt.compare(parsed.data.password, user.passwordHash);
+        if (!ok) return null;
+        return { id: user.id, email: user.email, name: user.name };
+      },
+    }),
+  ],
+});
+
+/** 로그인한 사용자(DB에 실제로 존재)를 반환. 없으면 로그인 페이지로. */
+export async function requireUser() {
+  const session = await auth();
+  const id = session?.user?.id;
+  if (!id) redirect("/login");
+  const user = await db.user.findUnique({
+    where: { id },
+    select: { id: true, email: true, name: true },
+  });
+  if (!user) redirect("/login");
+  return user;
+}

@@ -1,0 +1,98 @@
+import { z } from "zod";
+
+export const loginSchema = z.object({
+  email: z.string().trim().email("이메일 형식이 올바르지 않습니다."),
+  password: z.string().min(1, "비밀번호를 입력하세요."),
+});
+
+export const passwordSchema = z.string().min(8, "비밀번호는 8자 이상이어야 합니다.").max(100);
+
+export const signupSchema = z.object({
+  name: z.string().trim().min(1, "이름을 입력하세요.").max(50),
+  email: z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다."),
+  password: passwordSchema,
+});
+
+export const profileSchema = z.object({
+  name: z.string().trim().min(1, "이름을 입력하세요.").max(50),
+  email: z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다."),
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "현재 비밀번호를 입력하세요."),
+  newPassword: passwordSchema,
+});
+
+const optionalId = z
+  .string()
+  .optional()
+  .nullable()
+  .transform((v) => (v ? v : null));
+
+const optionalDate = z
+  .string()
+  .optional()
+  .nullable()
+  .transform((v) => (v ? new Date(v) : null))
+  .refine((d) => d === null || !isNaN(d.getTime()), "날짜 형식이 올바르지 않습니다.");
+
+export const projectSchema = z.object({
+  name: z.string().trim().min(1, "프로젝트 이름을 입력하세요.").max(80),
+  description: z.string().trim().max(2000).default(""),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .default("#6366f1"),
+});
+
+export const STATUSES = ["TODO", "IN_PROGRESS", "QA", "DONE"] as const;
+export const ROLES = ["OWNER", "ADMIN", "EDITOR", "VIEWER"] as const;
+
+export const eventSchema = z
+  .object({
+    title: z.string().trim().min(1, "제목을 입력하세요.").max(200),
+    description: z.string().trim().max(5000).default(""),
+    start: z.coerce.date(),
+    end: z.coerce.date(),
+    allDay: z.boolean().default(false),
+    status: z.enum(STATUSES).default("TODO"),
+    rrule: z
+      .string()
+      .trim()
+      .optional()
+      .nullable()
+      .transform((v) => (v ? v : null)),
+    remindMinutesBefore: z
+      .number()
+      .int()
+      .min(0)
+      .max(60 * 24 * 14)
+      .nullable()
+      .default(null),
+    projectId: optionalId,
+    assigneeId: optionalId,
+  })
+  .refine((e) => e.end >= e.start, { message: "종료가 시작보다 빠를 수 없습니다.", path: ["end"] });
+
+export const todoSchema = z.object({
+  title: z.string().trim().min(1, "할 일을 입력하세요.").max(300),
+  dueDate: optionalDate,
+  priority: z.enum(["LOW", "MEDIUM", "HIGH"]).default("MEDIUM"),
+  projectId: optionalId,
+  eventId: optionalId,
+  assigneeId: optionalId,
+});
+
+export const memoSchema = z.object({
+  title: z.string().trim().min(1, "제목을 입력하세요.").max(200),
+  content: z.string().max(50000).default(""),
+  kind: z.enum(["NOTE", "WORKLOG", "RETRO", "LINK"]).default("NOTE"),
+  pinned: z.boolean().default(false),
+  projectId: optionalId,
+  eventId: optionalId,
+});
+
+export const inviteSchema = z.object({
+  email: z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다."),
+  role: z.enum(["ADMIN", "EDITOR", "VIEWER"]).default("EDITOR"),
+});
