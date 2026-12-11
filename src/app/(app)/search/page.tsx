@@ -45,7 +45,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
             <Row key={p.id} href={`/projects/${p.id}`}>
               <ColorDot color={p.color} />
               <span className="font-medium"><Highlight text={p.name} q={q} /></span>
-              {p.description && <span className="truncate text-slate-400"><Highlight text={snippet(p.description, q)} q={q} /></span>}
+              {p.description && <span className="order-last w-full truncate text-xs text-slate-400 sm:order-none sm:w-auto sm:text-sm"><Highlight text={snippet(p.description, q)} q={q} /></span>}
             </Row>
           ))}
         </Group>
@@ -56,7 +56,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
             <Row key={e.id} href={e.projectId ? `/projects/${e.projectId}?tab=board` : "/calendar"}>
               <Badge className={STATUS_META[e.status].bg}>{STATUS_META[e.status].label}</Badge>
               <span className="font-medium"><Highlight text={e.title} q={q} /></span>
-              <span className="text-xs text-slate-400">{formatDateTime(e.start)}</span>
+              <span className="whitespace-nowrap text-xs text-slate-400">{formatDateTime(e.start)}</span>
               <ProjectTag project={e.project} />
             </Row>
           ))}
@@ -78,8 +78,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           {r.memos.map((m) => (
             <Row key={m.id} href={`/memos?open=${m.id}`}>
               <Badge className={MEMO_KIND_META[m.kind].cls}>{MEMO_KIND_META[m.kind].label}</Badge>
-              <span className="shrink-0 font-medium"><Highlight text={m.title} q={q} /></span>
-              <span className="truncate text-slate-400"><Highlight text={snippet(m.content, q)} q={q} /></span>
+              <span className="min-w-0 font-medium sm:shrink-0"><Highlight text={m.title} q={q} /></span>
+              <span className="order-last w-full truncate text-xs text-slate-400 sm:order-none sm:w-auto sm:text-sm"><Highlight text={snippet(m.content, q)} q={q} /></span>
               <ProjectTag project={m.project} />
             </Row>
           ))}
@@ -91,7 +91,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
 
 function ProjectTag({ project }: { project: { name: string; color: string } | null }) {
   return (
-    <span className="ml-auto flex shrink-0 items-center gap-1 text-xs text-slate-400">
+    <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-400">
       {project ? (
         <>
           <ColorDot color={project.color} className="size-2" /> {project.name}
@@ -117,7 +117,7 @@ function Group({ title, count, children }: { title: string; count: number; child
 function Row({ href, children }: { href: string; children: React.ReactNode }) {
   return (
     <li>
-      <Link href={href} className="flex min-w-0 items-center gap-2 px-4 py-2.5 text-sm hover:bg-slate-50">
+      <Link href={href} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm hover:bg-slate-50 sm:flex-nowrap sm:py-2.5">
         {children}
       </Link>
     </li>

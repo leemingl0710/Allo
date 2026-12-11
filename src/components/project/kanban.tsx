@@ -28,7 +28,8 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
 
   return (
     <>
-      <div className="grid gap-3 md:grid-cols-4">
+      <p className="mb-2 text-xs text-slate-400 md:hidden">← 옆으로 넘겨서 다른 상태를 볼 수 있어요. 카드의 상태는 아래 선택 상자로 바꿉니다.</p>
+      <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 md:mx-0 md:grid md:grid-cols-4 md:overflow-visible md:px-0">
         {STATUS_ORDER.map((s) => {
           const items = events.filter((e) => e.status === s);
           return (
@@ -42,7 +43,10 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
               }}
               onDragLeave={() => setDragOver(null)}
               onDrop={(e) => drop(s, e.dataTransfer.getData("text/plain"))}
-              className={clsx("min-h-40 rounded-xl bg-slate-100/70 p-2 transition", dragOver === s && "ring-2 ring-brand-500")}
+              className={clsx(
+                "min-h-40 w-[82%] shrink-0 snap-start rounded-xl bg-slate-100/70 p-2 transition sm:w-[45%] md:w-auto",
+                dragOver === s && "ring-2 ring-brand-500",
+              )}
             >
               <div className="mb-2 flex items-center gap-2 px-1">
                 <ColorDot color={STATUS_META[s].color} />

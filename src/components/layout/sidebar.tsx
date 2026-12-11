@@ -47,7 +47,7 @@ export function Sidebar({ user, projects, unread }: { user: { name: string; emai
       {open && <div className="fixed inset-0 z-40 bg-slate-900/30 md:hidden" onClick={() => setOpen(false)} />}
       <aside
         className={clsx(
-          "fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white transition-transform md:static md:translate-x-0",
+          "fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] shrink-0 md:w-64 flex-col border-r border-slate-200 bg-white transition-transform md:static md:translate-x-0",
           open ? "translate-x-0" : "-translate-x-full",
         )}
         onClick={(e) => (e.target as HTMLElement).closest("a") && setOpen(false)}
@@ -110,7 +110,7 @@ export function Sidebar({ user, projects, unread }: { user: { name: string; emai
               {p.role === "OWNER" && (
                 <button
                   onClick={() => remove(p)}
-                  className="absolute right-1.5 top-1/2 hidden -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 group-hover:block"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-300 hover:bg-red-50 hover:text-red-600 md:hidden md:group-hover:block md:text-slate-400"
                   aria-label={`${p.name} 삭제`}
                 >
                   <Trash2 size={14} />

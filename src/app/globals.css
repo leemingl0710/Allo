@@ -43,3 +43,43 @@ body {
 .fc-event {
   cursor: pointer;
 }
+
+/* 모바일 달력 */
+@media (max-width: 639px) {
+  .fc {
+    font-size: 0.72rem;
+  }
+  .fc .fc-toolbar.fc-header-toolbar {
+    margin-bottom: 0.5rem;
+  }
+  .fc .fc-toolbar.fc-footer-toolbar {
+    margin-top: 0.5rem;
+  }
+  .fc .fc-toolbar-title {
+    font-size: 1rem;
+  }
+  .fc .fc-button {
+    padding: 0.3rem 0.55rem;
+  }
+  .fc .fc-daygrid-day-number {
+    padding: 2px 4px;
+  }
+  .fc .fc-daygrid-event {
+    margin-top: 1px;
+  }
+  .fc .fc-daygrid-dot-event .fc-event-title {
+    font-weight: 500;
+  }
+  .fc .fc-daygrid-day-frame {
+    min-height: 4.2rem;
+  }
+}
+@media (max-width: 639px) {
+  /* 좁은 칸에서 제목이 더 보이도록 점 숨김 */
+  .fc .fc-daygrid-event-dot {
+    display: none;
+  }
+  .fc .fc-daygrid-dot-event {
+    padding: 0 1px;
+  }
+}

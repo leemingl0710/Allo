@@ -5,7 +5,7 @@ import { Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createMemo, deleteMemo, toggleMemoPin, updateMemo } from "@/server/actions/memos";
-import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, Textarea } from "@/components/ui";
+import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, Textarea, modalFooter } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { MEMO_KIND_META } from "@/lib/constants";
 import { formatDateTime } from "@/lib/dates";
@@ -74,10 +74,10 @@ export function MemoBoard({
   const rest = memos.filter((m) => !m.pinned);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 max-sm:pb-20">
       <div className="flex flex-wrap items-center gap-2">
         <form
-          className="relative min-w-56 flex-1"
+          className="relative min-w-0 flex-1 basis-full sm:basis-56"
           onSubmit={(e) => {
             e.preventDefault();
             setParam("q", q.trim());
@@ -88,19 +88,19 @@ export function MemoBoard({
         </form>
         {showFilters && (
           <>
-            <Select value={params.get("kind") ?? ""} onChange={(e) => setParam("kind", e.target.value)} className="w-auto" aria-label="종류">
-              <option value="">모든 종류</option>
+            <Select value={params.get("kind") ?? ""} onChange={(e) => setParam("kind", e.target.value)} className="w-[calc(33%-0.35rem)] sm:w-auto" aria-label="종류">
+              <option value="">종류 전체</option>
               {Object.entries(MEMO_KIND_META).map(([k, v]) => (
                 <option key={k} value={k}>{v.label}</option>
               ))}
             </Select>
-            <Select value={params.get("link") ?? ""} onChange={(e) => setParam("link", e.target.value)} className="w-auto" aria-label="연결">
-              <option value="">전체</option>
+            <Select value={params.get("link") ?? ""} onChange={(e) => setParam("link", e.target.value)} className="w-[calc(33%-0.35rem)] sm:w-auto" aria-label="연결">
+              <option value="">연결 전체</option>
               <option value="standalone">독립 메모</option>
               <option value="linked">프로젝트/일정 연결</option>
             </Select>
-            <Select value={params.get("project") ?? ""} onChange={(e) => setParam("project", e.target.value)} className="w-auto" aria-label="프로젝트">
-              <option value="">모든 프로젝트</option>
+            <Select value={params.get("project") ?? ""} onChange={(e) => setParam("project", e.target.value)} className="w-[calc(33%-0.35rem)] sm:w-auto" aria-label="프로젝트">
+              <option value="">프로젝트</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}</option>
               ))}
@@ -108,7 +108,7 @@ export function MemoBoard({
           </>
         )}
         {canCreate && (
-          <Button onClick={() => setEditing("new")}>
+          <Button onClick={() => setEditing("new")} className="max-sm:fixed max-sm:bottom-5 max-sm:right-5 max-sm:z-30 max-sm:h-12 max-sm:rounded-full max-sm:px-5 max-sm:shadow-lg">
             <Plus size={15} /> 새 메모
           </Button>
         )}
@@ -162,7 +162,7 @@ function Grid({ memos, onOpen }: { memos: MemoDTO[]; onOpen: (m: MemoDTO) => voi
                   e.stopPropagation();
                   handleResult(await toggleMemoPin(m.id, !m.pinned));
                 }}
-                className={clsx("rounded p-1 hover:bg-slate-100", m.pinned ? "text-brand-600" : "text-slate-300 opacity-0 group-hover:opacity-100")}
+                className={clsx("rounded p-1 hover:bg-slate-100", m.pinned ? "text-brand-600" : "text-slate-300 md:opacity-0 md:group-hover:opacity-100")}
                 aria-label={m.pinned ? "고정 해제" : "상단 고정"}
                 title={m.pinned ? "고정 해제" : "상단 고정"}
               >
@@ -300,7 +300,7 @@ function MemoEditor({
         </label>
       </fieldset>
       {memo && <p className="text-xs text-slate-400">작성자 {memo.owner.name} · 수정 {formatDateTime(memo.updatedAt)}</p>}
-      <div className="flex items-center justify-between">
+      <div className={modalFooter}>
         {memo && !readOnly ? (
           <Button
             type="button"

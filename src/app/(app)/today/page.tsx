@@ -41,16 +41,27 @@ export default async function TodayPage() {
     <div className="space-y-5">
       <div>
         <p className="text-sm text-slate-500">{formatFullDate(new Date())}</p>
-        <h1 className="text-xl font-bold">
+        <h1 className="text-lg font-bold sm:text-xl">
           {user.name}님, 오늘 할 일 {total}건
           {data.todayEvents.length > 0 && ` · 일정 ${data.todayEvents.length}건`}
         </h1>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Section icon={<CalendarClock size={16} />} title="오늘 일정">
-          <EventList items={todayItems} projects={projects} empty="오늘 일정이 없습니다." addLabel="일정" />
-        </Section>
+        <Card className="p-4 sm:p-5">
+          <EventList
+            items={todayItems}
+            projects={projects}
+            empty="오늘 일정이 없습니다."
+            addLabel="일정"
+            title={
+              <>
+                <CalendarClock size={16} /> 오늘 일정
+                <span className="text-xs font-normal text-slate-400">{todayItems.length}</span>
+              </>
+            }
+          />
+        </Card>
 
         <Section icon={<CheckSquare size={16} />} title="오늘 마감 할 일" count={data.dueToday.length}>
           <TodoList todos={data.dueToday.map(todo)} canEdit quickAdd={false} showProject />
@@ -94,7 +105,7 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <Card className={tone === "red" ? "border-red-200 p-5" : "p-5"}>
+    <Card className={tone === "red" ? "border-red-200 p-4 sm:p-5" : "p-4 sm:p-5"}>
       <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
         {icon} {title}
         {count !== undefined && <span className="text-xs font-normal text-slate-400">{count}</span>}

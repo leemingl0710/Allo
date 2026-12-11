@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createProject, updateProject } from "@/server/actions/projects";
-import { Button, Field, Input, Modal, Textarea } from "@/components/ui";
+import { Button, Field, Input, Modal, Textarea, modalFooter } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { PROJECT_COLORS } from "@/lib/constants";
 
@@ -64,7 +64,7 @@ function ProjectForm({ initial, onDone }: { initial?: Initial; onDone: () => voi
           ))}
         </div>
       </div>
-      <div className="flex justify-end gap-2">
+      <div className={clsx(modalFooter, "justify-end")}>
         <Button type="button" variant="secondary" onClick={onDone}>
           취소
         </Button>

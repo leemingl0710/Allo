@@ -26,6 +26,7 @@ export function EventList({
   empty,
   addLabel,
   routine,
+  title,
 }: {
   items: EventListItem[];
   projects: ProjectOption[];
@@ -33,15 +34,20 @@ export function EventList({
   empty: string;
   addLabel?: string;
   routine?: boolean;
+  /** 지정하면 제목 줄 오른쪽에 추가 버튼을 둔다 */
+  title?: React.ReactNode;
 }) {
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   return (
     <>
-      {addLabel && (
-        <div className="mb-3 flex justify-end">
-          <Button size="sm" onClick={() => setDialog({ mode: "create" })}>
-            <Plus size={14} /> {addLabel}
-          </Button>
+      {(title || addLabel) && (
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-semibold">{title}</h2>
+          {addLabel && (
+            <Button size="sm" onClick={() => setDialog({ mode: "create" })}>
+              <Plus size={14} /> {addLabel}
+            </Button>
+          )}
         </div>
       )}
       {items.length === 0 ? (
@@ -60,7 +66,7 @@ export function EventList({
                     setDialog({ mode: "edit", event: it.event, occurrenceStart: it.event.rrule ? it.occurrenceStart : undefined, readOnly: !it.canEdit })
                   }
                 >
-                  <span className="w-24 shrink-0 text-xs text-slate-500">
+                  <span className="w-[5.5rem] shrink-0 text-xs leading-snug text-slate-500 sm:w-24">
                     {mode === "time" &&
                       (multiDay ? (
                         <>

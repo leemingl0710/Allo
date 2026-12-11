@@ -20,7 +20,7 @@ export function ProjectHeaderActions({
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   return (
-    <div className="flex gap-2">
+    <div className="ml-auto flex gap-1 sm:gap-2">
       {canEditProject && (
         <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
           <Pencil size={14} /> 수정

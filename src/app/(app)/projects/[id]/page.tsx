@@ -52,10 +52,10 @@ export default async function ProjectPage({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-start gap-3">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
         <ColorDot color={project.color} className="mt-2 size-3.5" />
         <div className="min-w-0 flex-1">
-          <h1 className="text-xl font-bold">{project.name}</h1>
+          <h1 className="break-words text-lg font-bold sm:text-xl">{project.name}</h1>
           {project.description && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-500">{project.description}</p>}
         </div>
         <ProjectHeaderActions
@@ -65,7 +65,7 @@ export default async function ProjectPage({
         />
       </div>
 
-      <nav className="flex gap-1 overflow-x-auto border-b border-slate-200">
+      <nav className="-mx-4 flex gap-1 overflow-x-auto border-b border-slate-200 px-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
         {TABS.map((t) => (
           <Link
             key={t.key}
@@ -83,7 +83,7 @@ export default async function ProjectPage({
 
       {tab === "overview" && (
         <div className="grid gap-4 lg:grid-cols-3">
-          <Card className="p-5 lg:col-span-2">
+          <Card className="p-4 sm:p-5 lg:col-span-2">
             <div className="mb-2 flex items-end justify-between">
               <h2 className="text-sm font-semibold">진행도</h2>
               <span className="text-2xl font-bold text-brand-600">{stats.progress}%</span>
@@ -103,10 +103,10 @@ export default async function ProjectPage({
                   )}
                 </div>
               )}
-              <div className="mt-3 grid grid-cols-4 gap-2">
+              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {STATUS_ORDER.map((s) => (
                   <Link key={s} href={`/projects/${id}?tab=board`} className="rounded-lg bg-slate-50 p-3 hover:bg-slate-100">
-                    <p className="flex items-center gap-1.5 text-xs text-slate-500">
+                    <p className="flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-500">
                       <ColorDot color={STATUS_META[s].color} /> {STATUS_META[s].label}
                     </p>
                     <p className="mt-1 text-xl font-semibold">{stats.statusCount[s]}</p>
@@ -115,7 +115,7 @@ export default async function ProjectPage({
               </div>
             </div>
           </Card>
-          <Card className="p-5">
+          <Card className="p-4 sm:p-5">
             <h2 className="mb-3 text-sm font-semibold">다가오는 일정</h2>
             {overdueEvents.length > 0 && (
               <p className="mb-2 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">마감이 지난 미완료 일정 {overdueEvents.length}건</p>
@@ -135,7 +135,7 @@ export default async function ProjectPage({
               </ul>
             )}
           </Card>
-          <Card className="p-5 lg:col-span-3">
+          <Card className="p-4 sm:p-5 lg:col-span-3">
             <div className="mb-2 flex items-center justify-between">
               <h2 className="text-sm font-semibold">할 일</h2>
               <Link href={`/projects/${id}?tab=todos`} className="text-xs text-brand-600">전체 보기</Link>
@@ -157,7 +157,7 @@ export default async function ProjectPage({
       {tab === "calendar" && <CalendarView projects={projects} fixedProjectId={id} canCreate={canEdit} />}
 
       {tab === "todos" && (
-        <Card className="p-5">
+        <Card className="p-4 sm:p-5">
           <TodoList todos={todos} projectId={id} canEdit={canEdit} events={eventOpts} />
         </Card>
       )}

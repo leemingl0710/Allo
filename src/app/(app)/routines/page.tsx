@@ -32,7 +32,7 @@ export default async function RoutinesPage() {
         <h1 className="text-xl font-bold">루틴 · 정기 일정</h1>
         <p className="mt-1 text-sm text-slate-500">매일/매주/매월 반복되는 개인 루틴이나 팀 정기 회의를 등록하세요. 달력에 자동으로 표시됩니다.</p>
       </div>
-      <Card className="p-5">
+      <Card className="p-4 sm:p-5">
         <EventList items={items} projects={projects} mode="routine" routine addLabel="루틴 추가" empty="등록된 루틴이 없습니다." />
       </Card>
     </div>

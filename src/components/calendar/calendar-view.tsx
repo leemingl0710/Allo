@@ -4,9 +4,10 @@ import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import interactionPlugin from "@fullcalendar/interaction";
+import listPlugin from "@fullcalendar/list";
 import type { EventInput, EventSourceFuncArg } from "@fullcalendar/core";
 import clsx from "clsx";
-import { Plus } from "lucide-react";
+import { ChevronDown, Plus, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchCalendarEvents, type CalendarItem } from "@/server/actions/reads";
 import { moveEvent } from "@/server/actions/events";
@@ -33,6 +34,17 @@ export function CalendarView({
   const ref = useRef<FullCalendar>(null);
   const [filters, setFilters] = useState<Filters>(DEFAULT);
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
+  const [isMobile, setIsMobile] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  // 작은 화면 여부 (640px 미만)
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 639px)");
+    const on = () => setIsMobile(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
 
   useEffect(() => {
     if (fixedProjectId) return;
@@ -87,7 +99,33 @@ export function CalendarView({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-200 bg-white p-3 text-sm">
+      <div className="flex items-center gap-2 sm:hidden">
+        <button
+          type="button"
+          onClick={() => setFiltersOpen((o) => !o)}
+          aria-expanded={filtersOpen}
+          className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+        >
+          <SlidersHorizontal size={15} /> 필터
+          {filters.statuses.length + filters.projectIds.length > 0 && (
+            <span className="rounded-full bg-brand-600 px-1.5 text-[11px] font-semibold text-white">
+              {filters.statuses.length + filters.projectIds.length}
+            </span>
+          )}
+          <ChevronDown size={14} className={clsx("transition", filtersOpen && "rotate-180")} />
+        </button>
+        {canCreate && (
+          <Button className="ml-auto" onClick={() => setDialog({ mode: "create", defaults: { projectId: fixedProjectId ?? null } })}>
+            <Plus size={15} /> 일정
+          </Button>
+        )}
+      </div>
+      <div
+        className={clsx(
+          "flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-slate-200 bg-white p-3 text-sm sm:flex sm:gap-y-2",
+          filtersOpen ? "flex" : "hidden",
+        )}
+      >
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="mr-1 text-xs font-medium text-slate-500">상태</span>
           {STATUS_ORDER.map((s) => (
@@ -134,22 +172,31 @@ export function CalendarView({
           )}
         </div>
         {canCreate && (
-          <Button size="sm" className="ml-auto" onClick={() => setDialog({ mode: "create", defaults: { projectId: fixedProjectId ?? null } })}>
+          <Button size="sm" className="ml-auto max-sm:hidden" onClick={() => setDialog({ mode: "create", defaults: { projectId: fixedProjectId ?? null } })}>
             <Plus size={14} /> 일정
           </Button>
         )}
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-3">
+      <div className="-mx-4 border-y border-slate-200 bg-white p-2 sm:mx-0 sm:rounded-xl sm:border sm:p-3">
         <FullCalendar
           ref={ref}
-          plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
+          plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
           initialView="dayGridMonth"
           locale="ko"
-          headerToolbar={{ left: "prev,next today", center: "title", right: "dayGridMonth,timeGridWeek,timeGridDay" }}
-          buttonText={{ today: "오늘", month: "월", week: "주", day: "일" }}
+          headerToolbar={
+            isMobile
+              ? { left: "title", right: "prev,today,next" }
+              : { left: "prev,next today", center: "title", right: "dayGridMonth,timeGridWeek,timeGridDay,listWeek" }
+          }
+          footerToolbar={isMobile ? { center: "dayGridMonth,timeGridDay,listWeek" } : undefined}
+          buttonText={{ today: "오늘", month: "월", week: "주", day: "일", list: "목록" }}
+          noEventsText="일정이 없습니다."
           height="auto"
-          dayMaxEvents={4}
+          dayMaxEvents={isMobile ? 2 : 4}
+          moreLinkText={(n) => `+${n}`}
+          displayEventTime={!isMobile}
+          longPressDelay={300}
           nowIndicator
           selectable={canCreate}
           events={source}

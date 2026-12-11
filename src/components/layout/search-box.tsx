@@ -23,7 +23,7 @@ export function SearchBox() {
         onChange={(e) => setQ(e.target.value)}
         placeholder="프로젝트, 일정, 할 일, 메모 검색"
         aria-label="통합 검색"
-        className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm outline-none focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-100"
+        className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-base outline-none sm:h-9 sm:text-sm focus:border-brand-500 focus:bg-white focus:ring-2 focus:ring-brand-100"
       />
     </form>
   );

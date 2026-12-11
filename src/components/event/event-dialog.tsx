@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { createEvent, deleteEvent, updateEvent } from "@/server/actions/events";
 import { getEventMemos, getProjectMembersForForm } from "@/server/actions/reads";
 import { createMemo } from "@/server/actions/memos";
-import { Button, Field, Input, Modal, Select, Textarea, Badge } from "@/components/ui";
+import { Button, Field, Input, Modal, Select, Textarea, Badge, modalFooter } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { MEMO_KIND_META, REMIND_OPTIONS, STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import { addDays, formatDateTime, fromLocalInput, startOfAppDay, toLocalInput } from "@/lib/dates";
@@ -235,7 +235,7 @@ function EventForm({
         </p>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className={modalFooter}>
         <div className="flex gap-2">
           {ev && !readOnly && ev.rrule && state.mode === "edit" && state.occurrenceStart && (
             <Button type="button" variant="secondary" onClick={() => remove(true)}>이 회차만 삭제</Button>

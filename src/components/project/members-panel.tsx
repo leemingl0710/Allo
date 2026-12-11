@@ -48,8 +48,8 @@ export function MembersPanel({
         <Card className="p-4">
           <h3 className="mb-3 text-sm font-semibold">팀원 초대</h3>
           <form onSubmit={invite} className="flex flex-wrap gap-2">
-            <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="가입한 사용자의 이메일" required className="min-w-56 flex-1" />
-            <Select value={role} onChange={(e) => setRole(e.target.value as Role)} className="w-auto">
+            <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="가입한 사용자의 이메일" required className="min-w-0 flex-1 basis-full sm:basis-56" />
+            <Select value={role} onChange={(e) => setRole(e.target.value as Role)} className="w-auto flex-1 sm:flex-none">
               {assignable.map((r) => (
                 <option key={r} value={r}>{ROLE_LABEL[r]}</option>
               ))}
@@ -66,16 +66,17 @@ export function MembersPanel({
             const isMe = m.user.id === myId;
             const manageable = !isMe && canManageMember(myRole, m.role);
             return (
-              <li key={m.user.id} className="flex flex-wrap items-center gap-3 p-4">
-                <div className="flex size-9 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
+              <li key={m.user.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-4">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
                   {m.user.name.slice(0, 1)}
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">
+                <div className="min-w-[9rem] flex-1">
+                  <p className="truncate text-sm font-medium">
                     {m.user.name} {isMe && <span className="text-xs text-slate-400">(나)</span>}
                   </p>
-                  <p className="text-xs text-slate-400">{m.user.email}</p>
+                  <p className="truncate text-xs text-slate-400">{m.user.email}</p>
                 </div>
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 {manageable ? (
                   <Select
                     value={m.role}
@@ -129,6 +130,7 @@ export function MembersPanel({
                     나가기
                   </Button>
                 )}
+                </div>
               </li>
             );
           })}

@@ -5,7 +5,7 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createTodo, deleteTodo, toggleTodo, updateTodo } from "@/server/actions/todos";
 import { getProjectMembersForForm } from "@/server/actions/reads";
-import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select } from "@/components/ui";
+import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, modalFooter } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { PRIORITY_META } from "@/lib/constants";
 import { dday, formatDate, fromLocalInput, startOfAppDay, toLocalInput } from "@/lib/dates";
@@ -102,7 +102,7 @@ export function TodoRow({
           setDone(next);
           if (!handleResult(await toggleTodo(t.id, next))) setDone(!next);
         }}
-        className="size-4 shrink-0 accent-brand-600"
+        className="size-5 shrink-0 accent-brand-600 sm:size-4"
         aria-label={`${t.title} 완료`}
       />
       <div className="min-w-0 flex-1">
@@ -124,13 +124,13 @@ export function TodoRow({
       </div>
       <span className={clsx("text-xs", PRIORITY_META[t.priority].cls)}>{PRIORITY_META[t.priority].label}</span>
       {canEdit && onEdit && (
-        <div className="flex opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
-          <button onClick={onEdit} className="rounded p-1 text-slate-400 hover:bg-slate-100" aria-label="수정">
+        <div className="flex transition focus-within:opacity-100 md:opacity-0 md:group-hover:opacity-100">
+          <button onClick={onEdit} className="rounded p-1.5 text-slate-400 hover:bg-slate-100" aria-label="수정">
             <Pencil size={14} />
           </button>
           <button
             onClick={async () => confirm("삭제할까요?") && handleResult(await deleteTodo(t.id), "삭제했습니다.")}
-            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
             aria-label="삭제"
           >
             <Trash2 size={14} />
@@ -156,8 +156,8 @@ function QuickAdd({ projectId }: { projectId: string | null }) {
   }
   return (
     <form onSubmit={submit} className="flex flex-wrap gap-2">
-      <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="할 일 추가" className="min-w-48 flex-1" aria-label="할 일" />
-      <Input type="date" value={due} onChange={(e) => setDue(e.target.value)} className="w-auto" aria-label="마감일" />
+      <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="할 일 추가" className="min-w-0 flex-1 basis-full sm:basis-48" aria-label="할 일" />
+      <Input type="date" value={due} onChange={(e) => setDue(e.target.value)} className="w-auto min-w-0 flex-1 sm:flex-none" aria-label="마감일" />
       <Select value={priority} onChange={(e) => setPriority(e.target.value)} className="w-auto" aria-label="우선순위">
         <option value="HIGH">높음</option>
         <option value="MEDIUM">보통</option>
@@ -232,7 +232,7 @@ function TodoEditForm({ todo, events, onDone }: { todo: TodoDTO; events: EventOp
         )}
       </div>
       {todo.done && <Badge className="bg-green-100 text-green-700">완료됨</Badge>}
-      <div className="flex justify-end gap-2">
+      <div className={clsx(modalFooter, "justify-end")}>
         <Button type="button" variant="secondary" onClick={onDone}>취소</Button>
         <Button type="submit">저장</Button>
       </div>
