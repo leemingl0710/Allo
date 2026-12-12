@@ -63,7 +63,7 @@ test("개인정보 수정 · 회원 탈퇴", async ({ page }) => {
   await page.reload();
   await expect(page.getByText(`새이름${id}`).first()).toBeVisible();
 
-  await page.getByLabel("현재 비밀번호").fill("password123");
+  await page.getByLabel("현재 비밀번호").fill("password123!");
   await page.getByLabel("새 비밀번호 (8자 이상)").fill("newpassword1");
   await page.getByLabel("새 비밀번호 확인").fill("newpassword1");
   await page.getByRole("button", { name: "비밀번호 변경" }).click();
@@ -74,8 +74,8 @@ test("개인정보 수정 · 회원 탈퇴", async ({ page }) => {
   await page.getByRole("button", { name: "탈퇴하기" }).click();
   await expect(page).toHaveURL(/\/login\?withdrawn=1/);
 
-  await page.getByLabel("이메일").fill(`w${id}@e2e.test`);
+  await page.getByLabel("아이디 또는 이메일").fill(`w${id}@e2e.test`);
   await page.getByLabel("비밀번호").fill("newpassword1");
   await page.getByRole("button", { name: "로그인" }).click();
-  await expect(page.getByText("이메일 또는 비밀번호가 올바르지 않습니다.")).toBeVisible();
+  await expect(page.getByText("아이디(이메일) 또는 비밀번호가 올바르지 않습니다.")).toBeVisible();
 });

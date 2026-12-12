@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { requireUser } from "@/auth";
+import { WelcomeNotice } from "@/components/welcome-notice";
 import { getSidebarProjects, getUnreadCount } from "@/server/queries";
 import { Sidebar } from "@/components/layout/sidebar";
 import { SearchBox } from "@/components/layout/search-box";
@@ -17,6 +19,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <div className="mx-auto max-w-6xl p-4 md:p-6">{children}</div>
         </main>
       </div>
+      <Suspense>
+        <WelcomeNotice name={user.name} />
+      </Suspense>
     </div>
   );
 }

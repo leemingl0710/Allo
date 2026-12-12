@@ -25,17 +25,27 @@ export async function go(page: Page, url: string) {
 
 export const uid = () => Math.random().toString(36).slice(2, 8);
 
-export async function signup(page: Page, name: string, email: string, password = "password123") {
+/** 가입 화면에서 이메일 입력 → 인증번호 받기까지 */
+export async function requestCode(page: Page, email: string) {
+  await page.getByLabel("이메일 주소").fill(email); // 전체 주소를 넣으면 @ 앞뒤로 나뉜다
+  await page.getByRole("button", { name: "인증번호 받기" }).click();
+  await expect(page.getByLabel("인증번호", { exact: true })).toBeVisible();
+}
+
+export async function signup(page: Page, name: string, email: string, password = "password123!") {
   page.on("dialog", (d) => d.accept());
   await go(page, "/signup");
-  await page.getByLabel("이메일").fill(email);
-  await page.getByRole("button", { name: "인증번호 받기" }).click();
-  await expect(page.getByLabel("인증번호")).toBeVisible();
-  await page.getByLabel("인증번호").fill(await readCode(email));
-  await page.getByRole("button", { name: "확인" }).click();
+  await page.getByLabel("아이디", { exact: true }).fill(`u${email.split("@")[0].replace(/[^a-z0-9_]/g, "")}`.slice(0, 20).padEnd(6, "0"));
+  await page.getByRole("button", { name: "중복 확인" }).click();
+  await expect(page.getByText("사용할 수 있는 아이디입니다.")).toBeVisible();
+  await page.getByLabel("비밀번호", { exact: true }).fill(password);
+  await page.getByLabel("비밀번호 확인").fill(password);
   await page.getByLabel("이름").fill(name);
-  await page.getByLabel("비밀번호").fill(password);
-  await page.getByRole("button", { name: "가입 완료" }).click();
+  await requestCode(page, email);
+  await page.getByLabel("인증번호", { exact: true }).fill(await readCode(email));
+  await page.getByRole("button", { name: "확인", exact: true }).click();
+  await expect(page.getByText("이메일 인증이 완료되었습니다.")).toBeVisible();
+  await page.getByRole("button", { name: "가입완료" }).click();
   await expect(page).toHaveURL(/\/today/);
 }
 

@@ -10,8 +10,8 @@ export function LoginForm({ notice }: { notice?: string }) {
   return (
     <form action={action} className="space-y-4">
       {notice && <p className="rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700">{notice}</p>}
-      <Field label="이메일">
-        <Input name="email" type="email" required autoComplete="email" />
+      <Field label="아이디 또는 이메일">
+        <Input name="login" required autoComplete="username" autoCapitalize="none" />
       </Field>
       <Field label="비밀번호">
         <Input name="password" type="password" required autoComplete="current-password" />

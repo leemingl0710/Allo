@@ -1,21 +1,43 @@
 import { z } from "zod";
 
 export const loginSchema = z.object({
-  email: z.string().trim().email("이메일 형식이 올바르지 않습니다."),
+  /** 아이디 또는 이메일 */
+  login: z.string().trim().toLowerCase().min(1, "아이디 또는 이메일을 입력하세요."),
   password: z.string().min(1, "비밀번호를 입력하세요."),
 });
 
 export const passwordSchema = z.string().min(8, "비밀번호는 8자 이상이어야 합니다.").max(100);
 
+/** 가입용 비밀번호: 문자·숫자·특수문자를 모두 포함한 8~20자 */
+export const signupPasswordSchema = z
+  .string()
+  .regex(
+    /^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z\d\s])\S{8,20}$/,
+    "비밀번호는 문자, 숫자, 특수문자를 포함해 8~20자로 입력하세요.",
+  );
+
+export const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z0-9_]{6,20}$/, "아이디는 영문 소문자, 숫자, 밑줄(_)로 6~20자 입력하세요.");
+
 export const emailSchema = z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다.");
 export const codeSchema = z.string().trim().regex(/^\d{6}$/, "인증번호 6자리를 입력하세요.");
 
-export const signupSchema = z.object({
-  name: z.string().trim().min(1, "이름을 입력하세요.").max(50),
-  email: emailSchema,
-  password: passwordSchema,
-  code: codeSchema,
-});
+export const signupSchema = z
+  .object({
+    username: usernameSchema,
+    password: signupPasswordSchema,
+    passwordConfirm: z.string(),
+    name: z.string().trim().min(1, "이름을 입력하세요.").max(50),
+    email: emailSchema,
+    code: codeSchema,
+  })
+  .refine((v) => v.password === v.passwordConfirm, {
+    message: "비밀번호가 일치하지 않습니다.",
+    path: ["passwordConfirm"],
+  });
 
 export const profileSchema = z.object({
   name: z.string().trim().min(1, "이름을 입력하세요.").max(50),

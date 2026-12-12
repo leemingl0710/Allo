@@ -43,7 +43,7 @@ export function verificationMail(to: string, code: string, purpose: "SIGNUP" | "
   const text = `Allo ${what} 인증번호는 ${code} 입니다.\n10분 안에 입력해 주세요.\n본인이 요청하지 않았다면 이 메일을 무시하세요.`;
   const html = `<!doctype html><html><body style="margin:0;background:#f8fafc;font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif">
 <div style="max-width:440px;margin:32px auto;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:32px">
-  <div style="display:inline-block;width:36px;height:36px;line-height:36px;text-align:center;border-radius:10px;background:#4f46e5;color:#fff;font-weight:700">A</div>
+  <div style="display:inline-block;width:36px;height:36px;line-height:36px;text-align:center;border-radius:10px;background:#f1f5f9;color:#4338ca;font-weight:800">A</div>
   <h1 style="font-size:18px;margin:20px 0 8px;color:#0f172a">${esc(what)} 인증번호</h1>
   <p style="font-size:14px;color:#475569;margin:0 0 20px">아래 인증번호를 Allo 화면에 입력해 주세요. 10분 동안 유효합니다.</p>
   <div style="font-size:32px;font-weight:700;letter-spacing:8px;color:#4f46e5;background:#eef2ff;border-radius:12px;padding:16px;text-align:center">${esc(code)}</div>

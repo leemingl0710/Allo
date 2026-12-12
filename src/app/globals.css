@@ -17,6 +17,27 @@ body {
   @apply bg-slate-50 text-slate-900 antialiased;
 }
 
+/* 가입 완료 알림 (WelcomeNotice) */
+@keyframes welcome-in {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.98);
+  }
+}
+@keyframes welcome-bar {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [class*="animate-[welcome-in"] {
+    animation: none;
+  }
+}
+
 /* FullCalendar 톤 맞추기 */
 .fc {
   --fc-border-color: #e2e8f0;

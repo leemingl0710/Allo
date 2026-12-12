@@ -10,11 +10,13 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
   providers: [
     Credentials({
-      credentials: { email: {}, password: {} },
+      credentials: { login: {}, password: {} },
       async authorize(raw) {
         const parsed = loginSchema.safeParse(raw);
         if (!parsed.success) return null;
-        const user = await db.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
+        // '@'가 있으면 이메일, 없으면 아이디로 찾는다
+        const { login } = parsed.data;
+        const user = await db.user.findUnique({ where: login.includes("@") ? { email: login } : { username: login } });
         if (!user) return null;
         const ok = await bcrypt.compare(parsed.data.password, user.passwordHash);
         if (!ok) return null;

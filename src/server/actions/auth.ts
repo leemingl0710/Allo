@@ -4,13 +4,23 @@ import bcrypt from "bcryptjs";
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
 import { db } from "@/lib/db";
-import { codeSchema, emailSchema, signupSchema } from "@/lib/validators";
+import { Prisma } from "@prisma/client";
+import { codeSchema, emailSchema, signupSchema, usernameSchema } from "@/lib/validators";
 import { checkCode, issueCode, VerificationError } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 
 export type FormState = { error?: string } | undefined;
 
-/** 1단계: 가입할 이메일로 인증번호 발송 */
+/** 아이디 중복 확인. 사용할 수 있으면 정규화된 아이디를 돌려준다 */
+export async function checkUsername(rawUsername: string) {
+  return run(async () => {
+    const username = usernameSchema.parse(rawUsername);
+    if (await db.user.findUnique({ where: { username }, select: { id: true } })) throw new UserError("이미 사용 중인 아이디입니다.");
+    return username;
+  });
+}
+
+/** 가입할 이메일로 인증번호 발송 */
 export async function requestSignupCode(rawEmail: string) {
   return run(async () => {
     const email = emailSchema.parse(rawEmail);
@@ -19,40 +29,58 @@ export async function requestSignupCode(rawEmail: string) {
   });
 }
 
-/** 2단계: 인증번호 확인 (소모하지 않음 — 가입 완료 때 다시 확인 후 소모) */
+/** 인증번호 확인 (소모하지 않음 — 가입 완료 때 다시 확인 후 소모) */
 export async function verifySignupCode(rawEmail: string, rawCode: string) {
   return run(async () => {
     await checkCode(emailSchema.parse(rawEmail), "SIGNUP", codeSchema.parse(rawCode));
   });
 }
 
-/** 3단계: 인증된 이메일로 계정 생성 */
+/** 인증된 이메일로 계정 생성 */
 export async function signupAction(_: FormState, form: FormData): Promise<FormState> {
   const parsed = signupSchema.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: parsed.error.issues[0].message };
-  const { name, email, password, code } = parsed.data;
-  if (await db.user.findUnique({ where: { email } })) return { error: "이미 가입된 이메일입니다." };
+  const { username, name, email, password, code } = parsed.data;
+  if (await db.user.findUnique({ where: { username }, select: { id: true } })) return { error: "이미 사용 중인 아이디입니다." };
+  if (await db.user.findUnique({ where: { email }, select: { id: true } })) return { error: "이미 가입된 이메일입니다." };
   try {
     await checkCode(email, "SIGNUP", code, { consume: true });
   } catch (e) {
     if (e instanceof VerificationError) return { error: e.message };
     throw e;
   }
-  await db.user.create({
-    data: { name, email, passwordHash: await bcrypt.hash(password, 10), emailVerifiedAt: new Date() },
-  });
-  await signIn("credentials", { email, password, redirectTo: "/today" });
+  try {
+    await db.user.create({
+      data: {
+        username,
+        name,
+        email,
+        passwordHash: await bcrypt.hash(password, 10),
+        emailVerifiedAt: new Date(),
+        // 알림 센터에도 가입 완료 알림을 남긴다
+        notifications: {
+          create: { type: "WELCOME", title: "회원가입이 완료되었습니다", body: `${name}님, Allo에 오신 걸 환영해요!`, link: "/today" },
+        },
+      },
+    });
+  } catch (e) {
+    // 확인과 생성 사이에 같은 아이디·이메일이 먼저 가입한 경우
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { error: "이미 사용 중인 아이디 또는 이메일입니다." };
+    throw e;
+  }
+  // ?welcome=1 → 첫 화면에서 가입 완료 안내를 띄운다 (WelcomeNotice)
+  await signIn("credentials", { login: email, password, redirectTo: "/today?welcome=1" });
 }
 
 export async function loginAction(_: FormState, form: FormData): Promise<FormState> {
   try {
     await signIn("credentials", {
-      email: String(form.get("email") ?? "").toLowerCase(),
+      login: String(form.get("login") ?? ""),
       password: String(form.get("password") ?? ""),
       redirectTo: "/today",
     });
   } catch (e) {
-    if (e instanceof AuthError) return { error: "이메일 또는 비밀번호가 올바르지 않습니다." };
+    if (e instanceof AuthError) return { error: "아이디(이메일) 또는 비밀번호가 올바르지 않습니다." };
     throw e;
   }
 }

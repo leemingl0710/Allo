@@ -8,6 +8,7 @@ import { useState } from "react";
 import { logoutAction } from "@/server/actions/auth";
 import { deleteProject } from "@/server/actions/projects";
 import { ColorDot } from "@/components/ui";
+import { Logo } from "@/components/logo";
 import { handleResult } from "@/components/toast";
 import { ProjectFormModal } from "@/components/project/project-form";
 import type { Role } from "@/lib/permissions";
@@ -54,7 +55,7 @@ export function Sidebar({ user, projects, unread }: { user: { name: string; emai
       >
         <div className="flex h-14 items-center justify-between px-4">
           <Link href="/today" className="flex items-center gap-2 font-bold">
-            <span className="flex size-7 items-center justify-center rounded-lg bg-brand-600 text-sm text-white">A</span>
+            <Logo size={28} />
             Allo
           </Link>
           <button className="p-1 text-slate-400 md:hidden" onClick={() => setOpen(false)} aria-label="메뉴 닫기">
