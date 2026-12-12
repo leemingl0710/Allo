@@ -20,6 +20,7 @@
 | 일정·마감 알림 (알림 센터 + 브라우저 푸시) | `/notifications`, 알림 워커 |
 | 프로젝트·일정·할 일·메모 통합 검색 | 상단 검색창 → `/search` |
 | 회원가입 / 로그인 / 개인정보 수정 / 비밀번호 변경 / 탈퇴 | `/signup`, `/login`, `/settings` |
+| 가입 전 이메일 인증, 이메일 변경 시 재인증 (6자리 인증번호) | `/signup` → 이메일 → 인증번호 → 정보 입력 |
 | 개인 자료 비공개, 공유 프로젝트에 팀원 초대·삭제, 역할 권한 | 프로젝트 **멤버** 탭 |
 
 ### 권한
@@ -74,6 +75,27 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 3. `npx prisma migrate deploy`를 실행합니다 (`pg_trgm` 확장도 마이그레이션이 만듭니다). 필요하면 `npm run db:seed`도 실행합니다.
 
 나중에 개인 서버로 옮길 때는 `pg_dump`로 덤프를 떠서 복원하고 연결 문자열만 바꾸면 됩니다.
+
+> **Supabase에서 스키마를 바꿀 때 주의:** Supabase에 기본으로 설치된 확장 기능(`pgcrypto` 등) 때문에 `prisma migrate dev`가 **DB 초기화(reset)를 제안합니다. 데이터가 모두 지워지니 동의하지 마세요.** 대신 변경분 SQL을 만들어 적용합니다.
+> ```bash
+> git show HEAD:prisma/schema.prisma > /tmp/old.prisma
+> mkdir -p prisma/migrations/$(date +%Y%m%d%H%M%S)_변경이름
+> npx prisma migrate diff --from-schema-datamodel /tmp/old.prisma --to-schema-datamodel prisma/schema.prisma --script > prisma/migrations/<방금 만든 폴더>/migration.sql
+> npx prisma migrate deploy && npx prisma generate
+> ```
+> 스키마를 바꾼 뒤에는 `npm run dev`를 재시작하세요. 실행 중인 서버는 이전 Prisma 클라이언트를 계속 씁니다.
+
+## 이메일 인증 (Resend)
+
+가입은 **이메일 → 6자리 인증번호 확인 → 이름·비밀번호 입력** 순서로 진행되고, 인증해야만 계정이 만들어집니다. 설정에서 이메일을 바꿀 때도 새 주소로 인증번호를 받아야 합니다.
+
+- 인증번호는 10분 동안 유효하고, 5번 틀리면 무효가 됩니다. 재발송은 60초 간격으로만 됩니다.
+- `RESEND_API_KEY`가 비어 있으면 메일을 보내지 않고 **개발용 메일함** `.mail-outbox/outbox.jsonl`과 서버 콘솔에 인증번호를 남깁니다. E2E 테스트도 여기서 번호를 읽습니다. 프로덕션에서는 키가 없으면 발송이 실패합니다.
+- Resend 설정:
+  1. https://resend.com 에 가입한 뒤 **API Keys → Create API Key**(권한: Sending access)를 누릅니다.
+  2. `.env`에 `RESEND_API_KEY="re_..."`를 넣습니다.
+  3. 도메인을 인증하기 전에는 `EMAIL_FROM="Allo <onboarding@resend.dev>"`를 쓰고, **Resend에 가입한 이메일로만** 메일을 받을 수 있습니다.
+  4. 다른 사람에게도 보내려면 **Domains → Add Domain**에서 본인 도메인을 추가합니다. 안내에 나오는 DNS 레코드(SPF/DKIM)를 등록한 뒤 `EMAIL_FROM="Allo <no-reply@내도메인>"`으로 바꿉니다.
 
 ## 알림
 

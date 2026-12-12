@@ -1,6 +1,7 @@
 import "server-only";
 import { ZodError } from "zod";
 import { ForbiddenError } from "@/lib/authz";
+import { VerificationError } from "@/lib/verification";
 
 export type ActionResult<T = undefined> = { ok: true; data?: T } | { ok: false; error: string };
 
@@ -13,7 +14,8 @@ export async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
     return { ok: true, data };
   } catch (e) {
     if (e instanceof ZodError) return { ok: false, error: e.issues[0]?.message ?? "입력값을 확인하세요." };
-    if (e instanceof ForbiddenError || e instanceof UserError) return { ok: false, error: e.message };
+    if (e instanceof ForbiddenError || e instanceof UserError || e instanceof VerificationError)
+      return { ok: false, error: e.message };
     // next/navigation redirect 등은 다시 던진다
     if (e && typeof e === "object" && "digest" in e) throw e;
     console.error(e);

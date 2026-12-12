@@ -7,15 +7,21 @@ export const loginSchema = z.object({
 
 export const passwordSchema = z.string().min(8, "비밀번호는 8자 이상이어야 합니다.").max(100);
 
+export const emailSchema = z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다.");
+export const codeSchema = z.string().trim().regex(/^\d{6}$/, "인증번호 6자리를 입력하세요.");
+
 export const signupSchema = z.object({
   name: z.string().trim().min(1, "이름을 입력하세요.").max(50),
-  email: z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다."),
+  email: emailSchema,
   password: passwordSchema,
+  code: codeSchema,
 });
 
 export const profileSchema = z.object({
   name: z.string().trim().min(1, "이름을 입력하세요.").max(50),
-  email: z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다."),
+  email: emailSchema,
+  /** 이메일을 바꿀 때만 필요 */
+  code: z.string().trim().optional(),
 });
 
 export const changePasswordSchema = z.object({

@@ -4,18 +4,36 @@ import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { requireUser, signOut } from "@/auth";
 import { db } from "@/lib/db";
-import { changePasswordSchema, profileSchema } from "@/lib/validators";
+import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
+import { checkCode, issueCode } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 import { getOwnedSharedProjects } from "../queries";
 import { z } from "zod";
 
+/** 새 이메일로 변경 인증번호 발송 */
+export async function requestEmailChangeCode(rawEmail: string) {
+  return run(async () => {
+    const user = await requireUser();
+    const email = emailSchema.parse(rawEmail);
+    if (email === user.email) throw new UserError("현재 이메일과 같습니다.");
+    if (await db.user.findUnique({ where: { email }, select: { id: true } })) throw new UserError("이미 사용 중인 이메일입니다.");
+    await issueCode(email, "CHANGE_EMAIL", user.id);
+  });
+}
+
 export async function updateProfile(input: unknown) {
   return run(async () => {
     const user = await requireUser();
-    const data = profileSchema.parse(input);
-    if (data.email !== user.email && (await db.user.findUnique({ where: { email: data.email } })))
-      throw new UserError("이미 사용 중인 이메일입니다.");
-    await db.user.update({ where: { id: user.id }, data });
+    const { name, email, code } = profileSchema.parse(input);
+    if (email === user.email) {
+      await db.user.update({ where: { id: user.id }, data: { name } });
+    } else {
+      // 이메일 변경은 새 주소로 받은 인증번호가 있어야 한다
+      if (await db.user.findUnique({ where: { email } })) throw new UserError("이미 사용 중인 이메일입니다.");
+      if (!code) throw new UserError("새 이메일로 받은 인증번호를 입력하세요.");
+      await checkCode(email, "CHANGE_EMAIL", code, { consume: true, userId: user.id });
+      await db.user.update({ where: { id: user.id }, data: { name, email, emailVerifiedAt: new Date() } });
+    }
     revalidatePath("/", "layout");
   });
 }

@@ -11,12 +11,14 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  passwordHash String
-  name         String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id              String    @id @default(cuid())
+  email           String    @unique
+  passwordHash    String
+  name            String
+  /// 이메일 인증 완료 시각 (가입·이메일 변경 시 인증번호 확인)
+  emailVerifiedAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   ownedProjects     Project[]          @relation("ProjectOwner")
   memberships       ProjectMember[]
@@ -218,4 +220,24 @@ model PushSubscription {
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+enum VerificationPurpose {
+  SIGNUP
+  CHANGE_EMAIL
+}
+
+/// 이메일 인증번호 (가입 전 / 이메일 변경 시)
+model EmailVerification {
+  id        String              @id @default(cuid())
+  email     String
+  purpose   VerificationPurpose
+  /// 이메일 변경일 때 요청한 사용자
+  userId    String?
+  codeHash  String
+  attempts  Int                 @default(0)
+  expiresAt DateTime
+  createdAt DateTime            @default(now())
+
+  @@index([email, purpose])
 }

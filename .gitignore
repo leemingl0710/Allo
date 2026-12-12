@@ -44,3 +44,6 @@ next-env.d.ts
 .pgdata
 /test-results
 /playwright-report
+
+# 개발용 메일함
+/.mail-outbox

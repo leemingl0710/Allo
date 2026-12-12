@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { changePassword, deleteAccount, updateProfile } from "@/server/actions/profile";
+import { changePassword, deleteAccount, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
 import { Button, Card, Field, Input, Select } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { ROLE_LABEL, type Role } from "@/lib/permissions";
@@ -9,23 +9,66 @@ import { ROLE_LABEL, type Role } from "@/lib/permissions";
 export function ProfileForm({ user }: { user: { name: string; email: string } }) {
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
+  const [code, setCode] = useState("");
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const emailChanged = email.trim().toLowerCase() !== user.email;
+  const codeSent = emailChanged && sentTo === email.trim().toLowerCase();
+
+  async function sendCode() {
+    setBusy(true);
+    if (handleResult(await requestEmailChangeCode(email), "새 이메일로 인증번호를 보냈습니다.")) {
+      setSentTo(email.trim().toLowerCase());
+      setCode("");
+    }
+    setBusy(false);
+  }
+
   return (
     <form
       className="space-y-3"
       onSubmit={async (e) => {
         e.preventDefault();
-        handleResult(await updateProfile({ name, email }), "개인정보를 수정했습니다.");
+        setBusy(true);
+        const ok = handleResult(await updateProfile({ name, email, code: emailChanged ? code : undefined }), "개인정보를 수정했습니다.");
+        setBusy(false);
+        if (ok) {
+          setSentTo(null);
+          setCode("");
+        }
       }}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="이름">
           <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} />
         </Field>
-        <Field label="이메일 (로그인 ID)">
+        <Field label="이메일 (로그인 ID)" hint={emailChanged ? "이메일을 바꾸려면 새 주소로 받은 인증번호가 필요합니다." : undefined}>
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </Field>
       </div>
-      <Button type="submit">저장</Button>
+      {emailChanged && (
+        <div className="flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 p-3">
+          <Button type="button" variant="secondary" onClick={sendCode} disabled={busy}>
+            {codeSent ? "인증번호 다시 받기" : "인증번호 받기"}
+          </Button>
+          {codeSent && (
+            <Field label="인증번호">
+              <Input
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                className="w-36 tracking-[0.3em]"
+                aria-label="이메일 변경 인증번호"
+              />
+            </Field>
+          )}
+        </div>
+      )}
+      <Button type="submit" disabled={busy || (emailChanged && code.length !== 6)}>
+        저장
+      </Button>
     </form>
   );
 }
