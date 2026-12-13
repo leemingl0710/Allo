@@ -36,6 +36,7 @@ export function TodoList({
   showProject,
   quickAdd,
   hideFilter,
+  scroll,
 }: {
   todos: TodoDTO[];
   projectId?: string | null;
@@ -46,6 +47,8 @@ export function TodoList({
   quickAdd?: boolean;
   /** 진행·완료·전체 탭 숨김 (완료 안 된 것만 넘길 때) */
   hideFilter?: boolean;
+  /** 목록이 길어지면 카드가 끝없이 늘지 않도록 높이를 제한하고 안에서 스크롤 */
+  scroll?: boolean;
 }) {
   const [editing, setEditing] = useState<TodoDTO | null>(null);
   const [filter, setFilter] = useState<"all" | "open" | "done">("open");
@@ -67,7 +70,7 @@ export function TodoList({
       {shown.length === 0 ? (
         <Empty>할 일이 없습니다.</Empty>
       ) : (
-        <ul className="divide-y divide-slate-100">
+        <ul className={clsx("divide-y divide-slate-100", scroll && "max-h-96 overflow-y-auto overscroll-contain pr-1")}>
           {shown.map((t) => (
             <TodoRow key={t.id} todo={t} canEdit={canEdit && t.canEdit !== false} showProject={showProject} onEdit={() => setEditing(t)} />
           ))}

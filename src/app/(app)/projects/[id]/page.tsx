@@ -140,7 +140,7 @@ export default async function ProjectPage({
               <h2 className="text-sm font-semibold">할 일</h2>
               <Link href={`/projects/${id}?tab=todos`} className="text-xs text-brand-600">전체 보기</Link>
             </div>
-            <TodoList todos={todos} projectId={id} canEdit={canEdit} events={eventOpts} />
+            <TodoList todos={todos} projectId={id} canEdit={canEdit} events={eventOpts} scroll />
           </Card>
         </div>
       )}

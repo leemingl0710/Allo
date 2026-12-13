@@ -95,7 +95,8 @@ export default async function TodayPage() {
           <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
             <CheckSquare size={16} /> 할 일
           </h2>
-          <div className="space-y-4">
+          {/* 할 일이 많아도 카드가 끝없이 늘지 않게 묶음 영역만 스크롤, 추가 줄은 항상 아래에 보임 */}
+          <div className="max-h-[32rem] space-y-4 overflow-y-auto overscroll-contain pr-1">
             {groups.length === 0 && <p className="text-sm text-slate-400">남은 할 일이 없습니다.</p>}
             {groups.map((g) => (
               <section key={g.title}>
@@ -109,7 +110,9 @@ export default async function TodayPage() {
                 )}
               </section>
             ))}
-            {/* 목록 맨 아래에서 바로 추가. 날짜를 넣으면 위 묶음 중 하나로 들어간다 */}
+          </div>
+          {/* 목록 맨 아래에서 바로 추가. 날짜를 넣으면 위 묶음 중 하나로 들어간다 */}
+          <div className="mt-2">
             <QuickAdd projectId={null} />
           </div>
         </Card>
