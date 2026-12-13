@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { createTodo, deleteTodo, toggleTodo, updateTodo } from "@/server/actions/todos";
 import { getProjectMembersForForm } from "@/server/actions/reads";
 import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, modalFooter } from "@/components/ui";
-import { handleResult } from "@/components/toast";
+import { handleResult, toast } from "@/components/toast";
 import { PRIORITY_META } from "@/lib/constants";
 import { dday, formatDate, fromLocalInput, startOfAppDay, toLocalInput } from "@/lib/dates";
 
@@ -53,7 +53,6 @@ export function TodoList({
 
   return (
     <div className="space-y-3">
-      {(quickAdd ?? canEdit) && <QuickAdd projectId={projectId} />}
       <div className={clsx("flex gap-1 text-xs", hideFilter && "hidden")}>
         {(["open", "done", "all"] as const).map((f) => (
           <button
@@ -74,6 +73,8 @@ export function TodoList({
           ))}
         </ul>
       )}
+      {/* 노션처럼 목록 맨 아래에서 바로 추가 */}
+      {(quickAdd ?? canEdit) && <QuickAdd projectId={projectId} />}
       <Modal open={!!editing} onClose={() => setEditing(null)} title="할 일 수정">
         {editing && <TodoEditForm todo={editing} events={events} onDone={() => setEditing(null)} />}
       </Modal>
@@ -146,31 +147,92 @@ export function TodoRow({
   );
 }
 
+/**
+ * 목록 맨 아래의 '+ 새 작업' 줄. 누르면 그 자리에서 바로 입력하는 줄로 바뀐다.
+ * Enter로 추가하고 다음 할 일을 이어서 적을 수 있게 열어 두며, Esc로 닫는다.
+ * 마감일은 선택이고, 우선순위·담당자 등은 추가한 뒤 수정 버튼으로 바꾼다.
+ */
 export function QuickAdd({ projectId }: { projectId: string | null }) {
+  const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
-  const [priority, setPriority] = useState("MEDIUM");
+  const [saving, setSaving] = useState(false);
+
+  function close() {
+    setOpen(false);
+    setTitle("");
+    setDue("");
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!title.trim()) return;
-    const res = await createTodo({ title, dueDate: due ? fromLocalInput(due).toISOString() : null, priority, projectId });
-    if (handleResult(res)) {
-      setTitle("");
-      setDue("");
+    const value = title.trim();
+    if (!value || saving) return;
+    setSaving(true);
+    try {
+      const res = await createTodo({ title: value, dueDate: due ? fromLocalInput(due).toISOString() : null, priority: "MEDIUM", projectId });
+      if (handleResult(res)) {
+        // 저장 중에 이어서 입력한 글자는 지우지 않는다
+        setTitle((cur) => (cur.trim() === value ? "" : cur));
+        setDue("");
+      }
+    } catch {
+      toast("추가하지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
+    } finally {
+      setSaving(false);
     }
   }
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="flex w-full items-center gap-3 rounded-md py-2 text-sm text-slate-400 hover:bg-slate-50 hover:text-slate-600"
+      >
+        <Plus size={16} className="size-5 shrink-0 sm:size-4" /> 새 작업
+      </button>
+    );
+  }
+
   return (
-    <form onSubmit={submit} className="flex flex-wrap gap-2">
-      <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="할 일 추가" className="min-w-0 flex-1 basis-full sm:basis-48" aria-label="할 일" />
-      <Input type="date" value={due} onChange={(e) => setDue(e.target.value)} className="w-auto min-w-0 flex-1 sm:flex-none" aria-label="마감일" />
-      <Select value={priority} onChange={(e) => setPriority(e.target.value)} className="w-auto" aria-label="우선순위">
-        <option value="HIGH">높음</option>
-        <option value="MEDIUM">보통</option>
-        <option value="LOW">낮음</option>
-      </Select>
-      <Button type="submit">
-        <Plus size={15} /> 추가
-      </Button>
+    <form
+      onSubmit={submit}
+      onKeyDown={(e) => e.key === "Escape" && close()}
+      onBlur={(e) => {
+        // 아무것도 적지 않고 다른 곳을 누르면 닫는다 (적은 내용은 Enter 전까지 남겨 둔다)
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !title.trim() && !due) close();
+      }}
+      className="flex items-center gap-3 rounded-md bg-slate-50 py-1.5 pr-1.5"
+    >
+      <span className="size-5 shrink-0 rounded border border-slate-300 bg-white sm:size-4" aria-hidden />
+      <input
+        autoFocus
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        onKeyDown={(e) => {
+          // 한글 조합 중 Enter는 글자 확정에만 쓰고 추가하지 않는다
+          // (Safari는 isComposing이 이미 false라 keyCode 229로도 확인)
+          if (e.key === "Enter" && (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)) e.preventDefault();
+        }}
+        placeholder="할 일 이름 입력 후 Enter"
+        maxLength={200}
+        aria-label="새 할 일"
+        className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-slate-400 sm:text-sm"
+      />
+      <input
+        type="date"
+        value={due}
+        onChange={(e) => setDue(e.target.value)}
+        aria-label="마감일 (선택)"
+        title="마감일 (선택)"
+        className={clsx("h-8 w-auto shrink-0 rounded border border-transparent bg-transparent px-1 text-xs hover:border-slate-200", due ? "text-slate-700" : "text-slate-400")}
+      />
+      {title.trim() && (
+        <Button type="submit" size="sm" disabled={saving}>
+          추가
+        </Button>
+      )}
     </form>
   );
 }

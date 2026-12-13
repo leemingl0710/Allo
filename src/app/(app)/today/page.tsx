@@ -96,8 +96,6 @@ export default async function TodayPage() {
             <CheckSquare size={16} /> 할 일
           </h2>
           <div className="space-y-4">
-            {/* 날짜를 넣어도 아래 묶음 중 하나에 나타난다 */}
-            <QuickAdd projectId={null} />
             {groups.length === 0 && <p className="text-sm text-slate-400">남은 할 일이 없습니다.</p>}
             {groups.map((g) => (
               <section key={g.title}>
@@ -111,6 +109,8 @@ export default async function TodayPage() {
                 )}
               </section>
             ))}
+            {/* 목록 맨 아래에서 바로 추가. 날짜를 넣으면 위 묶음 중 하나로 들어간다 */}
+            <QuickAdd projectId={null} />
           </div>
         </Card>
       </div>
