@@ -243,7 +243,7 @@ function MemoEditor({
         <Field label="제목">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} autoFocus />
         </Field>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className={clsx("grid gap-3", fixedProjectId ? "sm:grid-cols-2" : "sm:grid-cols-3")}>
           <Field label="종류">
             <Select value={kind} onChange={(e) => setKind(e.target.value as Kind)}>
               {Object.entries(MEMO_KIND_META).map(([k, v]) => (
@@ -251,23 +251,25 @@ function MemoEditor({
               ))}
             </Select>
           </Field>
-          <Field label="프로젝트">
-            <Select
-              value={projectId}
-              disabled={!!fixedProjectId}
-              onChange={(e) => {
-                setProjectId(e.target.value);
-                setEventId("");
-              }}
-            >
-              <option value="">없음 (개인)</option>
-              {projects
-                .filter((p) => p.role !== "VIEWER" || p.id === projectId)
-                .map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-            </Select>
-          </Field>
+          {/* 프로젝트 안에서는 그 프로젝트에만 메모하므로 선택칸을 숨긴다 */}
+          {!fixedProjectId && (
+            <Field label="프로젝트">
+              <Select
+                value={projectId}
+                onChange={(e) => {
+                  setProjectId(e.target.value);
+                  setEventId("");
+                }}
+              >
+                <option value="">없음 (개인)</option>
+                {projects
+                  .filter((p) => p.role !== "VIEWER" || p.id === projectId)
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+              </Select>
+            </Field>
+          )}
           <Field label="연결 일정">
             <Select value={eventId} onChange={(e) => setEventId(e.target.value)}>
               <option value="">없음</option>
@@ -287,11 +289,11 @@ function MemoEditor({
             )}
           </div>
           {preview ? (
-            <div className="min-h-40 rounded-lg border border-slate-200 p-3">
+            <div className="min-h-[50dvh] rounded-lg border border-slate-200 p-3">
               <Linkify text={content || "(내용 없음)"} />
             </div>
           ) : (
-            <Textarea value={content} onChange={(e) => setContent(e.target.value)} rows={10} placeholder="작업 노트, 회고, 참고 링크 등을 자유롭게 적으세요." />
+            <Textarea value={content} onChange={(e) => setContent(e.target.value)} rows={10} className="min-h-[50dvh] resize-y" placeholder="작업 노트, 회고, 참고 링크 등을 자유롭게 적으세요." />
           )}
         </div>
         <label className="flex items-center gap-2 text-sm">
