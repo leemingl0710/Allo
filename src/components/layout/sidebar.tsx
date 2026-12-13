@@ -1,11 +1,10 @@
 "use client";
 
 import clsx from "clsx";
-import { Bell, CalendarDays, Home, LogOut, Menu, NotebookPen, Plus, Repeat, Settings, Trash2, Users, X } from "lucide-react";
+import { CalendarDays, Home, Menu, NotebookPen, Plus, Repeat, Settings, Trash2, Users, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { logoutAction } from "@/server/actions/auth";
 import { deleteProject } from "@/server/actions/projects";
 import { ColorDot } from "@/components/ui";
 import { Logo } from "@/components/logo";
@@ -20,11 +19,10 @@ const NAV = [
   { href: "/calendar", label: "달력", icon: CalendarDays },
   { href: "/routines", label: "루틴", icon: Repeat },
   { href: "/memos", label: "메모", icon: NotebookPen },
-  { href: "/notifications", label: "알림", icon: Bell },
   { href: "/settings", label: "설정", icon: Settings },
 ];
 
-export function Sidebar({ user, projects, unread }: { user: { name: string; email: string }; projects: P[]; unread: number }) {
+export function Sidebar({ projects }: { projects: P[] }) {
   const path = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -74,9 +72,6 @@ export function Sidebar({ user, projects, unread }: { user: { name: string; emai
             >
               <Icon size={17} />
               <span className="flex-1">{label}</span>
-              {href === "/notifications" && unread > 0 && (
-                <span className="rounded-full bg-red-500 px-1.5 text-[11px] font-semibold text-white">{unread > 99 ? "99+" : unread}</span>
-              )}
             </Link>
           ))}
         </nav>
@@ -120,21 +115,6 @@ export function Sidebar({ user, projects, unread }: { user: { name: string; emai
             </li>
           ))}
         </ul>
-
-        <div className="flex items-center gap-2 border-t border-slate-200 p-3">
-          <div className="flex size-8 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
-            {user.name.slice(0, 1)}
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium">{user.name}</p>
-            <p className="truncate text-xs text-slate-400">{user.email}</p>
-          </div>
-          <form action={logoutAction}>
-            <button className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700" aria-label="로그아웃" title="로그아웃">
-              <LogOut size={16} />
-            </button>
-          </form>
-        </div>
       </aside>
       <ProjectFormModal open={creating} onClose={() => setCreating(false)} />
     </>

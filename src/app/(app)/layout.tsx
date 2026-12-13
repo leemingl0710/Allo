@@ -4,16 +4,18 @@ import { WelcomeNotice } from "@/components/welcome-notice";
 import { getSidebarProjects, getUnreadCount } from "@/server/queries";
 import { Sidebar } from "@/components/layout/sidebar";
 import { SearchBox } from "@/components/layout/search-box";
+import { HeaderActions } from "@/components/layout/header-actions";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
   const [projects, unread] = await Promise.all([getSidebarProjects(user.id), getUnreadCount(user.id)]);
   return (
     <div className="flex h-full">
-      <Sidebar user={user} projects={projects} unread={unread} />
+      <Sidebar projects={projects} />
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 pl-14 md:pl-6">
           <SearchBox />
+          <HeaderActions user={{ name: user.name, email: user.email }} unread={unread} />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-6xl p-4 md:p-6">{children}</div>
