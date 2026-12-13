@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { logoutAction } from "@/server/actions/auth";
+import { unlinkPushOnLogout } from "@/components/notifications/push-sync";
 
 /** 상단 오른쪽: 알림 기록 바로가기와 프로필 메뉴 */
 export function HeaderActions({ user, unread }: { user: { name: string; email: string }; unread: number }) {
@@ -66,7 +67,13 @@ export function HeaderActions({ user, unread }: { user: { name: string; email: s
             <Link href="/settings" role="menuitem" className="flex items-center gap-2 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50">
               <Settings size={15} /> 설정
             </Link>
-            <form action={logoutAction}>
+            <form
+              action={async () => {
+                // 같은 브라우저를 다음에 쓰는 사람에게 이 계정의 푸시 알림이 가지 않게 한다
+                await unlinkPushOnLogout();
+                await logoutAction();
+              }}
+            >
               <button role="menuitem" className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50">
                 <LogOut size={15} /> 로그아웃
               </button>

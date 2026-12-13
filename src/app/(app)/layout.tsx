@@ -5,6 +5,7 @@ import { getSidebarProjects, getUnreadCount } from "@/server/queries";
 import { Sidebar } from "@/components/layout/sidebar";
 import { SearchBox } from "@/components/layout/search-box";
 import { HeaderActions } from "@/components/layout/header-actions";
+import { PushSync } from "@/components/notifications/push-sync";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
@@ -21,6 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <div className="mx-auto max-w-6xl p-4 md:p-6">{children}</div>
         </main>
       </div>
+      <PushSync userId={user.id} />
       <Suspense>
         <WelcomeNotice name={user.name} />
       </Suspense>

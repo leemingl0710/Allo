@@ -22,7 +22,7 @@ export default async function SettingsPage() {
       </Card>
       <Card className="p-5">
         <h2 className="mb-3 text-sm font-semibold">브라우저 푸시 알림</h2>
-        <PushToggle />
+        <PushToggle userId={user.id} />
         <p className="mt-1 text-xs text-slate-400">
           일정 알림은 일정마다 설정한 시각에, 할 일은 마감 전날과 당일 오전 9시에 알려 드립니다.
         </p>
