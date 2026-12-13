@@ -29,11 +29,20 @@ function ruleFor(ev: RecurringLike) {
   return rrulestr(ev.rrule!, { dtstart: toFloating(ev.start) });
 }
 
+/**
+ * 일정 [start, end)가 범위 [rangeStart, rangeEnd)와 겹치는지.
+ * end는 배타적이므로(종일 일정은 다음날 0시) end == rangeStart면 겹치지 않는다.
+ * 길이 0인 일정(start == end)은 시작 시각이 범위 안에 있으면 포함한다.
+ */
+function overlapsRange(start: number, end: number, rangeStart: number, rangeEnd: number) {
+  return start < rangeEnd && (end > rangeStart || start >= rangeStart);
+}
+
 /** [rangeStart, rangeEnd) 와 겹치는 모든 회차를 펼친다 */
 export function expandEvent<T extends RecurringLike>(ev: T, rangeStart: Date, rangeEnd: Date): Occurrence<T>[] {
   const duration = ev.end.getTime() - ev.start.getTime();
   if (!ev.rrule) {
-    const overlaps = ev.start < rangeEnd && ev.end >= rangeStart;
+    const overlaps = overlapsRange(ev.start.getTime(), ev.end.getTime(), rangeStart.getTime(), rangeEnd.getTime());
     return overlaps
       ? [{ ...ev, key: ev.id, occurrenceStart: ev.start, occurrenceEnd: ev.end, isRecurring: false }]
       : [];
@@ -45,7 +54,7 @@ export function expandEvent<T extends RecurringLike>(ev: T, rangeStart: Date, ra
     .between(from, to, true)
     .map(fromFloating)
     .filter((s) => !excluded.has(s.getTime()))
-    .filter((s) => s < rangeEnd && s.getTime() + duration >= rangeStart.getTime())
+    .filter((s) => overlapsRange(s.getTime(), s.getTime() + duration, rangeStart.getTime(), rangeEnd.getTime()))
     .map((s) => ({
       ...ev,
       key: `${ev.id}::${s.toISOString()}`,
