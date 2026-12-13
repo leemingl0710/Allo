@@ -22,6 +22,8 @@ export type TodoDTO = {
   assignee?: { id: string; name: string } | null;
   event?: { id: string; title: string } | null;
   project?: { id: string; name: string; color: string } | null;
+  /** 여러 프로젝트가 섞인 목록에서 항목별 편집 가능 여부 (없으면 목록의 canEdit을 따름) */
+  canEdit?: boolean;
 };
 
 type EventOpt = { id: string; title: string };
@@ -33,6 +35,7 @@ export function TodoList({
   events = [],
   showProject,
   quickAdd,
+  hideFilter,
 }: {
   todos: TodoDTO[];
   projectId?: string | null;
@@ -41,6 +44,8 @@ export function TodoList({
   showProject?: boolean;
   /** 추가 입력창 표시 (기본: canEdit) */
   quickAdd?: boolean;
+  /** 진행·완료·전체 탭 숨김 (완료 안 된 것만 넘길 때) */
+  hideFilter?: boolean;
 }) {
   const [editing, setEditing] = useState<TodoDTO | null>(null);
   const [filter, setFilter] = useState<"all" | "open" | "done">("open");
@@ -49,7 +54,7 @@ export function TodoList({
   return (
     <div className="space-y-3">
       {(quickAdd ?? canEdit) && <QuickAdd projectId={projectId} />}
-      <div className="flex gap-1 text-xs">
+      <div className={clsx("flex gap-1 text-xs", hideFilter && "hidden")}>
         {(["open", "done", "all"] as const).map((f) => (
           <button
             key={f}
@@ -65,7 +70,7 @@ export function TodoList({
       ) : (
         <ul className="divide-y divide-slate-100">
           {shown.map((t) => (
-            <TodoRow key={t.id} todo={t} canEdit={canEdit} showProject={showProject} onEdit={() => setEditing(t)} />
+            <TodoRow key={t.id} todo={t} canEdit={canEdit && t.canEdit !== false} showProject={showProject} onEdit={() => setEditing(t)} />
           ))}
         </ul>
       )}
@@ -141,7 +146,7 @@ export function TodoRow({
   );
 }
 
-function QuickAdd({ projectId }: { projectId: string | null }) {
+export function QuickAdd({ projectId }: { projectId: string | null }) {
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
   const [priority, setPriority] = useState("MEDIUM");

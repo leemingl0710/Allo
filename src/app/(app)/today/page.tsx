@@ -1,22 +1,17 @@
 import { AlertTriangle, CalendarClock, CheckSquare, Clock } from "lucide-react";
 import { requireUser } from "@/auth";
-import { db } from "@/lib/db";
 import { getSidebarProjects, getTodayData } from "@/server/queries";
 import { formatFullDate } from "@/lib/dates";
 import { Card } from "@/components/ui";
 import { EventList, type EventListItem } from "@/components/event/event-list";
-import { TodoList, type TodoDTO } from "@/components/todo/todo-list";
+import { QuickAdd, TodoList, type TodoDTO } from "@/components/todo/todo-list";
 import { toEventDTO } from "@/components/event/types";
 
 export const metadata = { title: "오늘 · Allo" };
 
 export default async function TodayPage() {
   const user = await requireUser();
-  const [data, projects, personalTodos] = await Promise.all([
-    getTodayData(user.id),
-    getSidebarProjects(user.id),
-    db.todo.findMany({ where: { projectId: null, createdById: user.id, done: false, dueDate: null }, orderBy: { order: "asc" } }),
-  ]);
+  const [data, projects] = await Promise.all([getTodayData(user.id), getSidebarProjects(user.id)]);
   const roleOf = new Map(projects.map((p) => [p.id, p.role]));
   const canEdit = (e: { projectId: string | null }) => (e.projectId ? roleOf.get(e.projectId) !== "VIEWER" : true);
 
@@ -34,8 +29,25 @@ export default async function TodayPage() {
     project: e.project,
     canEdit: canEdit(e),
   }));
-  const todo = (t: (typeof data.overdue)[number]): TodoDTO => ({ ...t, dueDate: t.dueDate?.toISOString() ?? null });
+  // 보기 권한만 있는 프로젝트의 할 일은 체크·수정 버튼을 주지 않는다
+  const todo = (t: (typeof data.overdue)[number]): TodoDTO => ({
+    ...t,
+    dueDate: t.dueDate?.toISOString() ?? null,
+    canEdit: canEdit(t),
+  });
   const total = data.overdue.length + data.dueToday.length;
+  const stats = [
+    { label: "오늘 일정", value: data.todayEvents.length },
+    { label: "오늘 마감", value: data.dueToday.length },
+    { label: "기한 지남", value: data.overdue.length, tone: data.overdue.length ? "text-red-600" : undefined },
+    { label: "3일 내 마감", value: data.dueSoon.length + data.deadlineEvents.length, tone: "text-brand-600" },
+  ];
+  const groups = [
+    { title: "기한 지남", todos: data.overdue, count: data.overdue.length, tone: "text-red-600" },
+    { title: "오늘", todos: data.dueToday, count: data.dueToday.length },
+    { title: "3일 내", todos: data.dueSoon, count: data.dueSoon.length },
+    { title: "나중에 · 기한 없음", todos: data.later, count: data.laterCount, tone: "text-slate-500" },
+  ].filter((g) => g.todos.length > 0);
 
   return (
     <div className="space-y-5">
@@ -47,13 +59,21 @@ export default async function TodayPage() {
         </h1>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="p-4 sm:p-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {stats.map((s) => (
+          <Card key={s.label} className="px-4 py-3">
+            <p className="text-xs text-slate-500">{s.label}</p>
+            <p className={`mt-0.5 text-2xl font-bold ${s.tone ?? ""}`}>{s.value}</p>
+          </Card>
+        ))}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="p-4 sm:p-5 lg:col-span-2">
           <EventList
             items={todayItems}
             projects={projects}
             empty="오늘 일정이 없습니다."
-            addLabel="일정"
             title={
               <>
                 <CalendarClock size={16} /> 오늘 일정
@@ -61,56 +81,39 @@ export default async function TodayPage() {
               </>
             }
           />
-        </Card>
-
-        <Section icon={<CheckSquare size={16} />} title="오늘 마감 할 일" count={data.dueToday.length}>
-          <TodoList todos={data.dueToday.map(todo)} canEdit quickAdd={false} showProject />
-        </Section>
-
-        {data.overdue.length > 0 && (
-          <Section icon={<AlertTriangle size={16} className="text-red-500" />} title="기한 지남" count={data.overdue.length} tone="red">
-            <TodoList todos={data.overdue.map(todo)} canEdit quickAdd={false} showProject />
-          </Section>
-        )}
-
-        <Section icon={<Clock size={16} />} title="3일 내 마감" count={data.dueSoon.length + data.deadlineEvents.length}>
-          <TodoList todos={data.dueSoon.map(todo)} canEdit quickAdd={false} showProject />
           {deadlineItems.length > 0 && (
-            <div className="mt-3 border-t border-slate-100 pt-3">
-              <p className="mb-1 text-xs font-semibold text-slate-500">마감 임박 일정</p>
+            <div className="mt-4 border-t border-slate-100 pt-3">
+              <p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                <Clock size={13} /> 3일 안에 끝나는 일정
+              </p>
               <EventList items={deadlineItems} projects={projects} mode="deadline" empty="" />
             </div>
           )}
-        </Section>
+        </Card>
 
-        <Section icon={<CheckSquare size={16} />} title="내 할 일 (기한 없음)">
-          <TodoList todos={personalTodos.map((t) => ({ ...t, dueDate: null }))} canEdit />
-        </Section>
+        <Card className="p-4 sm:p-5">
+          <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+            <CheckSquare size={16} /> 할 일
+          </h2>
+          <div className="space-y-4">
+            {/* 날짜를 넣어도 아래 묶음 중 하나에 나타난다 */}
+            <QuickAdd projectId={null} />
+            {groups.length === 0 && <p className="text-sm text-slate-400">남은 할 일이 없습니다.</p>}
+            {groups.map((g) => (
+              <section key={g.title}>
+                <h3 className={`mb-1 flex items-center gap-1.5 text-xs font-semibold ${g.tone ?? "text-slate-700"}`}>
+                  {g.tone === "text-red-600" && <AlertTriangle size={13} />}
+                  {g.title} <span className="font-normal text-slate-400">{g.count}</span>
+                </h3>
+                <TodoList todos={g.todos.map(todo)} canEdit quickAdd={false} showProject hideFilter />
+                {g.count > g.todos.length && (
+                  <p className="mt-1 text-xs text-slate-400">마감이 먼 것과 오래된 것 {g.count - g.todos.length}개는 생략했습니다.</p>
+                )}
+              </section>
+            ))}
+          </div>
+        </Card>
       </div>
     </div>
-  );
-}
-
-function Section({
-  icon,
-  title,
-  count,
-  tone,
-  children,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  count?: number;
-  tone?: "red";
-  children: React.ReactNode;
-}) {
-  return (
-    <Card className={tone === "red" ? "border-red-200 p-4 sm:p-5" : "p-4 sm:p-5"}>
-      <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-        {icon} {title}
-        {count !== undefined && <span className="text-xs font-normal text-slate-400">{count}</span>}
-      </h2>
-      {children}
-    </Card>
   );
 }

@@ -14,7 +14,7 @@ import { moveEvent } from "@/server/actions/events";
 import { Button, ColorDot } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
-import { EventDialog, type EventDialogState } from "@/components/event/event-dialog";
+import { EVENTS_CHANGED, EventDialog, type EventDialogState } from "@/components/event/event-dialog";
 import type { ProjectOption } from "@/components/event/types";
 
 type Filters = { projectIds: string[]; statuses: Status[]; personal: boolean; routines: boolean; colorBy: "status" | "project" };
@@ -63,6 +63,11 @@ export function CalendarView({
 
   const refetch = useCallback(() => ref.current?.getApi().refetchEvents(), []);
   useEffect(refetch, [filters, refetch]);
+  // 상단 '일정 등록'처럼 이 화면 밖에서 일정을 만들면 다시 불러온다
+  useEffect(() => {
+    window.addEventListener(EVENTS_CHANGED, refetch);
+    return () => window.removeEventListener(EVENTS_CHANGED, refetch);
+  }, [refetch]);
 
   const source = useMemo(
     () => async (arg: EventSourceFuncArg): Promise<EventInput[]> => {

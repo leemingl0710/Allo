@@ -159,12 +159,37 @@ export async function getTodayData(userId: string, now = new Date()) {
   // 공유 프로젝트에서는 나에게 배정됐거나 미배정인 것만
   const mine: Prisma.TodoWhereInput = { OR: [{ projectId: null }, { assigneeId: userId }, { assigneeId: null }] };
 
-  const [todos, todayEvents, deadlineEvents] = await Promise.all([
+  // 3일 뒤보다 먼 마감, 그리고 기한 없는 개인 할 일: 예전에는 홈 어디에도 안 보이던 것들
+  const laterDatedWhere: Prisma.TodoWhereInput = { AND: [todoScope, mine, { done: false, dueDate: { gte: soonEnd } }] };
+  const undatedWhere: Prisma.TodoWhereInput = { projectId: null, createdById: userId, done: false, dueDate: null };
+  const LATER_LIMIT = 20;
+  const [todos, laterDated, recentLater, undated, laterCount, todayEvents, deadlineEvents] = await Promise.all([
     db.todo.findMany({
       where: { AND: [todoScope, mine, { done: false, dueDate: { lt: soonEnd } }] },
       include: { project: { select: { id: true, name: true, color: true } } },
       orderBy: [{ dueDate: "asc" }, { priority: "desc" }],
     }),
+    db.todo.findMany({
+      where: laterDatedWhere,
+      include: { project: { select: { id: true, name: true, color: true } } },
+      orderBy: [{ dueDate: "asc" }, { priority: "desc" }],
+      take: LATER_LIMIT,
+    }),
+    // 마감이 먼 할 일을 방금 추가했어도 목록에서 잘리지 않게 최근 하루 안에 만든 것을 함께 가져온다
+    db.todo.findMany({
+      where: { AND: [laterDatedWhere, { createdAt: { gte: new Date(now.getTime() - 86_400_000) } }] },
+      include: { project: { select: { id: true, name: true, color: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 5,
+    }),
+    // 기한 없는 할 일은 최근 것부터: 방금 추가한 것이 잘리지 않게
+    db.todo.findMany({
+      where: undatedWhere,
+      include: { project: { select: { id: true, name: true, color: true } } },
+      orderBy: { createdAt: "desc" },
+      take: LATER_LIMIT,
+    }),
+    db.todo.count({ where: { OR: [laterDatedWhere, undatedWhere] } }),
     getCalendarEvents(userId, { start: today, end: tomorrow }),
     db.event.findMany({
       where: {
@@ -189,6 +214,13 @@ export async function getTodayData(userId: string, now = new Date()) {
     overdue: todos.filter((t) => t.dueDate! < today),
     dueToday: todos.filter((t) => t.dueDate! >= today && t.dueDate! < tomorrow),
     dueSoon: todos.filter((t) => t.dueDate! >= tomorrow),
+    later: [
+      ...[...laterDated, ...recentLater.filter((r) => !laterDated.some((t) => t.id === r.id))].sort(
+        (a, b) => a.dueDate!.getTime() - b.dueDate!.getTime(),
+      ),
+      ...undated,
+    ],
+    laterCount,
     todayEvents,
     deadlineEvents,
   };

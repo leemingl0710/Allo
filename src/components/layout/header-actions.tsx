@@ -1,17 +1,28 @@
 "use client";
 
 import clsx from "clsx";
-import { Bell, LogOut, Settings } from "lucide-react";
+import { Bell, LogOut, Plus, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { logoutAction } from "@/server/actions/auth";
 import { unlinkPushOnLogout } from "@/components/notifications/push-sync";
+import { EVENTS_CHANGED, EventDialog, type EventDialogState } from "@/components/event/event-dialog";
+import type { ProjectOption } from "@/components/event/types";
 
-/** 상단 오른쪽: 알림 기록 바로가기와 프로필 메뉴 */
-export function HeaderActions({ user, unread }: { user: { name: string; email: string }; unread: number }) {
+/** 상단 오른쪽: 일정 등록, 알림 기록 바로가기, 프로필 메뉴 */
+export function HeaderActions({
+  user,
+  unread,
+  projects,
+}: {
+  user: { name: string; email: string };
+  unread: number;
+  projects: ProjectOption[];
+}) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   // 바깥을 누르거나 Esc를 누르면 프로필 메뉴를 닫는다
@@ -31,6 +42,23 @@ export function HeaderActions({ user, unread }: { user: { name: string; email: s
 
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1">
+      <button
+        onClick={() => setDialog({ mode: "create" })}
+        className="mr-1 flex h-9 items-center gap-1 rounded-lg bg-brand-600 px-2.5 text-sm font-medium text-white hover:bg-brand-700 sm:px-3"
+        aria-label="일정 등록"
+      >
+        <Plus size={16} />
+        <span className="max-sm:hidden">일정 등록</span>
+      </button>
+      <EventDialog
+        state={dialog}
+        onClose={() => {
+          setDialog(null);
+          // 달력처럼 일정을 직접 불러오는 화면이 다시 불러오게 알린다
+          window.dispatchEvent(new Event(EVENTS_CHANGED));
+        }}
+        projects={projects}
+      />
       <Link
         href="/notifications"
         className={clsx(
