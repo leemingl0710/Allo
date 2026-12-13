@@ -47,7 +47,13 @@ export async function getCalendarEvents(userId: string, f: CalendarFilter) {
         f.statuses?.length ? { status: { in: f.statuses } } : {},
         f.routines === false ? { rrule: null } : {},
         // 반복 일정은 일단 모두 가져와서 펼친다 (시작이 범위 끝 이전인 것만)
-        { OR: [{ rrule: { not: null }, start: { lt: f.end } }, { rrule: null, start: { lt: f.end }, end: { gte: f.start } }] },
+        // end는 배타적(종일 일정은 다음날 0시)이므로 end == 범위 시작이면 제외. 길이 0 일정은 시작이 범위 안이면 포함
+        {
+          OR: [
+            { rrule: { not: null }, start: { lt: f.end } },
+            { rrule: null, start: { lt: f.end }, OR: [{ end: { gt: f.start } }, { start: { gte: f.start } }] },
+          ],
+        },
       ],
     },
     include: eventInclude,
@@ -164,7 +170,14 @@ export async function getTodayData(userId: string, now = new Date()) {
       where: {
         AND: [
           { OR: [{ projectId: null, ownerId: userId }, { projectId: { in: projectIds } }] },
-          { rrule: null, status: { not: "DONE" }, end: { gte: tomorrow, lt: soonEnd } },
+          { rrule: null, status: { not: "DONE" } },
+          // 마감 시각(displayEnd)이 [내일 0시, soonEnd) 안인 것. 종일 일정의 end는 다음날 0시(배타)라서 한 칸 밀어 비교한다
+          {
+            OR: [
+              { allDay: false, end: { gte: tomorrow, lt: soonEnd } },
+              { allDay: true, end: { gt: tomorrow, lte: soonEnd } },
+            ],
+          },
         ],
       },
       include: eventInclude,
