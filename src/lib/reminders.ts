@@ -60,19 +60,38 @@ export async function runEventReminders(now = new Date()) {
   return sent;
 }
 
+/**
+ * 할 일 마감 알림 수신자.
+ * 개인 할 일은 작성자. 프로젝트 할 일은 아직 멤버인 담당자 → 아직 멤버인 작성자 순이고,
+ * 둘 다 나갔으면 일정 알림(recipientsFor)처럼 보기 전용이 아닌 멤버 전체에게 보낸다.
+ */
+function todoRecipients(t: {
+  assigneeId: string | null;
+  createdById: string;
+  project: { members: { userId: string; role: string }[] } | null;
+}) {
+  if (!t.project) return [t.assigneeId ?? t.createdById];
+  const members = t.project.members;
+  const isMember = (userId: string) => members.some((m) => m.userId === userId);
+  if (t.assigneeId && isMember(t.assigneeId)) return [t.assigneeId];
+  if (isMember(t.createdById)) return [t.createdById];
+  return members.filter((m) => m.role !== "VIEWER").map((m) => m.userId);
+}
+
 export async function runTodoReminders(now = new Date()) {
   const today = startOfAppDay(now);
   const remindAt = new Date(today.getTime() + TODO_REMIND_HOUR * 3_600_000);
   if (now < remindAt) return 0; // 매일 오전 9시 이후 한 번
   const todos = await db.todo.findMany({
     where: { done: false, dueDate: { gte: today, lt: addDays(today, 2) } },
-    include: { project: { select: { name: true } } },
+    // 수신자 멤버십 확인용으로 프로젝트 멤버를 함께 조회 (할 일마다 따로 묻지 않게)
+    include: { project: { select: { name: true, members: { select: { userId: true, role: true } } } } },
   });
   const dayKey = new Date(today.getTime() + TZ_OFFSET_MIN * 60_000).toISOString().slice(0, 10);
   let sent = 0;
   for (const t of todos) {
     const isToday = t.dueDate! < addDays(today, 1);
-    const users = t.assigneeId ? [t.assigneeId] : [t.createdById];
+    const users = todoRecipients(t);
     for (const userId of users) {
       const ok = await notify({
         userId,
