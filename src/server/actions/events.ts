@@ -45,9 +45,20 @@ export async function updateEvent(id: string, input: unknown) {
       else if (ev.ownerId !== user.id) throw new ForbiddenError("다른 사람의 일정을 개인 일정으로 옮길 수 없습니다.");
     }
     await assertAssignee(data.projectId, data.assigneeId);
-    await db.event.update({
-      where: { id },
-      data: { ...data, exdates: data.rrule && data.rrule === ev.rrule ? ev.exdates : [] },
+    const projectChanged = data.projectId !== ev.projectId;
+    await db.$transaction(async (tx) => {
+      // 권한 확인·연결 해제 판단은 읽어 둔 projectId 기준이므로, 그사이 다른 요청이 프로젝트를 바꿨으면 저장하지 않는다
+      const { count } = await tx.event.updateMany({
+        where: { id, projectId: ev.projectId },
+        data: { ...data, exdates: data.rrule && data.rrule === ev.rrule ? ev.exdates : [] },
+      });
+      if (count === 0) throw new UserError("일정이 그사이 변경되었습니다. 새로고침한 뒤 다시 시도하세요.");
+      // 프로젝트가 바뀌면 연결된 할 일·메모는 원래 프로젝트에 남기고 일정 연결만 끊는다
+      // (연결된 항목은 일정과 같은 프로젝트에 있어야 하고, 데이터를 다른 프로젝트로 옮기면 권한 문제가 생김)
+      if (projectChanged) {
+        await tx.todo.updateMany({ where: { eventId: id }, data: { eventId: null } });
+        await tx.memo.updateMany({ where: { eventId: id }, data: { eventId: null } });
+      }
     });
     revalidatePath("/", "layout");
   });
