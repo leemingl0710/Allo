@@ -188,7 +188,8 @@ model Memo {
 
   owner   User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  event   Event?   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// 일정이 지워져도 메모(업무일지·회고 등)는 남기고 연결만 끊는다
+  event   Event?   @relation(fields: [eventId], references: [id], onDelete: SetNull)
 
   @@index([ownerId])
   @@index([projectId])

@@ -32,7 +32,14 @@ export async function runEventReminders(now = new Date()) {
     // 알림 시각 = 회차 시작 - before 가 (now - LOOKBACK, now] 에 들어오는 회차
     const from = new Date(now.getTime() - LOOKBACK_MIN * 60_000 + before);
     const to = new Date(now.getTime() + before + 1);
-    const starts = occurrenceStartsBetween(ev, from, to);
+    let starts: Date[];
+    try {
+      starts = occurrenceStartsBetween(ev, from, to);
+    } catch (err) {
+      // 깨진 규칙 하나 때문에 다른 일정 알림까지 멈추지 않게 한다
+      console.error(`반복 규칙을 펼치지 못했습니다 (event ${ev.id})`, err);
+      continue;
+    }
     if (!starts.length) continue;
     const users = await recipientsFor(ev);
     for (const s of starts) {

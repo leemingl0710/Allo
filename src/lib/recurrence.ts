@@ -57,7 +57,15 @@ export function expandEvent<T extends RecurringLike>(ev: T, rangeStart: Date, ra
 
 export function expandEvents<T extends RecurringLike>(events: T[], rangeStart: Date, rangeEnd: Date) {
   return events
-    .flatMap((e) => expandEvent(e, rangeStart, rangeEnd))
+    .flatMap((e) => {
+      // 규칙 하나가 깨져 있어도 달력 전체가 멈추지 않도록 그 일정만 건너뛴다
+      try {
+        return expandEvent(e, rangeStart, rangeEnd);
+      } catch (err) {
+        console.error(`반복 규칙을 펼치지 못했습니다 (event ${e.id})`, err);
+        return [];
+      }
+    })
     .sort((a, b) => a.occurrenceStart.getTime() - b.occurrenceStart.getTime());
 }
 
@@ -90,6 +98,24 @@ export function buildRrule(r: RoutineRule): string {
   if (r.freq === "MONTHLY" && r.monthDays.length) opts.bymonthday = r.monthDays;
   if (r.until) opts.until = toFloating(r.until);
   return new RRule(opts).toString().replace(/^RRULE:/, "");
+}
+
+export const MAX_RRULE_INTERVAL = 366;
+
+/**
+ * 저장할 반복 규칙을 검증하고 앱이 만드는 형태(buildRrule)로 정규화한다.
+ * DAILY·WEEKLY·MONTHLY만 허용하고 그 밖의 항목(BYHOUR, COUNT 등)은 버린다. 잘못되면 throw.
+ */
+export function normalizeRrule(rule: string): string {
+  const o = RRule.parseString(rule.replace(/^RRULE:/i, ""));
+  if (o.freq !== RRule.DAILY && o.freq !== RRule.WEEKLY && o.freq !== RRule.MONTHLY) throw new Error("unsupported freq");
+  const interval = o.interval ?? 1;
+  if (!Number.isInteger(interval) || interval < 1 || interval > MAX_RRULE_INTERVAL) throw new Error("bad interval");
+  const r = parseRrule(rule.replace(/^RRULE:/i, ""));
+  if (r.freq === "WEEKLY" && r.weekdays.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) throw new Error("bad weekday");
+  if (r.freq === "MONTHLY" && r.monthDays.some((d) => !Number.isInteger(d) || d === 0 || d < -1 || d > 31)) throw new Error("bad monthday");
+  if (r.until && Number.isNaN(r.until.getTime())) throw new Error("bad until");
+  return buildRrule(r);
 }
 
 export function parseRrule(rule: string): RoutineRule {

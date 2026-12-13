@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { normalizeRrule } from "@/lib/recurrence";
 
 export const loginSchema = z.object({
   /** 아이디 또는 이메일 */
@@ -89,7 +90,15 @@ export const eventSchema = z
       .trim()
       .optional()
       .nullable()
-      .transform((v) => (v ? v : null)),
+      .transform((v, ctx) => {
+        if (!v) return null;
+        try {
+          return normalizeRrule(v);
+        } catch {
+          ctx.addIssue({ code: "custom", message: "반복 규칙이 올바르지 않습니다." });
+          return z.NEVER;
+        }
+      }),
     remindMinutesBefore: z
       .number()
       .int()

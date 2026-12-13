@@ -6,7 +6,7 @@ import { signIn, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { codeSchema, emailSchema, signupSchema, usernameSchema } from "@/lib/validators";
-import { checkCode, issueCode, VerificationError } from "@/lib/verification";
+import { checkCode, consumeCode, issueCode, VerificationError } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 
 export type FormState = { error?: string } | undefined;
@@ -44,26 +44,27 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
   if (await db.user.findUnique({ where: { username }, select: { id: true } })) return { error: "이미 사용 중인 아이디입니다." };
   if (await db.user.findUnique({ where: { email }, select: { id: true } })) return { error: "이미 가입된 이메일입니다." };
   try {
-    await checkCode(email, "SIGNUP", code, { consume: true });
-  } catch (e) {
-    if (e instanceof VerificationError) return { error: e.message };
-    throw e;
-  }
-  try {
-    await db.user.create({
-      data: {
-        username,
-        name,
-        email,
-        passwordHash: await bcrypt.hash(password, 10),
-        emailVerifiedAt: new Date(),
-        // 알림 센터에도 가입 완료 알림을 남긴다
-        notifications: {
-          create: { type: "WELCOME", title: "회원가입이 완료되었습니다", body: `${name}님, Allo에 오신 걸 환영해요!`, link: "/today" },
+    const verificationId = await checkCode(email, "SIGNUP", code);
+    const passwordHash = await bcrypt.hash(password, 10);
+    // 계정 생성과 인증번호 소모를 함께 처리: 생성이 실패하면 인증번호도 그대로 남는다
+    await db.$transaction(async (tx) => {
+      await tx.user.create({
+        data: {
+          username,
+          name,
+          email,
+          passwordHash,
+          emailVerifiedAt: new Date(),
+          // 알림 센터에도 가입 완료 알림을 남긴다
+          notifications: {
+            create: { type: "WELCOME", title: "회원가입이 완료되었습니다", body: `${name}님, Allo에 오신 걸 환영해요!`, link: "/today" },
+          },
         },
-      },
+      });
+      await consumeCode(tx, verificationId);
     });
   } catch (e) {
+    if (e instanceof VerificationError) return { error: e.message };
     // 확인과 생성 사이에 같은 아이디·이메일이 먼저 가입한 경우
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { error: "이미 사용 중인 아이디 또는 이메일입니다." };
     throw e;

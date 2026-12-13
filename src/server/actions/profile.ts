@@ -4,8 +4,9 @@ import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { requireUser, signOut } from "@/auth";
 import { db } from "@/lib/db";
+import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
-import { checkCode, issueCode } from "@/lib/verification";
+import { checkCode, consumeCode, issueCode } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 import { getOwnedSharedProjects } from "../queries";
 import { z } from "zod";
@@ -31,8 +32,17 @@ export async function updateProfile(input: unknown) {
       // 이메일 변경은 새 주소로 받은 인증번호가 있어야 한다
       if (await db.user.findUnique({ where: { email } })) throw new UserError("이미 사용 중인 이메일입니다.");
       if (!code) throw new UserError("새 이메일로 받은 인증번호를 입력하세요.");
-      await checkCode(email, "CHANGE_EMAIL", code, { consume: true, userId: user.id });
-      await db.user.update({ where: { id: user.id }, data: { name, email, emailVerifiedAt: new Date() } });
+      const verificationId = await checkCode(email, "CHANGE_EMAIL", code, user.id);
+      try {
+        await db.$transaction(async (tx) => {
+          await tx.user.update({ where: { id: user.id }, data: { name, email, emailVerifiedAt: new Date() } });
+          await consumeCode(tx, verificationId);
+        });
+      } catch (e) {
+        // 확인과 변경 사이에 다른 계정이 같은 이메일을 먼저 가져간 경우
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new UserError("이미 사용 중인 이메일입니다.");
+        throw e;
+      }
     }
     revalidatePath("/", "layout");
   });
