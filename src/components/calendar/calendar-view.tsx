@@ -17,8 +17,10 @@ import { STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
 import { EVENTS_CHANGED, EventDialog, type EventDialogState } from "@/components/event/event-dialog";
 import type { ProjectOption } from "@/components/event/types";
 
-type Filters = { projectIds: string[]; statuses: Status[]; personal: boolean; routines: boolean; colorBy: "status" | "project" };
-const DEFAULT: Filters = { projectIds: [], statuses: [], personal: true, routines: true, colorBy: "status" };
+const SCOPES = { all: "전체", personal: "개인", project: "프로젝트" } as const;
+type Scope = keyof typeof SCOPES;
+type Filters = { scope: Scope; projectIds: string[]; statuses: Status[]; routines: boolean; colorBy: "status" | "project" };
+const DEFAULT: Filters = { scope: "all", projectIds: [], statuses: [], routines: true, colorBy: "project" };
 const STORAGE = "allo:calendar-filters";
 
 export function CalendarView({
@@ -32,7 +34,7 @@ export function CalendarView({
   canCreate?: boolean;
 }) {
   const ref = useRef<FullCalendar>(null);
-  const [filters, setFilters] = useState<Filters>(DEFAULT);
+  const [filters, setFilters] = useState<Filters>(() => fixedProjectId ? { ...DEFAULT, colorBy: "status" } : DEFAULT);
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const [isMobile, setIsMobile] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -50,9 +52,19 @@ export function CalendarView({
     if (fixedProjectId) return;
     try {
       const saved = localStorage.getItem(STORAGE);
-      if (saved) setFilters({ ...DEFAULT, ...JSON.parse(saved) });
+      if (saved) {
+        const { scope, projectIds, statuses, personal, routines, colorBy } = JSON.parse(saved) as Partial<Filters> & { personal?: boolean };
+        const availableIds = projectIds?.filter((id) => projects.some((project) => project.id === id)) ?? [];
+        setFilters({
+          scope: scope ?? (personal === false || availableIds.length ? "project" : DEFAULT.scope),
+          projectIds: availableIds,
+          statuses: statuses ?? DEFAULT.statuses,
+          routines: routines ?? DEFAULT.routines,
+          colorBy: colorBy ?? DEFAULT.colorBy,
+        });
+      }
     } catch {}
-  }, [fixedProjectId]);
+  }, [fixedProjectId, projects]);
 
   const update = (patch: Partial<Filters>) =>
     setFilters((f) => {
@@ -74,9 +86,9 @@ export function CalendarView({
       const items = await fetchCalendarEvents({
         start: arg.start.toISOString(),
         end: arg.end.toISOString(),
-        projectIds: fixedProjectId ? [fixedProjectId] : filters.projectIds,
+        scope: fixedProjectId ? "project" : filters.scope,
+        projectIds: fixedProjectId ? [fixedProjectId] : filters.scope === "project" ? filters.projectIds : undefined,
         statuses: filters.statuses,
-        personal: filters.personal,
         routines: filters.routines,
       });
       return items.map((it) => {
@@ -84,7 +96,7 @@ export function CalendarView({
           filters.colorBy === "project" ? (it.project?.color ?? "#64748b") : STATUS_META[it.event.status].color;
         return {
           id: it.key,
-          title: `${it.isRecurring ? "↻ " : ""}${it.event.title}`,
+          title: `${it.isRecurring ? "↻ " : ""}${!fixedProjectId && it.project ? `[${it.project.name}] ` : ""}${it.event.title}`,
           start: it.occurrenceStart,
           end: it.occurrenceEnd,
           allDay: it.event.allDay,
@@ -101,9 +113,19 @@ export function CalendarView({
   );
 
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  const filterCount = filters.statuses.length + (filters.scope === "project" ? filters.projectIds.length : 0);
 
   return (
     <div className="space-y-3">
+      {!fixedProjectId && (
+        <div role="group" aria-label="일정 범위" className="flex flex-wrap items-center gap-2">
+          {(Object.keys(SCOPES) as Scope[]).map((scope) => (
+            <Chip key={scope} active={filters.scope === scope} onClick={() => update({ scope })}>
+              {SCOPES[scope]}
+            </Chip>
+          ))}
+        </div>
+      )}
       <div className="flex items-center gap-2 sm:hidden">
         <button
           type="button"
@@ -112,9 +134,9 @@ export function CalendarView({
           className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
         >
           <SlidersHorizontal size={15} /> 필터
-          {filters.statuses.length + filters.projectIds.length > 0 && (
+          {filterCount > 0 && (
             <span className="rounded-full bg-brand-600 px-1.5 text-[11px] font-semibold text-white">
-              {filters.statuses.length + filters.projectIds.length}
+              {filterCount}
             </span>
           )}
           <ChevronDown size={14} className={clsx("transition", filtersOpen && "rotate-180")} />
@@ -139,9 +161,12 @@ export function CalendarView({
             </Chip>
           ))}
         </div>
-        {!fixedProjectId && (
+        {!fixedProjectId && filters.scope === "project" && (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs font-medium text-slate-500">프로젝트</span>
+            <span className="mr-1 text-xs font-medium text-slate-500">프로젝트 선택</span>
+            {projects.length > 0 && (
+              <Chip active={filters.projectIds.length === 0} onClick={() => update({ projectIds: [] })}>모든 프로젝트</Chip>
+            )}
             {projects.map((p) => (
               <Chip key={p.id} active={filters.projectIds.includes(p.id)} onClick={() => update({ projectIds: toggle(filters.projectIds, p.id) })}>
                 <ColorDot color={p.color} /> {p.name}
@@ -151,12 +176,6 @@ export function CalendarView({
           </div>
         )}
         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
-          {!fixedProjectId && (
-            <label className={clsx("flex items-center gap-1", filters.projectIds.length && "opacity-40")} title="프로젝트를 고르면 개인 일정은 숨겨집니다">
-              <input type="checkbox" className="accent-brand-600" checked={filters.personal} onChange={(e) => update({ personal: e.target.checked })} />
-              개인 일정
-            </label>
-          )}
           <label className="flex items-center gap-1">
             <input type="checkbox" className="accent-brand-600" checked={filters.routines} onChange={(e) => update({ routines: e.target.checked })} />
             반복 일정
@@ -170,7 +189,7 @@ export function CalendarView({
             <option value="status">상태별 색</option>
             <option value="project">프로젝트별 색</option>
           </select>
-          {(filters.statuses.length > 0 || filters.projectIds.length > 0) && (
+          {filterCount > 0 && (
             <button className="text-brand-600 hover:underline" onClick={() => update({ statuses: [], projectIds: [] })}>
               필터 초기화
             </button>

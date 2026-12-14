@@ -31,15 +31,21 @@ export type CalendarFilter = {
   end: Date;
   projectIds?: string[]; // 비어 있으면 전체
   statuses?: EventStatus[];
+  scope?: "all" | "personal" | "project";
   personal?: boolean; // 개인 일정 포함 여부 (기본 true)
   routines?: boolean; // 반복 일정 포함 여부 (기본 true)
 };
 
 export async function getCalendarEvents(userId: string, f: CalendarFilter) {
-  const accessible = await accessibleProjectIds(userId);
-  const projectIds = f.projectIds?.length ? f.projectIds.filter((id) => accessible.includes(id)) : accessible;
-  const scope: Prisma.EventWhereInput[] = [{ projectId: { in: projectIds } }];
-  if (f.personal !== false && !f.projectIds?.length) scope.push({ projectId: null, ownerId: userId });
+  const scope: Prisma.EventWhereInput[] = [];
+  if (f.scope !== "personal") {
+    const accessible = await accessibleProjectIds(userId);
+    const projectIds = f.scope !== "all" && f.projectIds?.length ? f.projectIds.filter((id) => accessible.includes(id)) : accessible;
+    scope.push({ projectId: { in: projectIds } });
+  }
+  if (f.scope === "personal" || f.scope === "all" || (f.scope === undefined && f.personal !== false && !f.projectIds?.length)) {
+    scope.push({ projectId: null, ownerId: userId });
+  }
   const events = await db.event.findMany({
     where: {
       AND: [

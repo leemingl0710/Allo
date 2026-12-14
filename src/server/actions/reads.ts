@@ -37,6 +37,7 @@ const calendarQuery = z.object({
   end: z.coerce.date(),
   projectIds: z.array(z.string()).optional(),
   statuses: z.array(z.enum(STATUSES)).optional(),
+  scope: z.enum(["all", "personal", "project"]).optional(),
   personal: z.boolean().optional(),
   routines: z.boolean().optional(),
 });

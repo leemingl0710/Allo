@@ -71,7 +71,26 @@ test("프로젝트 · 일정 · 할 일 · 메모 · 검색 · 루틴", async ({
   await expect(page.getByText("매주 월·화·수·목·금·토·일")).toBeVisible();
 
   await go(page, "/calendar");
-  await expect(page.locator(".fc-event", { hasText: `루틴${id}` }).first()).toBeVisible();
+  const personalEvent = page.locator(".fc-event", { hasText: `루틴${id}` });
+  const projectEvent = page.locator(".fc-event", { hasText: `일정${id}` });
+  const scope = page.getByRole("group", { name: "일정 범위" });
+  await expect(personalEvent.first()).toBeVisible();
+  await expect(projectEvent).toBeVisible();
+  await scope.getByRole("button", { name: "개인", exact: true }).click();
+  await expect(projectEvent).toHaveCount(0);
+  await expect(personalEvent.first()).toBeVisible();
+  await scope.getByRole("button", { name: "프로젝트", exact: true }).click();
+  await expect(personalEvent).toHaveCount(0);
+  await expect(projectEvent).toBeVisible();
+  await page.getByRole("button", { name: `프로젝트${id}`, exact: true }).click();
+  await page.reload();
+  await expect(scope.getByRole("button", { name: "프로젝트", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: `프로젝트${id}`, exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(projectEvent).toBeVisible();
+  await expect(personalEvent).toHaveCount(0);
+  await scope.getByRole("button", { name: "전체", exact: true }).click();
+  await expect(personalEvent.first()).toBeVisible();
+  await expect(projectEvent).toBeVisible();
   // 상태 필터: 완료만 보면 루틴(시작 전)은 숨겨짐
   await page.getByRole("button", { name: "완료" }).click();
   await expect(page.locator(".fc-event", { hasText: `루틴${id}` })).toHaveCount(0);
