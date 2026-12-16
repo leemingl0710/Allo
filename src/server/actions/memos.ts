@@ -5,6 +5,7 @@ import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { requireItemAccess, requireProject } from "@/lib/authz";
 import { memoSchema } from "@/lib/validators";
+import { toMemoDTOs } from "@/server/dto";
 import { run, UserError } from "../action-utils";
 
 async function loadEditable(userId: string, id: string) {
@@ -12,6 +13,23 @@ async function loadEditable(userId: string, id: string) {
   if (!m) throw new UserError("메모를 찾을 수 없습니다.");
   await requireItemAccess(userId, m, "editContent");
   return m;
+}
+
+export async function getEditableMemo(id: string) {
+  return run(async () => {
+    const user = await requireUser();
+    const memo = await db.memo.findUnique({
+      where: { id },
+      include: {
+        project: { select: { id: true, name: true, color: true } },
+        event: { select: { id: true, title: true } },
+        owner: { select: { id: true, name: true } },
+      },
+    });
+    if (!memo) throw new UserError("메모를 찾을 수 없습니다.");
+    const role = await requireItemAccess(user.id, memo, "editContent");
+    return toMemoDTOs([memo], user.id, new Map(memo.projectId && role ? [[memo.projectId, role]] : []))[0];
+  });
 }
 
 /** 일정에 연결하면 프로젝트는 일정의 프로젝트를 따른다 */

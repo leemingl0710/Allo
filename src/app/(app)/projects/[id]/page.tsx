@@ -164,6 +164,7 @@ export default async function ProjectPage({
 
       {tab === "memos" && (
         <MemoBoard
+          userId={user.id}
           memos={toMemoDTOs(
             await getMemos(user.id, { projectId: id, q: sp.q, kind: sp.kind as never }),
             user.id,

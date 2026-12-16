@@ -24,7 +24,7 @@ export default async function MemosPage({
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">메모</h1>
-      <MemoBoard memos={toMemoDTOs(memos, user.id, new Map(projects.map((p) => [p.id, p.role])))} projects={projects} events={events} />
+      <MemoBoard userId={user.id} memos={toMemoDTOs(memos, user.id, new Map(projects.map((p) => [p.id, p.role])))} projects={projects} events={events} />
     </div>
   );
 }
