@@ -32,8 +32,33 @@ type MemoFields = Pick<MemoDTO, "title" | "content" | "kind" | "pinned"> & { pro
 type MemoDraft = { memoId: string | null; sourceProjectId: string | null; baseUpdatedAt?: string | null; fields: MemoFields; savedAt: string };
 type Drafts = Record<string, MemoDraft>;
 
+const isStr = (v: unknown): v is string => typeof v === "string";
+
+function isDraft(v: unknown): v is MemoDraft {
+  if (!v || typeof v !== "object") return false;
+  const d = v as Record<string, unknown>;
+  const f = d.fields as Record<string, unknown> | null | undefined;
+  return (
+    (d.memoId === null || isStr(d.memoId)) &&
+    (d.sourceProjectId === null || isStr(d.sourceProjectId)) &&
+    (d.baseUpdatedAt == null || isStr(d.baseUpdatedAt)) &&
+    isStr(d.savedAt) &&
+    !!f && typeof f === "object" &&
+    isStr(f.title) && isStr(f.content) && isStr(f.projectId) && isStr(f.eventId) &&
+    typeof f.pinned === "boolean" && isStr(f.kind) && f.kind in MEMO_KIND_META
+  );
+}
+
+/** 저장소 값이 깨져 있어도 화면이 죽지 않도록 형식이 맞는 초안만 돌려준다. */
 function readDrafts(key: string): Drafts {
-  return JSON.parse(localStorage.getItem(key) ?? "{}") as Drafts;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(localStorage.getItem(key) ?? "{}");
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  return Object.fromEntries(Object.entries(parsed).filter(([, d]) => isDraft(d))) as Drafts;
 }
 
 export function MemoBoard({
@@ -134,7 +159,12 @@ export function MemoBoard({
     setOpeningDraft(true);
     try {
       const result = await getEditableMemo(draft.memoId);
-      if (!handleResult(result) || !result.ok || !result.data) return;
+      if (!handleResult(result) || !result.ok) return;
+      if (!result.data) {
+        changeDraft(key, null);
+        toast("메모가 삭제되었거나 수정 권한이 없어 임시저장을 정리했습니다.", "error");
+        return;
+      }
       if (fixedProjectId && result.data.projectId !== fixedProjectId) {
         toast("메모가 다른 위치로 이동했습니다. 전체 메모에서 열어 주세요.", "error");
         return;
