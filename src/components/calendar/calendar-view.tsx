@@ -55,13 +55,15 @@ export function CalendarView({
       if (saved) {
         const { scope, projectIds, statuses, personal, routines, colorBy } = JSON.parse(saved) as Partial<Filters> & { personal?: boolean };
         const availableIds = projectIds?.filter((id) => projects.some((project) => project.id === id)) ?? [];
-        setFilters({
+        const next: Filters = {
           scope: scope ?? (personal === false || availableIds.length ? "project" : DEFAULT.scope),
           projectIds: availableIds,
           statuses: statuses ?? DEFAULT.statuses,
           routines: routines ?? DEFAULT.routines,
           colorBy: colorBy ?? DEFAULT.colorBy,
-        });
+        };
+        // projects가 새로 내려올 때마다 다시 실행되므로, 값이 같으면 그대로 둬서 불필요한 다시 불러오기를 막는다
+        setFilters((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       }
     } catch {}
   }, [fixedProjectId, projects]);
@@ -92,8 +94,9 @@ export function CalendarView({
         routines: filters.routines,
       });
       return items.map((it) => {
+        // 프로젝트 색 기준이어도 개인 일정은 프로젝트 색이 없으니 상태 색으로 보여 준다
         const color =
-          filters.colorBy === "project" ? (it.project?.color ?? "#64748b") : STATUS_META[it.event.status].color;
+          filters.colorBy === "project" && it.project ? it.project.color : STATUS_META[it.event.status].color;
         return {
           id: it.key,
           title: `${it.isRecurring ? "↻ " : ""}${!fixedProjectId && it.project ? `[${it.project.name}] ` : ""}${it.event.title}`,
