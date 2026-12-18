@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createMemo, deleteMemo, getEditableMemo, toggleMemoPin, updateMemo } from "@/server/actions/memos";
 import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, Textarea, modalFooter } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
@@ -28,7 +28,8 @@ export type MemoDTO = {
 };
 type EventOpt = { id: string; title: string; projectId: string | null };
 type MemoFields = Pick<MemoDTO, "title" | "content" | "kind" | "pinned"> & { projectId: string; eventId: string };
-type MemoDraft = { memoId: string | null; sourceProjectId: string | null; fields: MemoFields; savedAt: string };
+/** baseUpdatedAt: 초안을 만들 때 기준이 된 메모의 updatedAt. 서버 쪽이 그 뒤에 바뀌었으면 초안을 자동으로 쓰지 않는다. */
+type MemoDraft = { memoId: string | null; sourceProjectId: string | null; baseUpdatedAt?: string | null; fields: MemoFields; savedAt: string };
 type Drafts = Record<string, MemoDraft>;
 
 function readDrafts(key: string): Drafts {
@@ -300,6 +301,45 @@ function Grid({ memos, onOpen }: { memos: MemoDTO[]; onOpen: (m: MemoDTO) => voi
   );
 }
 
+const INDENT = "\t";
+
+function replaceRange(el: HTMLTextAreaElement, start: number, end: number, text: string) {
+  el.setSelectionRange(start, end);
+  // execCommand keeps the browser undo stack (Ctrl+Z) intact; fall back where it is unsupported.
+  if (!document.execCommand("insertText", false, text)) {
+    el.setRangeText(text, start, end, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+}
+
+// Tab inserts a real tab (rendered at 8 columns, so it stops at the next tab stop after any text); with a multi-line selection Tab/Shift+Tab indent or outdent each line.
+function handleIndentKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+  if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  const el = e.currentTarget;
+  const { value, selectionStart: start, selectionEnd: end } = el;
+
+  if (!e.shiftKey && !value.slice(start, end).includes("\n")) {
+    replaceRange(el, start, end, INDENT);
+    return;
+  }
+
+  const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+  const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
+  const lines = value.slice(lineStart, blockEnd).split("\n");
+  const next = e.shiftKey ? lines.map((l) => l.replace(/^(\t| {1,8})/, "")) : lines.map((l) => INDENT + l);
+  const firstDelta = next[0].length - lines[0].length;
+  const block = next.join("\n");
+
+  replaceRange(el, lineStart, blockEnd, block);
+  if (start === end) {
+    const caret = Math.max(lineStart, start + firstDelta);
+    el.setSelectionRange(caret, caret);
+  } else {
+    el.setSelectionRange(lineStart, lineStart + block.length);
+  }
+}
+
 /** 텍스트 안의 URL을 링크로 */
 function Linkify({ text }: { text: string }) {
   const parts = text.split(/(https?:\/\/[^\s]+)/g);
@@ -345,29 +385,63 @@ function MemoEditor({
     eventId: memo?.eventId ?? "",
   }));
   const [initialDraft] = useState(draft);
-  const [initial] = useState(initialDraft?.fields ?? original);
+  // 읽기 전용이면 초안을 보여 주지 않고, 초안 이후 서버 메모가 바뀌었으면 사용자가 고를 때까지 서버 내용을 보여 준다.
+  const draftStale = !!memo && !!initialDraft && initialDraft.baseUpdatedAt !== memo.updatedAt;
+  const [draftLoaded, setDraftLoaded] = useState(!readOnly && !!initialDraft && !draftStale);
+  const [initial, setInitial] = useState(draftLoaded && initialDraft ? initialDraft.fields : original);
   const [fields, setFields] = useState(initial);
   const { title, content, kind, pinned, projectId, eventId } = fields;
   const [preview, setPreview] = useState(readOnly);
   const [busy, setBusy] = useState(false);
   const [draftError, setDraftError] = useState("");
+  const tabMovesFocus = useRef(false);
 
   const eventOptions = events.filter((e) => (e.projectId ?? "") === projectId);
   const showProject = !fixedProjectId || initial.projectId !== fixedProjectId;
+  const matchesOriginal = Object.keys(original).every((key) => fields[key as keyof MemoFields] === original[key as keyof MemoFields]);
 
   function edit(patch: Partial<MemoFields>) {
     setFields((current) => ({ ...current, ...patch }));
+  }
+
+  function loadDraft() {
+    if (!initialDraft) return;
+    setInitial(initialDraft.fields);
+    setFields(initialDraft.fields);
+    setDraftLoaded(true);
+  }
+
+  // Esc를 누른 다음의 Tab은 들여쓰기 대신 원래대로 다음 칸으로 이동한다(키보드만으로 창을 빠져나갈 수 있게). Esc를 한 번 더 누르면 창이 닫힌다.
+  function onContentKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Escape" && !tabMovesFocus.current && !e.nativeEvent.isComposing) {
+      tabMovesFocus.current = true;
+      e.preventDefault();
+      return;
+    }
+    const escaped = tabMovesFocus.current;
+    tabMovesFocus.current = false;
+    if (e.key === "Tab" && escaped) return;
+    handleIndentKey(e);
+  }
+
+  function discard() {
+    if (busy || !confirm("저장하지 않은 변경 사항을 버릴까요?")) return;
+    if (draftLoaded && !onDraftChange(null)) {
+      setDraftError("임시저장을 지우지 못했습니다. 다시 시도해 주세요.");
+      return;
+    }
+    onDone();
   }
 
   function closeWithDraft() {
     if (busy) return;
     const changed = Object.keys(initial).some((key) => fields[key as keyof MemoFields] !== initial[key as keyof MemoFields]);
     if (!readOnly && changed) {
-      const matchesOriginal = Object.keys(original).every((key) => fields[key as keyof MemoFields] === original[key as keyof MemoFields]);
       const hasContent = !!(title.trim() || content.trim());
       const next = (memo ? !matchesOriginal : hasContent) ? {
         memoId: memo?.id ?? null,
         sourceProjectId: memo ? memo.projectId : initialDraft?.sourceProjectId ?? fixedProjectId ?? null,
+        baseUpdatedAt: memo?.updatedAt ?? null,
         fields,
         savedAt: new Date().toISOString(),
       } : null;
@@ -410,7 +484,13 @@ function MemoEditor({
   return (
     <Modal open onClose={closeWithDraft} title={memo ? (readOnly ? "메모" : "메모 수정") : "새 메모"} wide>
       <form onSubmit={submit} className="space-y-4">
-        {initialDraft && !readOnly && <Badge>임시 저장</Badge>}
+        {draftLoaded && <Badge>임시 저장</Badge>}
+        {!readOnly && initialDraft && !draftLoaded && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <span>임시저장한 뒤에 이 메모가 수정되어 최신 내용을 보여 줍니다.</span>
+            <Button type="button" variant="secondary" size="sm" onClick={loadDraft}>임시저장본 불러오기</Button>
+          </div>
+        )}
         {draftError && <p role="alert" className="text-sm text-red-600">{draftError}</p>}
         <fieldset disabled={readOnly || busy} className="space-y-4">
           <Field label="제목">
@@ -463,8 +543,18 @@ function MemoEditor({
                 <Linkify text={content || "(내용 없음)"} />
               </div>
             ) : (
-              <Textarea value={content} onChange={(e) => edit({ content: e.target.value })} rows={10} className="min-h-[50dvh] resize-y" placeholder="작업 노트, 회고, 참고 링크 등을 자유롭게 적으세요." />
+              <Textarea
+                value={content}
+                onChange={(e) => edit({ content: e.target.value })}
+                onKeyDown={onContentKeyDown}
+                onBlur={() => (tabMovesFocus.current = false)}
+                rows={10}
+                className="min-h-[50dvh] resize-y [tab-size:8]"
+                placeholder="작업 노트, 회고, 참고 링크 등을 자유롭게 적으세요."
+                aria-describedby="memo-content-keys"
+              />
             )}
+            {!preview && <p id="memo-content-keys" className="text-xs text-slate-400">Tab 들여쓰기 · Esc 누른 뒤 Tab으로 다음 칸 이동</p>}
           </div>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={pinned} onChange={(e) => edit({ pinned: e.target.checked })} className="size-4 accent-brand-600" />
@@ -487,6 +577,9 @@ function MemoEditor({
             <span />
           )}
           <div className="flex gap-2">
+            {!readOnly && (!matchesOriginal || draftLoaded) && (
+              <Button type="button" variant="ghost" disabled={busy} onClick={discard}>변경 취소</Button>
+            )}
             <Button type="button" variant="secondary" disabled={busy} onClick={closeWithDraft}>닫기</Button>
             {!readOnly && <Button type="submit" disabled={busy}>저장</Button>}
           </div>
