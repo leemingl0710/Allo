@@ -3,32 +3,35 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
-import { requireItemAccess, requireProject } from "@/lib/authz";
+import { ForbiddenError, requireItemAccess, requireProject } from "@/lib/authz";
 import { memoSchema } from "@/lib/validators";
 import { toMemoDTOs } from "@/server/dto";
 import { run, UserError } from "../action-utils";
 
+const editableInclude = {
+  project: { select: { id: true, name: true, color: true } },
+  event: { select: { id: true, title: true } },
+  owner: { select: { id: true, name: true } },
+} as const;
+
 async function loadEditable(userId: string, id: string) {
-  const m = await db.memo.findUnique({ where: { id } });
-  if (!m) throw new UserError("메모를 찾을 수 없습니다.");
-  await requireItemAccess(userId, m, "editContent");
-  return m;
+  const memo = await db.memo.findUnique({ where: { id }, include: editableInclude });
+  if (!memo) throw new UserError("메모를 찾을 수 없습니다.");
+  const role = await requireItemAccess(userId, memo, "editContent");
+  return { memo, role };
 }
 
+/** 임시저장을 열 때 사용. 메모가 없어졌거나 수정 권한이 없으면 null을 돌려준다. */
 export async function getEditableMemo(id: string) {
   return run(async () => {
     const user = await requireUser();
-    const memo = await db.memo.findUnique({
-      where: { id },
-      include: {
-        project: { select: { id: true, name: true, color: true } },
-        event: { select: { id: true, title: true } },
-        owner: { select: { id: true, name: true } },
-      },
-    });
-    if (!memo) throw new UserError("메모를 찾을 수 없습니다.");
-    const role = await requireItemAccess(user.id, memo, "editContent");
-    return toMemoDTOs([memo], user.id, new Map(memo.projectId && role ? [[memo.projectId, role]] : []))[0];
+    try {
+      const { memo, role } = await loadEditable(user.id, id);
+      return toMemoDTOs([memo], user.id, new Map(memo.projectId && role ? [[memo.projectId, role]] : []))[0];
+    } catch (e) {
+      if (e instanceof UserError || e instanceof ForbiddenError) return null;
+      throw e;
+    }
   });
 }
 
@@ -59,7 +62,7 @@ export async function createMemo(input: unknown) {
 export async function updateMemo(id: string, input: unknown) {
   return run(async () => {
     const user = await requireUser();
-    const m = await loadEditable(user.id, id);
+    const { memo: m } = await loadEditable(user.id, id);
     const data = memoSchema.parse(input);
     const links = await resolveLinks(user.id, data);
     if (!links.projectId && m.ownerId !== user.id) throw new UserError("다른 사람의 메모를 개인 메모로 옮길 수 없습니다.");
