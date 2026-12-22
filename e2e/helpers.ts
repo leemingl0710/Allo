@@ -35,12 +35,12 @@ export async function requestCode(page: Page, email: string) {
 export async function signup(page: Page, name: string, email: string, password = "password123!") {
   page.on("dialog", (d) => d.accept());
   await go(page, "/signup");
-  await page.getByLabel("아이디", { exact: true }).fill(`u${email.split("@")[0].replace(/[^a-z0-9_]/g, "")}`.slice(0, 20).padEnd(6, "0"));
+  await page.locator("#su-id").fill(`u${email.split("@")[0].replace(/[^a-z0-9_]/g, "")}`.slice(0, 20).padEnd(6, "0"));
   await page.getByRole("button", { name: "중복 확인" }).click();
   await expect(page.getByText("사용할 수 있는 아이디입니다.")).toBeVisible();
-  await page.getByLabel("비밀번호", { exact: true }).fill(password);
-  await page.getByLabel("비밀번호 확인").fill(password);
-  await page.getByLabel("이름").fill(name);
+  await page.locator("#su-pw").fill(password);
+  await page.locator("#su-pw2").fill(password);
+  await page.locator("#su-name").fill(name);
   await requestCode(page, email);
   await page.getByLabel("인증번호", { exact: true }).fill(await readCode(email));
   await page.getByRole("button", { name: "확인", exact: true }).click();

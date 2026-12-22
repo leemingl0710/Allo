@@ -8,8 +8,8 @@ import { can } from "@/lib/permissions";
 import { STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import { dday, displayEnd, formatRange } from "@/lib/dates";
 import { Card, ColorDot, Empty, ProgressBar } from "@/components/ui";
-import { CalendarView } from "@/components/calendar/calendar-view";
 import { Kanban } from "@/components/project/kanban";
+import { Gantt } from "@/components/project/gantt";
 import { MembersPanel } from "@/components/project/members-panel";
 import { ProjectHeaderActions } from "@/components/project/header-actions";
 import { TodoList, type TodoDTO } from "@/components/todo/todo-list";
@@ -19,7 +19,7 @@ import { toEventDTO } from "@/components/event/types";
 const TABS = [
   { key: "overview", label: "개요" },
   { key: "board", label: "일정 보드" },
-  { key: "calendar", label: "달력" },
+  { key: "gantt", label: "간트차트" },
   { key: "todos", label: "할 일" },
   { key: "memos", label: "메모" },
   { key: "members", label: "멤버" },
@@ -37,7 +37,9 @@ export default async function ProjectPage({
   const detail = await getProjectDetail(user.id, id);
   if (!detail) notFound();
   const { project, role, stats } = detail;
-  const tab = TABS.some((t) => t.key === sp.tab) ? sp.tab! : "overview";
+  // 예전 '달력' 탭 링크는 간트차트로 보낸다
+  const wanted = sp.tab === "calendar" ? "gantt" : sp.tab;
+  const tab = TABS.some((t) => t.key === wanted) ? wanted! : "overview";
   const canEdit = can(role, "editContent");
   const projects = await getSidebarProjects(user.id);
 
@@ -154,7 +156,14 @@ export default async function ProjectPage({
         />
       )}
 
-      {tab === "calendar" && <CalendarView projects={projects} fixedProjectId={id} canCreate={canEdit} />}
+      {tab === "gantt" && (
+        <Gantt
+          events={project.events.map((e) => ({ ...toEventDTO(e), assignee: e.assignee }))}
+          projects={projects}
+          projectId={id}
+          canEdit={canEdit}
+        />
+      )}
 
       {tab === "todos" && (
         <Card className="p-4 sm:p-5">

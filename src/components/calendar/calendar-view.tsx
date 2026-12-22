@@ -25,16 +25,13 @@ const STORAGE = "allo:calendar-filters";
 
 export function CalendarView({
   projects,
-  fixedProjectId,
   canCreate = true,
 }: {
   projects: ProjectOption[];
-  /** 프로젝트 상세에서 사용 시 해당 프로젝트로 고정 */
-  fixedProjectId?: string;
   canCreate?: boolean;
 }) {
   const ref = useRef<FullCalendar>(null);
-  const [filters, setFilters] = useState<Filters>(() => fixedProjectId ? { ...DEFAULT, colorBy: "status" } : DEFAULT);
+  const [filters, setFilters] = useState<Filters>(DEFAULT);
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const [isMobile, setIsMobile] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -49,27 +46,28 @@ export function CalendarView({
   }, []);
 
   useEffect(() => {
-    if (fixedProjectId) return;
     try {
       const saved = localStorage.getItem(STORAGE);
       if (saved) {
         const { scope, projectIds, statuses, personal, routines, colorBy } = JSON.parse(saved) as Partial<Filters> & { personal?: boolean };
         const availableIds = projectIds?.filter((id) => projects.some((project) => project.id === id)) ?? [];
-        setFilters({
+        const next: Filters = {
           scope: scope ?? (personal === false || availableIds.length ? "project" : DEFAULT.scope),
           projectIds: availableIds,
           statuses: statuses ?? DEFAULT.statuses,
           routines: routines ?? DEFAULT.routines,
           colorBy: colorBy ?? DEFAULT.colorBy,
-        });
+        };
+        // projects가 새로 내려올 때마다 다시 실행되므로, 값이 같으면 그대로 둬서 불필요한 다시 불러오기를 막는다
+        setFilters((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       }
     } catch {}
-  }, [fixedProjectId, projects]);
+  }, [projects]);
 
   const update = (patch: Partial<Filters>) =>
     setFilters((f) => {
       const next = { ...f, ...patch };
-      if (!fixedProjectId) localStorage.setItem(STORAGE, JSON.stringify(next));
+      localStorage.setItem(STORAGE, JSON.stringify(next));
       return next;
     });
 
@@ -86,17 +84,18 @@ export function CalendarView({
       const items = await fetchCalendarEvents({
         start: arg.start.toISOString(),
         end: arg.end.toISOString(),
-        scope: fixedProjectId ? "project" : filters.scope,
-        projectIds: fixedProjectId ? [fixedProjectId] : filters.scope === "project" ? filters.projectIds : undefined,
+        scope: filters.scope,
+        projectIds: filters.scope === "project" ? filters.projectIds : undefined,
         statuses: filters.statuses,
         routines: filters.routines,
       });
       return items.map((it) => {
+        // 프로젝트 색 기준이어도 개인 일정은 프로젝트 색이 없으니 상태 색으로 보여 준다
         const color =
-          filters.colorBy === "project" ? (it.project?.color ?? "#64748b") : STATUS_META[it.event.status].color;
+          filters.colorBy === "project" && it.project ? it.project.color : STATUS_META[it.event.status].color;
         return {
           id: it.key,
-          title: `${it.isRecurring ? "↻ " : ""}${!fixedProjectId && it.project ? `[${it.project.name}] ` : ""}${it.event.title}`,
+          title: `${it.isRecurring ? "↻ " : ""}${it.project ? `[${it.project.name}] ` : ""}${it.event.title}`,
           start: it.occurrenceStart,
           end: it.occurrenceEnd,
           allDay: it.event.allDay,
@@ -109,7 +108,7 @@ export function CalendarView({
       });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(filters), fixedProjectId],
+    [JSON.stringify(filters)],
   );
 
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
@@ -117,15 +116,13 @@ export function CalendarView({
 
   return (
     <div className="space-y-3">
-      {!fixedProjectId && (
-        <div role="group" aria-label="일정 범위" className="flex flex-wrap items-center gap-2">
-          {(Object.keys(SCOPES) as Scope[]).map((scope) => (
-            <Chip key={scope} active={filters.scope === scope} onClick={() => update({ scope })}>
-              {SCOPES[scope]}
-            </Chip>
-          ))}
-        </div>
-      )}
+      <div role="group" aria-label="일정 범위" className="flex flex-wrap items-center gap-2">
+        {(Object.keys(SCOPES) as Scope[]).map((scope) => (
+          <Chip key={scope} active={filters.scope === scope} onClick={() => update({ scope })}>
+            {SCOPES[scope]}
+          </Chip>
+        ))}
+      </div>
       <div className="flex items-center gap-2 sm:hidden">
         <button
           type="button"
@@ -142,7 +139,7 @@ export function CalendarView({
           <ChevronDown size={14} className={clsx("transition", filtersOpen && "rotate-180")} />
         </button>
         {canCreate && (
-          <Button className="ml-auto" onClick={() => setDialog({ mode: "create", defaults: { projectId: fixedProjectId ?? null } })}>
+          <Button className="ml-auto" onClick={() => setDialog({ mode: "create", defaults: { projectId: null } })}>
             <Plus size={15} /> 일정
           </Button>
         )}
@@ -161,7 +158,7 @@ export function CalendarView({
             </Chip>
           ))}
         </div>
-        {!fixedProjectId && filters.scope === "project" && (
+        {filters.scope === "project" && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-xs font-medium text-slate-500">프로젝트 선택</span>
             {projects.length > 0 && (
@@ -196,7 +193,7 @@ export function CalendarView({
           )}
         </div>
         {canCreate && (
-          <Button size="sm" className="ml-auto max-sm:hidden" onClick={() => setDialog({ mode: "create", defaults: { projectId: fixedProjectId ?? null } })}>
+          <Button size="sm" className="ml-auto max-sm:hidden" onClick={() => setDialog({ mode: "create", defaults: { projectId: null } })}>
             <Plus size={14} /> 일정
           </Button>
         )}
@@ -228,7 +225,7 @@ export function CalendarView({
           select={(info) =>
             setDialog({
               mode: "create",
-              defaults: { start: info.start.toISOString(), end: info.end.toISOString(), allDay: info.allDay, projectId: fixedProjectId ?? null },
+              defaults: { start: info.start.toISOString(), end: info.end.toISOString(), allDay: info.allDay, projectId: null },
             })
           }
           eventClick={(info) => {
