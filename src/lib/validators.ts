@@ -133,3 +133,48 @@ export const inviteSchema = z.object({
   email: z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다."),
   role: z.enum(["ADMIN", "EDITOR", "VIEWER"]).default("EDITOR"),
 });
+
+/** "YYYY-MM-DD" 날짜 (앱 시간대 기준 날짜) */
+export const dateOnlySchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "날짜 형식이 올바르지 않습니다.")
+  .refine((v) => !isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), "날짜 형식이 올바르지 않습니다.");
+
+const days = (label: string, min: number, max: number) =>
+  z.coerce
+    .number({ message: `${label}을(를) 숫자로 입력하세요.` })
+    .int(`${label}은(는) 정수로 입력하세요.`)
+    .min(min, `${label}은(는) ${min} 이상이어야 합니다.`)
+    .max(max, `${label}은(는) ${max} 이하여야 합니다.`);
+
+export const leavePolicySchema = z
+  .object({
+    basis: z.enum(["HIRE_DATE", "FISCAL_YEAR"]),
+    fiscalYearStartMonth: days("회계연도 시작 월", 1, 12),
+    baseDays: days("기본 일수", 1, 30),
+    incrementEveryYears: days("가산 주기", 0, 10),
+    incrementDays: days("가산 일수", 0, 5),
+    maxDays: days("최대 일수", 1, 50),
+    firstYearMonthly: z.boolean(),
+  })
+  .refine((p) => p.maxDays >= p.baseDays, { message: "최대 일수는 기본 일수보다 작을 수 없습니다.", path: ["maxDays"] });
+
+export const companyDaySchema = z
+  .object({
+    title: z.string().trim().min(1, "이름을 입력하세요.").max(100),
+    kind: z.enum(["CLOSED", "EVENT"]).default("CLOSED"),
+    startDate: dateOnlySchema,
+    endDate: dateOnlySchema,
+    description: z.string().trim().max(1000).default(""),
+  })
+  .refine((d) => d.endDate >= d.startDate, { message: "종료일이 시작일보다 빠를 수 없습니다.", path: ["endDate"] })
+  .refine((d) => Date.parse(d.endDate) - Date.parse(d.startDate) <= 366 * 86_400_000, { message: "기간은 1년을 넘을 수 없습니다.", path: ["endDate"] });
+
+export const leaveRequestSchema = z
+  .object({
+    startDate: dateOnlySchema,
+    endDate: dateOnlySchema,
+    unit: z.enum(["FULL", "AM_HALF", "PM_HALF"]).default("FULL"),
+  })
+  .refine((d) => Date.parse(d.endDate) - Date.parse(d.startDate) <= 92 * 86_400_000, { message: "연차는 한 번에 석 달까지 등록할 수 있습니다.", path: ["endDate"] });

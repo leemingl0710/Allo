@@ -22,6 +22,18 @@
 | 회원가입 / 로그인 / 개인정보 수정 / 비밀번호 변경 / 탈퇴 | `/signup`, `/login`, `/settings` |
 | 가입 전 이메일 인증, 이메일 변경 시 재인증 (6자리 인증번호) | `/signup` → 이메일 → 인증번호 → 정보 입력 |
 | 개인 자료 비공개, 공유 프로젝트에 팀원 초대·삭제, 역할 권한 | 프로젝트 **멤버** 탭 |
+| 달력에 법정 공휴일·대체공휴일, 회사 공유일(휴무·행사) 표시 | `/calendar` (필터의 **공휴일·회사 공유일**) |
+| 연차 기준(입사일/회계연도, 기본 일수, 근속 가산) 설정 → 구성원에게 자동 지급 | `/settings` → **회사 관리** (회사 관리자만) |
+| 연차 사용: 달력 월 보기에서 날짜를 누르거나 끌어 바로 등록(종일·오전/오후 반차), 눌러서 취소 | `/calendar` |
+| 홈에서 연차 현황(사용·잔여, 누르면 지급·사용 내역과 사용 예정 취소) | `/today` |
+
+### 연차 · 공휴일
+
+- **회사 관리자**: 첫 가입자(기존 설치는 가장 먼저 가입한 사용자)가 회사 관리자가 됩니다. 관리자는 설정에서 다른 구성원을 관리자로 지정할 수 있고, 관리자는 최소 한 명 남아야 합니다.
+- **지급**: 관리자가 구성원의 입사일을 입력하면 연차 기준에 따라 지급됩니다. 기본값은 근로기준법과 같습니다(1년 미만 매월 1일, 근속 1년 15일, 2년마다 1일 가산, 최대 25일). 회계연도 기준이면 첫 회계연도에 근무 비율만큼(0.5일 단위 올림) 지급합니다. 기준을 바꾸면 아직 유효한 지급분만 다시 계산하고, 소멸한 지급분은 그대로 둡니다. 규칙: `src/lib/leave.ts`
+- **사용**: 본인이 달력에서 바로 등록하고 승인 단계는 없습니다. 차감 일수는 주말·공휴일·회사 휴무일(공유일 중 *휴무*)을 뺀 근무일 수이고, 회사 *행사*일은 근무일로 셉니다. 잔여보다 많거나 이미 등록한 날과 겹치면 막습니다. 아직 지나지 않은(오늘 포함) 연차는 취소할 수 있고, 취소한 내역은 지우지 않고 남깁니다.
+- **잔여** = 오늘 유효한 지급분 합계 − 그 기간에 쓴 연차 합계. 지급(`LeaveGrant`)과 사용(`LeaveUsage`)을 한 줄씩 쌓아 두고 합계로 계산합니다.
+- **공휴일**: `src/lib/holidays.ts`. 음력 명절(설날·부처님오신날·추석)은 날짜표(현재 2024~2030년)를 쓰므로 해가 바뀌기 전에 다음 해를 추가하세요. 선거일·임시공휴일은 확정된 것만 들어 있고, 그 밖의 쉬는 날은 회사 공유일로 등록하면 됩니다.
 
 ### 권한
 
@@ -108,7 +120,7 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 ## 테스트
 
 ```bash
-npm test                 # 단위 테스트: 권한 매트릭스, 반복 일정 전개
+npm test                 # 단위 테스트: 권한 매트릭스, 반복 일정 전개, 공휴일·대체공휴일, 연차 지급·사용 일수
 npm run build && npx playwright install chromium && npm run test:e2e   # E2E (DB가 떠 있어야 함)
 npm run typecheck && npm run lint
 ```
@@ -116,12 +128,15 @@ npm run typecheck && npm run lint
 ## 구조
 
 ```
-prisma/schema.prisma        데이터 모델 (User, Project, ProjectMember, ProjectInvite, Event, Todo, Memo, Notification, PushSubscription)
+prisma/schema.prisma        데이터 모델 (User, Project, ProjectMember, ProjectInvite, Event, Todo, Memo, Notification, PushSubscription,
+                            CompanyDay, LeavePolicy, LeaveGrant, LeaveUsage)
 src/auth.ts                 Auth.js 설정 + requireUser()
 src/lib/permissions.ts      역할별 권한 규칙 (순수 함수)
 src/lib/authz.ts            DB 기반 권한 검사 헬퍼
 src/lib/recurrence.ts       반복 규칙(RRULE) 전개/생성
 src/lib/reminders.ts        알림 생성 로직 (워커와 크론 라우트가 공유)
+src/lib/holidays.ts         대한민국 공휴일·대체공휴일 계산 (순수 함수)
+src/lib/leave.ts            연차 지급·사용 일수 규칙 (순수 함수), src/server/leave.ts 지급 내역 맞추기·잔여 조회
 src/server/actions/*        서버 액션 (생성·수정·삭제)
 src/server/queries.ts       조회 쿼리, src/server/search.ts 통합 검색
 src/app/(app)/*             로그인 후 화면, src/app/(auth)/* 로그인/회원가입

@@ -19,6 +19,10 @@ model User {
   name            String
   /// 이메일 인증 완료 시각 (가입·이메일 변경 시 인증번호 확인)
   emailVerifiedAt DateTime?
+  /// 회사 관리자: 연차 기준 · 회사 공유일 · 구성원 입사일을 관리한다
+  isCompanyAdmin  Boolean   @default(false)
+  /// 입사일 (연차 계산 기준). 관리자가 입력하고, 없으면 연차가 지급되지 않는다
+  hireDate        DateTime? @db.Date
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -33,6 +37,9 @@ model User {
   memos             Memo[]
   notifications     Notification[]
   pushSubscriptions PushSubscription[]
+  leaveGrants       LeaveGrant[]
+  leaveUsages       LeaveUsage[]
+  companyDays       CompanyDay[]
 }
 
 enum Role {
@@ -243,4 +250,112 @@ model EmailVerification {
   createdAt DateTime            @default(now())
 
   @@index([email, purpose])
+}
+
+/// 회사 공유일 종류: 휴무(창립기념일 등) / 행사(워크숍 등)
+enum CompanyDayKind {
+  CLOSED
+  EVENT
+}
+
+/// 회사 공유일: 모든 구성원의 달력에 보인다. 관리자만 추가·삭제
+model CompanyDay {
+  id          String         @id @default(cuid())
+  title       String
+  kind        CompanyDayKind @default(CLOSED)
+  /// 시작일 · 종료일 (둘 다 포함)
+  startDate   DateTime       @db.Date
+  endDate     DateTime       @db.Date
+  description String         @default("")
+  createdById String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([startDate])
+}
+
+enum LeaveBasis {
+  HIRE_DATE
+  FISCAL_YEAR
+}
+
+/// 회사 연차 기준. 행은 하나(id = "default")만 쓴다. 규칙은 src/lib/leave.ts
+model LeavePolicy {
+  id                   String     @id @default("default")
+  basis                LeaveBasis @default(HIRE_DATE)
+  /// 회계연도 기준일 때 시작 월 (1~12)
+  fiscalYearStartMonth Int        @default(1)
+  baseDays             Int        @default(15)
+  /// 몇 년마다 가산하는지 (0이면 가산 없음)
+  incrementEveryYears  Int        @default(2)
+  incrementDays        Int        @default(1)
+  maxDays              Int        @default(25)
+  /// 입사 1년 미만에게 매월 1일 지급
+  firstYearMonthly     Boolean    @default(true)
+  updatedAt            DateTime   @updatedAt
+}
+
+/// 연차 지급 종류: 1년 미만 월차 / 연차 / 회계연도 기준 첫해 비례 연차
+enum LeaveGrantKind {
+  MONTHLY
+  ANNUAL
+  PRORATED
+}
+
+/// 지급된 연차. 기준·입사일이 바뀌면 아직 유효한 지급분만 다시 계산하고, 소멸한 지급분은 그대로 남긴다
+model LeaveGrant {
+  id        String         @id @default(cuid())
+  userId    String
+  kind      LeaveGrantKind
+  grantedOn DateTime       @db.Date
+  /// 이날부터 쓸 수 없다 (배타)
+  expiresOn DateTime       @db.Date
+  days      Float
+  note      String         @default("")
+  /// 자동 지급 중복 방지 키: <kind>:<grantedOn>
+  autoKey   String
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, autoKey])
+  @@index([userId, expiresOn])
+}
+
+/// 사용 중 / 취소됨. 취소해도 줄은 지우지 않고 남겨 내역을 보존한다
+enum LeaveUsageStatus {
+  USED
+  CANCELED
+}
+
+/// 종일 / 오전 반차 / 오후 반차
+enum LeaveUnit {
+  FULL
+  AM_HALF
+  PM_HALF
+}
+
+/// 연차 사용 내역. 지급(LeaveGrant)과 함께 한 줄씩 쌓는 내역이고, 잔여 = 유효한 지급 합계 − 사용(USED) 합계.
+/// 본인이 달력에서 바로 등록하며 승인 단계는 없다. 규칙은 src/lib/leave.ts planLeaveUsage
+model LeaveUsage {
+  id         String           @id @default(cuid())
+  userId     String
+  /// 사용 기간 (둘 다 포함)
+  startDate  DateTime         @db.Date
+  endDate    DateTime         @db.Date
+  unit       LeaveUnit        @default(FULL)
+  /// 차감 일수: 주말·공휴일·회사 휴무일을 뺀 근무일 수 (반차 0.5)
+  days       Float
+  status     LeaveUsageStatus @default(USED)
+  reason     String           @default("")
+  canceledAt DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startDate])
 }

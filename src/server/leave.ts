@@ -1,0 +1,119 @@
+import "server-only";
+import type { Prisma } from "@prisma/client";
+import { db } from "@/lib/db";
+import { getHolidaysBetween } from "@/lib/holidays";
+import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
+import {
+  canCancelLeave,
+  computeLeaveGrants,
+  DEFAULT_LEAVE_POLICY,
+  describePolicy,
+  grantKey,
+  nextLeaveGrant,
+  planGrantSync,
+  summarizeLeave,
+  type LeavePolicyInput,
+} from "@/lib/leave";
+
+export async function getLeavePolicy(): Promise<LeavePolicyInput> {
+  const p = await db.leavePolicy.findUnique({ where: { id: "default" } });
+  if (!p) return DEFAULT_LEAVE_POLICY;
+  const { basis, fiscalYearStartMonth, baseDays, incrementEveryYears, incrementDays, maxDays, firstYearMonthly } = p;
+  return { basis, fiscalYearStartMonth, baseDays, incrementEveryYears, incrementDays, maxDays, firstYearMonthly };
+}
+
+/** 연차 기준과 입사일에 맞춰 지급 내역(LeaveGrant)을 맞춘다. 규칙은 planGrantSync */
+export async function syncLeaveGrants(userId: string, opts: { rebuild?: boolean; policy?: LeavePolicyInput; today?: string } = {}) {
+  const today = opts.today ?? appToday();
+  const [user, policy, stored] = await Promise.all([
+    db.user.findUnique({ where: { id: userId }, select: { hireDate: true } }),
+    opts.policy ?? getLeavePolicy(),
+    db.leaveGrant.findMany({ where: { userId } }),
+  ]);
+  if (!user) return;
+  const expected = user.hireDate ? computeLeaveGrants(policy, toDateOnly(user.hireDate), today) : [];
+  const existing = stored.map((e) => ({ ...e, grantedOn: toDateOnly(e.grantedOn), expiresOn: toDateOnly(e.expiresOn) }));
+  const { deletes, updates, creates } = planGrantSync(existing, expected, today, opts.rebuild);
+  if (!deletes.length && !updates.length && !creates.length) return;
+
+  await db.$transaction([
+    db.leaveGrant.deleteMany({ where: { id: { in: deletes } } }),
+    ...updates.map(({ id, grant: g }) =>
+      db.leaveGrant.update({ where: { id }, data: { days: g.days, expiresOn: fromDateOnly(g.expiresOn), note: g.note } }),
+    ),
+    // 화면 두 개가 동시에 맞추면 같은 지급분을 두 번 만들 수 있으므로 겹치는 것은 건너뛴다
+    db.leaveGrant.createMany({
+      data: creates.map((g) => ({
+        userId,
+        kind: g.kind,
+        grantedOn: fromDateOnly(g.grantedOn),
+        expiresOn: fromDateOnly(g.expiresOn),
+        days: g.days,
+        note: g.note,
+        autoKey: grantKey(g),
+      })),
+      skipDuplicates: true,
+    }),
+  ]);
+}
+
+/** 연차 기준이 바뀌었을 때 입사일이 있는 모든 구성원에게 다시 지급 */
+export async function syncAllLeaveGrants(policy: LeavePolicyInput) {
+  const users = await db.user.findMany({ where: { hireDate: { not: null } }, select: { id: true } });
+  for (const u of users) await syncLeaveGrants(u.id, { policy });
+}
+
+type Client = Prisma.TransactionClient | typeof db;
+
+/** 오늘 유효한 지급분과 사용 내역으로 잔여를 계산한다 (트랜잭션 안에서도 쓴다) */
+export async function loadLeaveBalance(client: Client, userId: string, today: string) {
+  const [grants, usages] = await Promise.all([
+    client.leaveGrant.findMany({ where: { userId, expiresOn: { gt: fromDateOnly(today) } }, orderBy: { grantedOn: "asc" } }),
+    client.leaveUsage.findMany({ where: { userId, status: "USED" }, orderBy: { startDate: "asc" } }),
+  ]);
+  const g = grants.map((x) => ({ ...x, grantedOn: toDateOnly(x.grantedOn), expiresOn: toDateOnly(x.expiresOn) }));
+  const u = usages.map((x) => ({ ...x, startDate: toDateOnly(x.startDate), endDate: toDateOnly(x.endDate) }));
+  return { grants: g, usages: u, summary: summarizeLeave(g, u, today) };
+}
+
+/** [start, end] 범위의 쉬는 날: 법정 공휴일 · 대체공휴일 + 회사 휴무일(CLOSED). 회사 행사일(EVENT)은 근무일 */
+export async function getDayOffChecker(client: Client, start: string, end: string) {
+  const endExclusive = toDateOnly(new Date(fromDateOnly(end).getTime() + 86_400_000));
+  const off = new Set(getHolidaysBetween(start, endExclusive).map((h) => h.date));
+  const closed = await client.companyDay.findMany({
+    where: { kind: "CLOSED", startDate: { lte: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
+    select: { startDate: true, endDate: true },
+  });
+  for (const c of closed)
+    for (let t = c.startDate.getTime(); t <= c.endDate.getTime(); t += 86_400_000) off.add(toDateOnly(new Date(t)));
+  return (d: string) => off.has(d);
+}
+
+/** 홈 대시보드: 오늘 기준 연차 지급 · 사용 · 잔여 */
+export async function getLeaveSummary(userId: string, today = appToday()) {
+  const policy = await getLeavePolicy();
+  // 입사 기념일이 지나 새로 지급될 몫이 있으면 여기서 채운다
+  await syncLeaveGrants(userId, { policy, today });
+  const [user, { grants, usages, summary }] = await Promise.all([
+    db.user.findUniqueOrThrow({ where: { id: userId }, select: { hireDate: true } }),
+    loadLeaveBalance(db, userId, today),
+  ]);
+  const hireDate = user.hireDate ? toDateOnly(user.hireDate) : null;
+  const inWindow = (d: string) => !!summary.windowStart && !!summary.windowEnd && d >= summary.windowStart && d < summary.windowEnd;
+  return {
+    hireDate,
+    policyText: describePolicy(policy),
+    granted: summary.granted,
+    used: summary.used,
+    remaining: summary.remaining,
+    expiresOn: summary.expiresOn,
+    grants: grants
+      .filter((g) => g.grantedOn <= today)
+      .map((g) => ({ id: g.id, kind: g.kind, grantedOn: g.grantedOn, expiresOn: g.expiresOn, days: g.days, note: g.note })),
+    usages: usages
+      .filter((u) => inWindow(u.startDate))
+      .map((u) => ({ id: u.id, unit: u.unit, startDate: u.startDate, endDate: u.endDate, days: u.days, canCancel: canCancelLeave(u, today) })),
+    next: hireDate ? nextLeaveGrant(policy, hireDate, today) : null,
+  };
+}
+export type LeaveSummary = Awaited<ReturnType<typeof getLeaveSummary>>;

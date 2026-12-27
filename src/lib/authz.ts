@@ -49,3 +49,9 @@ export async function visibleScope(userId: string, ownerField: "ownerId" | "crea
     },
   };
 }
+
+/** 회사 관리자(연차 기준 · 회사 공유일 · 입사일 관리)가 아니면 ForbiddenError */
+export async function requireCompanyAdmin(userId: string) {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { isCompanyAdmin: true } });
+  if (!u?.isCompanyAdmin) throw new ForbiddenError("회사 관리자만 할 수 있습니다.");
+}

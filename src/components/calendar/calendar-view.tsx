@@ -9,18 +9,26 @@ import type { EventInput, EventSourceFuncArg } from "@fullcalendar/core";
 import clsx from "clsx";
 import { ChevronDown, Plus, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { fetchCalendarEvents, type CalendarItem } from "@/server/actions/reads";
+import { fetchCalendarEvents, fetchCalendarHolidays, fetchMyLeaves, type CalendarHoliday, type CalendarItem, type CalendarLeave } from "@/server/actions/reads";
 import { moveEvent } from "@/server/actions/events";
 import { Button, ColorDot } from "@/components/ui";
-import { handleResult } from "@/components/toast";
+import { handleResult, toast } from "@/components/toast";
 import { STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
 import { EVENTS_CHANGED, EventDialog, type EventDialogState } from "@/components/event/event-dialog";
 import type { ProjectOption } from "@/components/event/types";
+import { LeaveDetailDialog, LeaveSelectPopover, type LeaveDetail, type LeaveSelection } from "@/components/leave/leave-popover";
+import { LEAVE_UNIT_LABEL } from "@/lib/leave";
 
 const SCOPES = { all: "전체", personal: "개인", project: "프로젝트" } as const;
 type Scope = keyof typeof SCOPES;
-type Filters = { scope: Scope; projectIds: string[]; statuses: Status[]; routines: boolean; colorBy: "status" | "project" };
-const DEFAULT: Filters = { scope: "all", projectIds: [], statuses: [], routines: true, colorBy: "project" };
+type Filters = { scope: Scope; projectIds: string[]; statuses: Status[]; routines: boolean; holidays: boolean; colorBy: "status" | "project" };
+const DEFAULT: Filters = { scope: "all", projectIds: [], statuses: [], routines: true, holidays: true, colorBy: "project" };
+
+/** 공휴일 · 회사 공유일 색 */
+const HOLIDAY_COLOR: Record<CalendarHoliday["kind"], string> = { HOLIDAY: "#ef4444", CLOSED: "#f97316", EVENT: "#0d9488" };
+/** 날짜 숫자를 빨갛게 칠할 쉬는 날 */
+const isDayOff = (h: CalendarHoliday) => h.kind !== "EVENT";
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const STORAGE = "allo:calendar-filters";
 
 export function CalendarView({
@@ -38,6 +46,13 @@ export function CalendarView({
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const [isMobile, setIsMobile] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [daysOff, setDaysOff] = useState<Set<string>>(() => new Set());
+  const [leaveSel, setLeaveSel] = useState<LeaveSelection | null>(null);
+  const [leaveDetail, setLeaveDetail] = useState<LeaveDetail | null>(null);
+  /** 팝오버의 '일정으로': 고른 기간 그대로 일정 등록 창을 연다 */
+  const openEventRef = useRef<(() => void) | null>(null);
+  // 연차 등록은 내 달력(프로젝트 달력이 아닌 곳)에서만
+  const leaveEnabled = !fixedProjectId && canCreate;
 
   // 작은 화면 여부 (640px 미만)
   useEffect(() => {
@@ -53,13 +68,14 @@ export function CalendarView({
     try {
       const saved = localStorage.getItem(STORAGE);
       if (saved) {
-        const { scope, projectIds, statuses, personal, routines, colorBy } = JSON.parse(saved) as Partial<Filters> & { personal?: boolean };
+        const { scope, projectIds, statuses, personal, routines, holidays, colorBy } = JSON.parse(saved) as Partial<Filters> & { personal?: boolean };
         const availableIds = projectIds?.filter((id) => projects.some((project) => project.id === id)) ?? [];
         setFilters({
           scope: scope ?? (personal === false || availableIds.length ? "project" : DEFAULT.scope),
           projectIds: availableIds,
           statuses: statuses ?? DEFAULT.statuses,
           routines: routines ?? DEFAULT.routines,
+          holidays: holidays ?? DEFAULT.holidays,
           colorBy: colorBy ?? DEFAULT.colorBy,
         });
       }
@@ -74,6 +90,10 @@ export function CalendarView({
     });
 
   const refetch = useCallback(() => ref.current?.getApi().refetchEvents(), []);
+  const closeLeaveSel = useCallback(() => {
+    setLeaveSel(null);
+    ref.current?.getApi().unselect();
+  }, []);
   useEffect(refetch, [filters, refetch]);
   // 상단 '일정 등록'처럼 이 화면 밖에서 일정을 만들면 다시 불러온다
   useEffect(() => {
@@ -110,6 +130,64 @@ export function CalendarView({
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [JSON.stringify(filters), fixedProjectId],
+  );
+
+  // 공휴일 · 회사 공유일: 모든 구성원에게 같고, 범위·상태 필터와 무관하게 '공휴일' 체크만 따른다
+  const holidaySource = useMemo(
+    () => async (arg: EventSourceFuncArg): Promise<EventInput[]> => {
+      if (!filters.holidays) {
+        setDaysOff((prev) => (prev.size ? new Set() : prev));
+        return [];
+      }
+      const items = await fetchCalendarHolidays({ start: arg.start.toISOString(), end: arg.end.toISOString() });
+      const off = new Set<string>();
+      for (const h of items.filter(isDayOff))
+        for (let d = new Date(`${h.start}T00:00:00`); ymd(d) < h.end; d.setDate(d.getDate() + 1)) off.add(ymd(d));
+      // 같은 날짜들이면 상태를 바꾸지 않는다 (불필요한 다시 그리기 방지)
+      setDaysOff((prev) => (prev.size === off.size && [...off].every((d) => prev.has(d)) ? prev : off));
+      return items.map((h) => ({
+        id: h.key,
+        title: h.kind === "HOLIDAY" ? h.title : `[회사] ${h.title}`,
+        start: h.start,
+        end: h.end,
+        allDay: true,
+        editable: false,
+        backgroundColor: HOLIDAY_COLOR[h.kind],
+        borderColor: HOLIDAY_COLOR[h.kind],
+        classNames: ["allo-holiday"],
+        // 같은 날 일정보다 위에 보이게: FullCalendar는 order 값이 없는 일정을 뒤로 보낸다 (0은 '없음'으로 취급되므로 1)
+        extendedProps: { holiday: h, order: 1 },
+      }));
+    },
+    [filters.holidays],
+  );
+
+  // 내 연차: 필터와 상관없이 항상 보인다
+  const leaveSource = useMemo(
+    () => async (arg: EventSourceFuncArg): Promise<EventInput[]> => {
+      if (!leaveEnabled) return [];
+      const items = await fetchMyLeaves({ start: arg.start.toISOString(), end: arg.end.toISOString() });
+      return items.map((l: CalendarLeave) => ({
+        id: `leave:${l.id}`,
+        title: LEAVE_UNIT_LABEL[l.unit],
+        start: l.startDate,
+        end: l.end,
+        allDay: true,
+        editable: false,
+        backgroundColor: "#eef2ff",
+        borderColor: "#c7d2fe",
+        textColor: "#4338ca",
+        classNames: ["allo-leave"],
+        extendedProps: { leave: l, order: 1 },
+      }));
+    },
+    [leaveEnabled],
+  );
+
+  // 매 렌더마다 새 배열을 넘기면 FullCalendar가 소스가 바뀐 줄 알고 다시 불러와 무한 반복된다
+  const eventSources = useMemo(
+    () => [{ events: source }, { events: holidaySource }, { events: leaveSource }],
+    [source, holidaySource, leaveSource],
   );
 
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
@@ -180,6 +258,10 @@ export function CalendarView({
             <input type="checkbox" className="accent-brand-600" checked={filters.routines} onChange={(e) => update({ routines: e.target.checked })} />
             반복 일정
           </label>
+          <label className="flex items-center gap-1">
+            <input type="checkbox" className="accent-brand-600" checked={filters.holidays} onChange={(e) => update({ holidays: e.target.checked })} />
+            공휴일·회사 공유일
+          </label>
           <select
             value={filters.colorBy}
             onChange={(e) => update({ colorBy: e.target.value as Filters["colorBy"] })}
@@ -223,15 +305,39 @@ export function CalendarView({
           longPressDelay={300}
           nowIndicator
           selectable={canCreate}
-          events={source}
+          eventSources={eventSources}
+          eventOrder="order,start,-duration,allDay,title"
+          dayCellClassNames={(arg) => (daysOff.has(ymd(arg.date)) ? ["allo-day-off"] : [])}
           eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-          select={(info) =>
-            setDialog({
-              mode: "create",
-              defaults: { start: info.start.toISOString(), end: info.end.toISOString(), allDay: info.allDay, projectId: fixedProjectId ?? null },
-            })
-          }
+          select={(info) => {
+            const openEvent = () =>
+              setDialog({
+                mode: "create",
+                defaults: { start: info.start.toISOString(), end: info.end.toISOString(), allDay: info.allDay, projectId: fixedProjectId ?? null },
+              });
+            // 월 보기에서 날짜를 고르면 연차 등록 팝오버, 그 밖(주·일 보기의 시간 선택)은 바로 일정 등록
+            if (!leaveEnabled || info.view.type !== "dayGridMonth") return openEvent();
+            const last = new Date(info.end);
+            last.setDate(last.getDate() - 1);
+            const pt = info.jsEvent as MouseEvent | null;
+            const box = (pt?.target as HTMLElement | null)?.closest(".fc-daygrid-day")?.getBoundingClientRect();
+            setLeaveSel({
+              start: ymd(info.start),
+              end: ymd(last),
+              x: pt?.clientX ?? (box ? box.left + box.width / 2 : window.innerWidth / 2),
+              y: box ? box.bottom : (pt?.clientY ?? window.innerHeight / 3),
+            });
+            openEventRef.current = openEvent;
+          }}
           eventClick={(info) => {
+            const leave = info.event.extendedProps.leave as CalendarLeave | undefined;
+            if (leave) return setLeaveDetail(leave);
+            const holiday = info.event.extendedProps.holiday as CalendarHoliday | undefined;
+            if (holiday) {
+              // 공휴일·공유일은 편집 창 대신 이름(과 설명)만 알려 준다. 공유일 편집은 설정 → 회사 관리
+              toast(holiday.description ? `${holiday.title} · ${holiday.description}` : holiday.title);
+              return;
+            }
             const it = info.event.extendedProps as CalendarItem;
             setDialog({ mode: "edit", event: it.event, occurrenceStart: it.isRecurring ? it.occurrenceStart : undefined, readOnly: !it.canEdit });
           }}
@@ -249,6 +355,30 @@ export function CalendarView({
           }}
         />
       </div>
+      {leaveSel && (
+        <LeaveSelectPopover
+          key={`${leaveSel.start}:${leaveSel.end}`}
+          sel={leaveSel}
+          onClose={closeLeaveSel}
+          onSchedule={() => {
+            const open = openEventRef.current;
+            closeLeaveSel();
+            open?.();
+          }}
+          onRegistered={() => {
+            closeLeaveSel();
+            refetch();
+          }}
+        />
+      )}
+      <LeaveDetailDialog
+        leave={leaveDetail}
+        onClose={() => setLeaveDetail(null)}
+        onCanceled={() => {
+          setLeaveDetail(null);
+          refetch();
+        }}
+      />
       <EventDialog
         state={dialog}
         projects={projects}

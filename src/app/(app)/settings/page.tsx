@@ -1,5 +1,10 @@
 import { requireUser } from "@/auth";
-import { getOwnedSharedProjects } from "@/server/queries";
+import { getCompanyAdminData, getOwnedSharedProjects } from "@/server/queries";
+import { getLeavePolicy } from "@/server/leave";
+import { db } from "@/lib/db";
+import { appToday, formatDateOnly, toDateOnly } from "@/lib/dates";
+import { describePolicy } from "@/lib/leave";
+import { CompanyDaysPanel, LeavePolicyForm, MemberLeaveTable } from "@/components/settings/company-forms";
 import { Card } from "@/components/ui";
 import { PasswordForm, ProfileForm, WithdrawForm } from "@/components/settings/settings-forms";
 import { PushToggle } from "@/components/notifications/push-toggle";
@@ -8,7 +13,13 @@ export const metadata = { title: "설정 · Allo" };
 
 export default async function SettingsPage() {
   const user = await requireUser();
-  const shared = await getOwnedSharedProjects(user.id);
+  const today = appToday();
+  const [shared, policy, me, company] = await Promise.all([
+    getOwnedSharedProjects(user.id),
+    getLeavePolicy(),
+    db.user.findUniqueOrThrow({ where: { id: user.id }, select: { hireDate: true } }),
+    user.isCompanyAdmin ? getCompanyAdminData(today) : null,
+  ]);
   return (
     <div className="max-w-3xl space-y-4">
       <h1 className="text-xl font-bold">설정</h1>
@@ -27,6 +38,39 @@ export default async function SettingsPage() {
           일정 알림은 일정마다 설정한 시각에, 할 일은 마감 전날과 당일 오전 9시에 알려 드립니다.
         </p>
       </Card>
+      <Card className="p-5">
+        <h2 className="mb-3 text-sm font-semibold">연차</h2>
+        <dl className="grid gap-2 text-sm sm:grid-cols-[6rem_1fr]">
+          <dt className="text-slate-500">입사일</dt>
+          <dd>{me.hireDate ? formatDateOnly(toDateOnly(me.hireDate)) : <span className="text-slate-400">미등록 (회사 관리자가 입력합니다)</span>}</dd>
+          <dt className="text-slate-500">회사 기준</dt>
+          <dd>{describePolicy(policy)}</dd>
+        </dl>
+      </Card>
+
+      {company && (
+        <section aria-labelledby="company-admin" className="space-y-4">
+          <h2 id="company-admin" className="pt-2 text-base font-bold">
+            회사 관리
+          </h2>
+          <Card className="p-5">
+            <h3 className="mb-1 text-sm font-semibold">연차 기준</h3>
+            <p className="mb-3 text-xs text-slate-400">저장하면 모든 구성원의 아직 유효한 연차가 새 기준으로 다시 계산됩니다. 이미 소멸한 연차는 바뀌지 않습니다.</p>
+            <LeavePolicyForm policy={policy} />
+          </Card>
+          <Card className="p-5">
+            <h3 className="mb-1 text-sm font-semibold">구성원 입사일 · 관리자</h3>
+            <p className="mb-3 text-xs text-slate-400">입사일을 입력하면 연차 기준에 따라 연차가 지급됩니다.</p>
+            <MemberLeaveTable members={company.members} meId={user.id} />
+          </Card>
+          <Card className="p-5">
+            <h3 className="mb-1 text-sm font-semibold">회사 공유일</h3>
+            <p className="mb-3 text-xs text-slate-400">창립기념일·워크숍처럼 팀 전체가 보는 휴무·행사일입니다. 법정 공휴일은 따로 등록하지 않아도 달력에 나옵니다.</p>
+            <CompanyDaysPanel days={company.days} />
+          </Card>
+        </section>
+      )}
+
       <WithdrawForm shared={shared} />
     </div>
   );

@@ -73,6 +73,13 @@ export async function deleteAccount(input: unknown) {
 
     const shared = await getOwnedSharedProjects(user.id);
     await db.$transaction(async (tx) => {
+      // 마지막 회사 관리자가 나가면 연차 기준·공유일을 관리할 사람이 없다
+      if (
+        u.isCompanyAdmin &&
+        (await tx.user.count({ where: { isCompanyAdmin: true } })) === 1 &&
+        (await tx.user.count({ where: { id: { not: user.id } } })) > 0
+      )
+        throw new UserError("다른 구성원을 회사 관리자로 지정한 뒤 탈퇴하세요. (설정 → 회사 관리)");
       for (const p of shared) {
         const decision = decisions[p.id];
         if (!decision) throw new UserError(`'${p.name}' 프로젝트의 처리 방법을 선택하세요.`);

@@ -104,3 +104,12 @@ body {
     padding: 0 1px;
   }
 }
+
+/* 공휴일 · 회사 휴무일: 날짜 숫자를 빨갛게 */
+.fc .allo-day-off .fc-daygrid-day-number,
+.fc .allo-day-off .fc-col-header-cell-cushion {
+  color: #dc2626;
+}
+.fc .allo-holiday {
+  cursor: default;
+}

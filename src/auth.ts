@@ -33,7 +33,7 @@ export async function requireUser() {
   if (!id) redirect("/login");
   const user = await db.user.findUnique({
     where: { id },
-    select: { id: true, email: true, name: true },
+    select: { id: true, email: true, name: true, isCompanyAdmin: true },
   });
   // 세션 쿠키는 있는데 사용자가 없으면 /login ↔ /today 무한 리다이렉트가 생기므로 세션부터 지운다
   if (!user) redirect("/logout");

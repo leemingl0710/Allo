@@ -2,11 +2,13 @@
  * 데모 데이터: npm run db:seed
  *  - demo@allo.app / password123 (소유자)
  *  - team@allo.app / password123 (공유 프로젝트 편집자)
+ *  demo는 회사 관리자. 연차는 홈 화면을 열 때 입사일과 연차 기준에 맞춰 지급된다
  */
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { buildRrule } from "../src/lib/recurrence";
-import { addDays, startOfAppDay } from "../src/lib/dates";
+import { addDays, appToday, fromDateOnly, startOfAppDay } from "../src/lib/dates";
+import { addMonths } from "../src/lib/leave";
 
 const db = new PrismaClient();
 const H = 3_600_000;
@@ -14,8 +16,21 @@ const H = 3_600_000;
 async function main() {
   await db.user.deleteMany({ where: { email: { in: ["demo@allo.app", "team@allo.app"] } } });
   const passwordHash = await bcrypt.hash("password123", 10);
-  const demo = await db.user.create({ data: { email: "demo@allo.app", name: "데모", passwordHash } });
-  const team = await db.user.create({ data: { email: "team@allo.app", name: "팀원", passwordHash } });
+  const ymd = appToday();
+  const demo = await db.user.create({
+    data: { email: "demo@allo.app", name: "데모", passwordHash, isCompanyAdmin: true, hireDate: fromDateOnly(addMonths(ymd, -40)) },
+  });
+  const team = await db.user.create({
+    data: { email: "team@allo.app", name: "팀원", passwordHash, hireDate: fromDateOnly(addMonths(ymd, -5)) },
+  });
+  // 연차 사용 내역: 지난달에 하루 쓴 내역
+  await db.leaveUsage.create({
+    data: { userId: demo.id, startDate: fromDateOnly(addMonths(ymd, -1)), endDate: fromDateOnly(addMonths(ymd, -1)), days: 1, status: "USED", reason: "개인 사유" },
+  });
+  await db.companyDay.deleteMany({ where: { title: "창립기념일" } });
+  await db.companyDay.create({
+    data: { title: "창립기념일", kind: "CLOSED", startDate: fromDateOnly(addMonths(ymd, 1)), endDate: fromDateOnly(addMonths(ymd, 1)), createdById: demo.id },
+  });
 
   const today = startOfAppDay();
   const at = (day: number, hour: number) => new Date(addDays(today, day).getTime() + hour * H);

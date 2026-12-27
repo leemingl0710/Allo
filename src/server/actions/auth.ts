@@ -55,6 +55,8 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
           email,
           passwordHash,
           emailVerifiedAt: new Date(),
+          // 첫 가입자는 회사 관리자가 된다 (연차 기준 · 회사 공유일을 관리할 사람이 있어야 함)
+          isCompanyAdmin: (await tx.user.count({ where: { isCompanyAdmin: true } })) === 0,
           // 알림 센터에도 가입 완료 알림을 남긴다
           notifications: {
             create: { type: "WELCOME", title: "회원가입이 완료되었습니다", body: `${name}님, Allo에 오신 걸 환영해요!`, link: "/today" },
