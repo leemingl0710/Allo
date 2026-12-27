@@ -26,9 +26,12 @@ const STORAGE = "allo:calendar-filters";
 export function CalendarView({
   projects,
   canCreate = true,
+  focusProjectId,
 }: {
   projects: ProjectOption[];
   canCreate?: boolean;
+  /** 주소의 ?project= 값. 처음 열 때 이 프로젝트만 보여 준다. 이때 바꾼 필터는 저장된 필터를 바꾸지 않는다(색상 기준 제외). */
+  focusProjectId?: string;
 }) {
   const ref = useRef<FullCalendar>(null);
   const [filters, setFilters] = useState<Filters>(DEFAULT);
@@ -45,29 +48,47 @@ export function CalendarView({
     return () => mq.removeEventListener("change", on);
   }, []);
 
+  // 저장소에 남아 있는 필터. 프로젝트만 보기 중에도 이것만 저장한다.
+  const saved = useRef<Filters>(DEFAULT);
+  // 이미 적용한 ?project= 값. projects가 새로 내려와도 같은 값을 다시 적용해 사용자가 바꾼 필터를 덮지 않는다.
+  const appliedFocus = useRef<string | null>(null);
+
   useEffect(() => {
+    let next = DEFAULT;
     try {
-      const saved = localStorage.getItem(STORAGE);
-      if (saved) {
-        const { scope, projectIds, statuses, personal, routines, colorBy } = JSON.parse(saved) as Partial<Filters> & { personal?: boolean };
+      const raw = localStorage.getItem(STORAGE);
+      if (raw) {
+        const { scope, projectIds, statuses, personal, routines, colorBy } = JSON.parse(raw) as Partial<Filters> & { personal?: boolean };
         const availableIds = projectIds?.filter((id) => projects.some((project) => project.id === id)) ?? [];
-        const next: Filters = {
+        next = {
           scope: scope ?? (personal === false || availableIds.length ? "project" : DEFAULT.scope),
           projectIds: availableIds,
           statuses: statuses ?? DEFAULT.statuses,
           routines: routines ?? DEFAULT.routines,
           colorBy: colorBy ?? DEFAULT.colorBy,
         };
-        // projects가 새로 내려올 때마다 다시 실행되므로, 값이 같으면 그대로 둬서 불필요한 다시 불러오기를 막는다
-        setFilters((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       }
     } catch {}
-  }, [projects]);
+    saved.current = next;
+    // 프로젝트 화면에서 넘어오면 그 프로젝트의 일정만, 반복 일정과 모든 상태를 포함해 보여 준다.
+    if (focusProjectId && projects.some((project) => project.id === focusProjectId)) {
+      if (appliedFocus.current === focusProjectId) return;
+      appliedFocus.current = focusProjectId;
+      next = { ...next, scope: "project", projectIds: [focusProjectId], statuses: [], routines: true };
+    } else {
+      appliedFocus.current = null;
+    }
+    const value = next;
+    // projects가 새로 내려올 때마다 다시 실행되므로, 값이 같으면 그대로 둬서 불필요한 다시 불러오기를 막는다
+    setFilters((prev) => (JSON.stringify(prev) === JSON.stringify(value) ? prev : value));
+  }, [projects, focusProjectId]);
 
   const update = (patch: Partial<Filters>) =>
     setFilters((f) => {
       const next = { ...f, ...patch };
-      localStorage.setItem(STORAGE, JSON.stringify(next));
+      // 프로젝트만 보기는 잠깐 보는 화면이다. 이때 고른 범위·프로젝트·상태·반복 일정은 화면에만 쓰고, 색상 기준만 저장한다.
+      saved.current = appliedFocus.current ? (patch.colorBy ? { ...saved.current, colorBy: patch.colorBy } : saved.current) : next;
+      localStorage.setItem(STORAGE, JSON.stringify(saved.current));
       return next;
     });
 
