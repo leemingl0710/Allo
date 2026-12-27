@@ -6,7 +6,7 @@ import { Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { moveEvent } from "@/server/actions/events";
 import { Button, ColorDot } from "@/components/ui";
-import { handleResult } from "@/components/toast";
+import { handleResult, toast } from "@/components/toast";
 import { STATUS_META } from "@/lib/constants";
 import { addDays, displayEnd, formatRange, startOfAppDay } from "@/lib/dates";
 import { TZ_OFFSET_MIN } from "@/lib/recurrence";
@@ -45,12 +45,24 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [create, setCreate] = useState<Create | null>(null);
-  // 저장 응답이 오기 전까지 옮긴 위치를 유지한다 (서버 데이터가 새로 오면 비운다)
-  const [pending, setPending] = useState<Record<string, { start: number; end: number }>>({});
+  // 저장 응답이 오기 전까지 옮긴 위치를 유지한다. savedAt: 저장 성공 응답을 받은 시각
+  const [pending, setPending] = useState<Record<string, { start: number; end: number; savedAt?: number }>>({});
   const scroller = useRef<HTMLDivElement>(null);
   const dw = ZOOMS[zoom].width;
 
-  useEffect(() => setPending({}), [events]);
+  // 서버 데이터가 새로 오면, 그 데이터에 반영됐거나 저장이 끝난 막대만 비운다. 아직 저장 중인 다른 막대는 옮긴 자리에 둔다.
+  useEffect(() => {
+    setPending((p) => {
+        const next = { ...p };
+        for (const [id, v] of Object.entries(p)) {
+          const ev = events.find((e) => e.id === id);
+          const synced = !!ev && new Date(ev.start).getTime() === v.start && new Date(ev.end).getTime() === v.end;
+          // 저장된 값도 서버 데이터에 반영돼야 비운다. 다른 작업의 오래된 데이터가 먼저 와도 튀지 않게. (끝내 같아지지 않으면 onBarUp의 타이머가 비운다)
+          if (!ev || synced) delete next[id];
+        }
+        return Object.keys(next).length === Object.keys(p).length ? p : next;
+      });
+  }, [events]);
 
   const rows = useMemo(
     () =>
@@ -134,9 +146,11 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
     const moved = drag.moved || Math.abs(dx) > 4;
     if (delta !== drag.delta || moved !== drag.moved) setDrag({ ...drag, delta, moved });
   }
-  async function onBarUp(r: (typeof rows)[number]) {
+  async function onBarUp(ev: React.PointerEvent, r: (typeof rows)[number]) {
     const d = drag;
     setDrag(null);
+    // 왼쪽 버튼(터치·펜 포함)으로 누른 경우만 처리한다. 우클릭·휠 클릭은 브라우저 메뉴에 맡긴다.
+    if (ev.button !== 0) return;
     if (!canEdit || !d) return openEvent(r);
     if (!d.moved) return openEvent(r);
     if (d.delta === 0) return;
@@ -145,18 +159,58 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
     let end = d.end;
     if (d.mode !== "end") start = d.start + (s - idx(d.start)) * DAY;
     if (d.mode !== "start") end = d.end + (e - endIdx({ en: d.end, allDay: r.allDay })) * DAY;
-    if (end < start) end = start;
+    // 미리보기는 한쪽 끝을 반대쪽 칸에서 멈춘다. 저장도 미리보기 칸을 기준으로: 시작은 그 칸의 0시,
+    // 끝은 그 칸의 끝(종일은 다음 날 0시, 시간 일정은 그날 23:59)으로 맞춘다.
+    if (d.end > d.start) {
+      // 시간 일정이 정확히 0시에 끝나면 그 칸의 0시가 곧 끝이므로, 끝나기 1분 전으로 맞춘다
+      if (d.mode === "start" && start >= end) start = Math.min(origin + s * DAY, end - 60_000);
+      if (d.mode === "end" && end <= start) end = origin + (e + 1) * DAY - (r.allDay ? 0 : 60_000);
+    }
+    // 그래도 길이가 줄어 없어지면 이동을 취소한다. 원래 길이가 0인 일정은 그대로 옮길 수 있다.
+    if (end < start || (end === start && d.end > d.start)) {
+      toast("시작이 끝보다 늦거나 같을 수 없습니다.", "error");
+      return;
+    }
     setPending((p) => ({ ...p, [r.id]: { start, end } }));
-    const ok = handleResult(await moveEvent(r.id, new Date(start).toISOString(), new Date(end).toISOString()), "기간을 변경했습니다.");
-    if (!ok)
-      setPending((p) => {
-        const rest = { ...p };
-        delete rest[r.id];
-        return rest;
-      });
+    let ok = false;
+    try {
+      ok = handleResult(await moveEvent(r.id, new Date(start).toISOString(), new Date(end).toISOString()), "기간을 변경했습니다.");
+    } catch {
+      toast("기간을 바꾸지 못했습니다. 다시 시도해 주세요.", "error");
+    }
+    const savedAt = Date.now();
+    // 같은 막대를 그사이 다시 옮겼으면 그 값은 건드리지 않는다
+    const isThis = (cur?: { start: number; end: number; savedAt?: number }) => !!cur && cur.start === start && cur.end === end;
+    setPending((p) => {
+      if (!isThis(p[r.id])) return p;
+      const rest = { ...p };
+      // 실패하면 바로 원래 자리로 돌린다. 성공하면 서버 데이터에 반영될 때 비운다.
+      if (ok) rest[r.id] = { ...p[r.id], savedAt };
+      else delete rest[r.id];
+      return rest;
+    });
+    // 서버 데이터가 끝내 같아지지 않거나(동시에 다른 사람이 고침, 서버가 값을 다듬음) 새 데이터가 오지 않아도 5초 뒤엔 서버 값을 따른다
+    if (ok)
+      setTimeout(
+        () =>
+          setPending((p) => {
+            if (!isThis(p[r.id]) || p[r.id].savedAt !== savedAt) return p;
+            const rest = { ...p };
+            delete rest[r.id];
+            return rest;
+          }),
+        5000,
+      );
   }
-  function openEvent(r: Item) {
-    setDialog({ mode: "edit", event: r, readOnly: !canEdit });
+  /** 저장이 끝난 옮긴 기간은 화면에 보이는 대로 연다. 아직 저장 중이면 실패할 수 있으니 열지 않는다. */
+  function openEvent(r: (typeof rows)[number]) {
+    const p = pending[r.id];
+    if (p && p.savedAt === undefined) {
+      toast("기간을 저장하는 중입니다. 잠시 후 다시 열어 주세요.", "error");
+      return;
+    }
+    const { s, en, ...event } = r;
+    setDialog({ mode: "edit", event: { ...event, start: new Date(s).toISOString(), end: new Date(en).toISOString() }, readOnly: !canEdit });
   }
 
   function dayAt(ev: React.PointerEvent) {
@@ -296,7 +350,7 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
                         title={`${r.title}\n${formatRange({ start: new Date(r.s), end: new Date(r.en), allDay: r.allDay })}`}
                         onPointerDown={(ev) => onBarDown(ev, r, "move")}
                         onPointerMove={onBarMove}
-                        onPointerUp={() => onBarUp(r)}
+                        onPointerUp={(ev) => onBarUp(ev, r)}
                         onPointerCancel={() => setDrag(null)}
                         onKeyDown={(ev) => (ev.key === "Enter" || ev.key === " ") && openEvent(r)}
                         className={clsx(
@@ -373,11 +427,26 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
       {recurringCount > 0 && (
         <p className="text-xs text-slate-400">
           반복 일정 {recurringCount}건은 간트차트에 표시하지 않습니다.{" "}
-          <Link href="/calendar" className="text-brand-600 hover:underline">달력에서 보기</Link>
+          <Link href={`/calendar?project=${encodeURIComponent(projectId)}`} className="text-brand-600 hover:underline">달력에서 보기</Link>
         </p>
       )}
 
-      <EventDialog state={dialog} onClose={() => setDialog(null)} projects={projects} />
+      <EventDialog
+        state={dialog}
+        onClose={() => {
+          // 수정 창에서 고쳤을 수 있으니, 저장이 끝난 임시 위치는 비우고 서버 값을 따른다
+          const id = dialog?.mode === "edit" ? dialog.event.id : null;
+          if (id)
+            setPending((p) => {
+              if (p[id]?.savedAt === undefined) return p;
+              const rest = { ...p };
+              delete rest[id];
+              return rest;
+            });
+          setDialog(null);
+        }}
+        projects={projects}
+      />
     </div>
   );
 }
