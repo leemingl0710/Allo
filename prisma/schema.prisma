@@ -19,9 +19,11 @@ model User {
   name            String
   /// 이메일 인증 완료 시각 (가입·이메일 변경 시 인증번호 확인)
   emailVerifiedAt DateTime?
-  /// 회사 관리자: 연차 기준 · 회사 공유일 · 구성원 입사일을 관리한다
+  /// 소속 회사. 없으면 개인 계정 (연차 기능 없음). 한 사람은 한 회사에만 속한다
+  companyId       String?
+  /// 소속 회사의 관리자: 연차 기준 · 회사 공유일 · 구성원 · 초대를 관리한다
   isCompanyAdmin  Boolean   @default(false)
-  /// 입사일 (연차 계산 기준). 관리자가 입력하고, 없으면 연차가 지급되지 않는다
+  /// 소속 회사 입사일 (연차 계산 기준). 관리자가 입력하고, 회사를 나가면 지운다
   hireDate        DateTime? @db.Date
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -40,6 +42,25 @@ model User {
   leaveGrants       LeaveGrant[]
   leaveUsages       LeaveUsage[]
   companyDays       CompanyDay[]
+  company           Company?           @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+}
+
+/// 회사(조직). 회사로 가입하면 만들어지고 가입한 사람이 관리자가 된다. 구성원은 초대 링크로 합류
+model Company {
+  id         String   @id @default(cuid())
+  name       String
+  /// 초대 링크 코드 (/join/<코드>). null이면 초대가 꺼져 있다
+  inviteCode String?  @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  members     User[]
+  leavePolicy LeavePolicy?
+  days        CompanyDay[]
+  leaveGrants LeaveGrant[]
+  leaveUsages LeaveUsage[]
 }
 
 enum Role {
@@ -258,9 +279,10 @@ enum CompanyDayKind {
   EVENT
 }
 
-/// 회사 공유일: 모든 구성원의 달력에 보인다. 관리자만 추가·삭제
+/// 회사 공유일: 같은 회사 구성원의 달력에만 보인다. 그 회사 관리자만 추가·삭제
 model CompanyDay {
   id          String         @id @default(cuid())
+  companyId   String
   title       String
   kind        CompanyDayKind @default(CLOSED)
   /// 시작일 · 종료일 (둘 다 포함)
@@ -271,9 +293,10 @@ model CompanyDay {
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
-  createdBy User? @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
 
-  @@index([startDate])
+  @@index([companyId, startDate])
 }
 
 enum LeaveBasis {
@@ -281,9 +304,10 @@ enum LeaveBasis {
   FISCAL_YEAR
 }
 
-/// 회사 연차 기준. 행은 하나(id = "default")만 쓴다. 규칙은 src/lib/leave.ts
+/// 회사별 연차 기준 (없으면 기본값). 규칙은 src/lib/leave.ts
 model LeavePolicy {
-  id                   String     @id @default("default")
+  id                   String     @id @default(cuid())
+  companyId            String     @unique
   basis                LeaveBasis @default(HIRE_DATE)
   /// 회계연도 기준일 때 시작 월 (1~12)
   fiscalYearStartMonth Int        @default(1)
@@ -295,6 +319,8 @@ model LeavePolicy {
   /// 입사 1년 미만에게 매월 1일 지급
   firstYearMonthly     Boolean    @default(true)
   updatedAt            DateTime   @updatedAt
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 }
 
 /// 연차 지급 종류: 1년 미만 월차 / 연차 / 회계연도 기준 첫해 비례 연차
@@ -306,23 +332,28 @@ enum LeaveGrantKind {
 
 /// 지급된 연차. 기준·입사일이 바뀌면 아직 유효한 지급분만 다시 계산하고, 소멸한 지급분은 그대로 남긴다
 model LeaveGrant {
-  id        String         @id @default(cuid())
-  userId    String
-  kind      LeaveGrantKind
-  grantedOn DateTime       @db.Date
+  id         String         @id @default(cuid())
+  userId     String
+  /// 지급한 회사. 회사를 옮기면 새 회사의 지급분만 센다
+  companyId  String
+  /// 회사를 나간 때. 회사 기록으로 남기되, 다시 합류해도 새 재직 기간과 섞지 않는다
+  archivedAt DateTime?
+  kind       LeaveGrantKind
+  grantedOn  DateTime       @db.Date
   /// 이날부터 쓸 수 없다 (배타)
-  expiresOn DateTime       @db.Date
-  days      Float
-  note      String         @default("")
+  expiresOn  DateTime       @db.Date
+  days       Float
+  note       String         @default("")
   /// 자동 지급 중복 방지 키: <kind>:<grantedOn>
-  autoKey   String
-  createdAt DateTime       @default(now())
-  updatedAt DateTime       @updatedAt
+  autoKey    String
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, autoKey])
-  @@index([userId, expiresOn])
+  @@unique([userId, companyId, autoKey])
+  @@index([userId, companyId, expiresOn])
 }
 
 /// 사용 중 / 취소됨. 취소해도 줄은 지우지 않고 남겨 내역을 보존한다
@@ -343,6 +374,9 @@ enum LeaveUnit {
 model LeaveUsage {
   id         String           @id @default(cuid())
   userId     String
+  companyId  String
+  /// 회사를 나간 때 (LeaveGrant.archivedAt과 같다)
+  archivedAt DateTime?
   /// 사용 기간 (둘 다 포함)
   startDate  DateTime         @db.Date
   endDate    DateTime         @db.Date
@@ -355,7 +389,8 @@ model LeaveUsage {
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
-  @@index([userId, startDate])
+  @@index([userId, companyId, startDate])
 }

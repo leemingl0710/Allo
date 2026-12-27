@@ -26,8 +26,15 @@ export const usernameSchema = z
 export const emailSchema = z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다.");
 export const codeSchema = z.string().trim().regex(/^\d{6}$/, "인증번호 6자리를 입력하세요.");
 
+export const companyNameSchema = z.string().trim().min(1, "회사 이름을 입력하세요.").max(80, "회사 이름은 80자까지 입력할 수 있습니다.");
+
 export const signupSchema = z
   .object({
+    /** 개인: 회사 없이 / 회사: 새 회사를 만들고 관리자가 된다 */
+    accountType: z.enum(["PERSONAL", "COMPANY"]).default("PERSONAL"),
+    companyName: z.string().trim().max(80).optional().default(""),
+    /** 초대 링크로 가입하면 그 회사 구성원이 된다 (개인으로 가입) */
+    invite: z.string().trim().optional().default(""),
     username: usernameSchema,
     password: signupPasswordSchema,
     passwordConfirm: z.string(),
@@ -38,7 +45,9 @@ export const signupSchema = z
   .refine((v) => v.password === v.passwordConfirm, {
     message: "비밀번호가 일치하지 않습니다.",
     path: ["passwordConfirm"],
-  });
+  })
+  .refine((v) => v.accountType !== "COMPANY" || v.companyName.length > 0, { message: "회사 이름을 입력하세요.", path: ["companyName"] })
+  .refine((v) => !(v.accountType === "COMPANY" && v.invite), { message: "초대 링크로 가입할 때는 새 회사를 만들 수 없습니다.", path: ["accountType"] });
 
 export const profileSchema = z.object({
   name: z.string().trim().min(1, "이름을 입력하세요.").max(50),

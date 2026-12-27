@@ -2,7 +2,8 @@
  * 데모 데이터: npm run db:seed
  *  - demo@allo.app / password123 (소유자)
  *  - team@allo.app / password123 (공유 프로젝트 편집자)
- *  demo는 회사 관리자. 연차는 홈 화면을 열 때 입사일과 연차 기준에 맞춰 지급된다
+ *  - solo@allo.app / password123 (회사 없는 개인 계정: 연차 기능 없음, 공휴일만 보인다)
+ *  'Allo 데모' 회사: demo가 관리자, team이 구성원. 연차는 홈 화면을 열 때 입사일과 연차 기준에 맞춰 지급된다
  */
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
@@ -14,22 +15,42 @@ const db = new PrismaClient();
 const H = 3_600_000;
 
 async function main() {
-  await db.user.deleteMany({ where: { email: { in: ["demo@allo.app", "team@allo.app"] } } });
+  const emails = ["demo@allo.app", "team@allo.app", "solo@allo.app"];
+  // 다시 시드하면 데모 회사도 새로 만든다 (회사를 지우면 연차 기준 · 공유일 · 연차 내역도 함께 지워진다).
+  // 데모 계정만 있는 'Allo 데모'만 지운다: 다른 사람이 속한 회사(마이그레이션으로 옮겨진 회사 등)는 건드리지 않는다
+  await db.company.deleteMany({ where: { name: "Allo 데모", members: { every: { email: { in: emails } } } } });
+  await db.user.deleteMany({ where: { email: { in: emails } } });
   const passwordHash = await bcrypt.hash("password123", 10);
   const ymd = appToday();
+  const company = await db.company.create({ data: { name: "Allo 데모" } });
   const demo = await db.user.create({
-    data: { email: "demo@allo.app", name: "데모", passwordHash, isCompanyAdmin: true, hireDate: fromDateOnly(addMonths(ymd, -40)) },
+    data: { email: "demo@allo.app", name: "데모", passwordHash, companyId: company.id, isCompanyAdmin: true, hireDate: fromDateOnly(addMonths(ymd, -40)) },
   });
   const team = await db.user.create({
-    data: { email: "team@allo.app", name: "팀원", passwordHash, hireDate: fromDateOnly(addMonths(ymd, -5)) },
+    data: { email: "team@allo.app", name: "팀원", passwordHash, companyId: company.id, hireDate: fromDateOnly(addMonths(ymd, -5)) },
   });
+  await db.user.create({ data: { email: "solo@allo.app", name: "개인", passwordHash } });
   // 연차 사용 내역: 지난달에 하루 쓴 내역
   await db.leaveUsage.create({
-    data: { userId: demo.id, startDate: fromDateOnly(addMonths(ymd, -1)), endDate: fromDateOnly(addMonths(ymd, -1)), days: 1, status: "USED", reason: "개인 사유" },
+    data: {
+      userId: demo.id,
+      companyId: company.id,
+      startDate: fromDateOnly(addMonths(ymd, -1)),
+      endDate: fromDateOnly(addMonths(ymd, -1)),
+      days: 1,
+      status: "USED",
+      reason: "개인 사유",
+    },
   });
-  await db.companyDay.deleteMany({ where: { title: "창립기념일" } });
   await db.companyDay.create({
-    data: { title: "창립기념일", kind: "CLOSED", startDate: fromDateOnly(addMonths(ymd, 1)), endDate: fromDateOnly(addMonths(ymd, 1)), createdById: demo.id },
+    data: {
+      companyId: company.id,
+      title: "창립기념일",
+      kind: "CLOSED",
+      startDate: fromDateOnly(addMonths(ymd, 1)),
+      endDate: fromDateOnly(addMonths(ymd, 1)),
+      createdById: demo.id,
+    },
   });
 
   const today = startOfAppDay();
@@ -114,7 +135,7 @@ async function main() {
     ],
   });
 
-  console.log("시드 완료: demo@allo.app / team@allo.app (비밀번호 password123)");
+  console.log("시드 완료: demo@allo.app(Allo 데모 관리자) / team@allo.app(구성원) / solo@allo.app(개인) — 비밀번호 password123");
 }
 
 main()

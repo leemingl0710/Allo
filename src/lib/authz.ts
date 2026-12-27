@@ -50,8 +50,23 @@ export async function visibleScope(userId: string, ownerField: "ownerId" | "crea
   };
 }
 
-/** 회사 관리자(연차 기준 · 회사 공유일 · 입사일 관리)가 아니면 ForbiddenError */
+/** 회사 구성원이 아니면 UserError 대신 ForbiddenError. 소속 회사 id를 돌려준다 */
+export async function requireCompanyMember(userId: string) {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { companyId: true, isCompanyAdmin: true } });
+  if (!u?.companyId) throw new ForbiddenError("회사에 속한 사용자만 쓸 수 있습니다.");
+  return { companyId: u.companyId, isAdmin: u.isCompanyAdmin };
+}
+
+/** 소속 회사의 관리자가 아니면 ForbiddenError. 그 회사 id를 돌려준다 (다른 회사 데이터는 이 id로 걸러 낸다) */
 export async function requireCompanyAdmin(userId: string) {
-  const u = await db.user.findUnique({ where: { id: userId }, select: { isCompanyAdmin: true } });
-  if (!u?.isCompanyAdmin) throw new ForbiddenError("회사 관리자만 할 수 있습니다.");
+  const u = await db.user.findUnique({ where: { id: userId }, select: { companyId: true, isCompanyAdmin: true } });
+  if (!u?.companyId || !u.isCompanyAdmin) throw new ForbiddenError("회사 관리자만 할 수 있습니다.");
+  return u.companyId;
+}
+
+/** 같은 회사 구성원인지 확인하고 그 사람을 돌려준다 */
+export async function requireSameCompanyMember(companyId: string, userId: string) {
+  const u = await db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, companyId: true, isCompanyAdmin: true } });
+  if (!u || u.companyId !== companyId) throw new ForbiddenError("같은 회사 구성원이 아닙니다.");
+  return u;
 }

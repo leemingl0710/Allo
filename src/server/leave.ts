@@ -15,22 +15,27 @@ import {
   type LeavePolicyInput,
 } from "@/lib/leave";
 
-export async function getLeavePolicy(): Promise<LeavePolicyInput> {
-  const p = await db.leavePolicy.findUnique({ where: { id: "default" } });
+/** 회사의 연차 기준 (저장한 적 없으면 기본값) */
+export async function getLeavePolicy(companyId: string): Promise<LeavePolicyInput> {
+  const p = await db.leavePolicy.findUnique({ where: { companyId } });
   if (!p) return DEFAULT_LEAVE_POLICY;
   const { basis, fiscalYearStartMonth, baseDays, incrementEveryYears, incrementDays, maxDays, firstYearMonthly } = p;
   return { basis, fiscalYearStartMonth, baseDays, incrementEveryYears, incrementDays, maxDays, firstYearMonthly };
 }
 
-/** 연차 기준과 입사일에 맞춰 지급 내역(LeaveGrant)을 맞춘다. 규칙은 planGrantSync */
+/**
+ * 연차 기준과 입사일에 맞춰 지금 회사의 지급 내역(LeaveGrant)을 맞춘다. 규칙은 planGrantSync.
+ * 회사가 없으면(개인 계정) 아무것도 하지 않는다. 예전 회사의 지급 내역은 건드리지 않는다.
+ */
 export async function syncLeaveGrants(userId: string, opts: { rebuild?: boolean; policy?: LeavePolicyInput; today?: string } = {}) {
   const today = opts.today ?? appToday();
-  const [user, policy, stored] = await Promise.all([
-    db.user.findUnique({ where: { id: userId }, select: { hireDate: true } }),
-    opts.policy ?? getLeavePolicy(),
-    db.leaveGrant.findMany({ where: { userId } }),
+  const user = await db.user.findUnique({ where: { id: userId }, select: { hireDate: true, companyId: true } });
+  if (!user?.companyId) return;
+  const companyId = user.companyId;
+  const [policy, stored] = await Promise.all([
+    opts.policy ?? getLeavePolicy(companyId),
+    db.leaveGrant.findMany({ where: { userId, companyId, archivedAt: null } }),
   ]);
-  if (!user) return;
   const expected = user.hireDate ? computeLeaveGrants(policy, toDateOnly(user.hireDate), today) : [];
   const existing = stored.map((e) => ({ ...e, grantedOn: toDateOnly(e.grantedOn), expiresOn: toDateOnly(e.expiresOn) }));
   const { deletes, updates, creates } = planGrantSync(existing, expected, today, opts.rebuild);
@@ -45,6 +50,7 @@ export async function syncLeaveGrants(userId: string, opts: { rebuild?: boolean;
     db.leaveGrant.createMany({
       data: creates.map((g) => ({
         userId,
+        companyId,
         kind: g.kind,
         grantedOn: fromDateOnly(g.grantedOn),
         expiresOn: fromDateOnly(g.expiresOn),
@@ -57,31 +63,41 @@ export async function syncLeaveGrants(userId: string, opts: { rebuild?: boolean;
   ]);
 }
 
-/** 연차 기준이 바뀌었을 때 입사일이 있는 모든 구성원에게 다시 지급 */
-export async function syncAllLeaveGrants(policy: LeavePolicyInput) {
-  const users = await db.user.findMany({ where: { hireDate: { not: null } }, select: { id: true } });
+/** 연차 기준이 바뀌었을 때 그 회사에서 입사일이 있는 구성원에게 다시 지급 */
+export async function syncAllLeaveGrants(companyId: string, policy: LeavePolicyInput) {
+  const users = await db.user.findMany({ where: { companyId, hireDate: { not: null } }, select: { id: true } });
   for (const u of users) await syncLeaveGrants(u.id, { policy });
 }
 
 type Client = Prisma.TransactionClient | typeof db;
 
+/**
+ * 회사를 떠날 때: 그 회사에서의 지급 · 사용 내역은 회사 기록으로 남기되 보관 처리한다.
+ * 다시 합류하면 새 재직 기간으로 처음부터 센다 (자동 지급 키는 비워 새 지급분과 겹치지 않게).
+ */
+export async function archiveMembership(tx: Prisma.TransactionClient, companyId: string, userId: string) {
+  await tx.$executeRaw`UPDATE "LeaveGrant" SET "archivedAt" = now(), "autoKey" = 'archived:' || "id" || ':' || "autoKey"
+    WHERE "userId" = ${userId} AND "companyId" = ${companyId} AND "archivedAt" IS NULL`;
+  await tx.leaveUsage.updateMany({ where: { userId, companyId, archivedAt: null }, data: { archivedAt: new Date() } });
+}
+
 /** 오늘 유효한 지급분과 사용 내역으로 잔여를 계산한다 (트랜잭션 안에서도 쓴다) */
-export async function loadLeaveBalance(client: Client, userId: string, today: string) {
+export async function loadLeaveBalance(client: Client, userId: string, companyId: string, today: string) {
   const [grants, usages] = await Promise.all([
-    client.leaveGrant.findMany({ where: { userId, expiresOn: { gt: fromDateOnly(today) } }, orderBy: { grantedOn: "asc" } }),
-    client.leaveUsage.findMany({ where: { userId, status: "USED" }, orderBy: { startDate: "asc" } }),
+    client.leaveGrant.findMany({ where: { userId, companyId, archivedAt: null, expiresOn: { gt: fromDateOnly(today) } }, orderBy: { grantedOn: "asc" } }),
+    client.leaveUsage.findMany({ where: { userId, companyId, archivedAt: null, status: "USED" }, orderBy: { startDate: "asc" } }),
   ]);
   const g = grants.map((x) => ({ ...x, grantedOn: toDateOnly(x.grantedOn), expiresOn: toDateOnly(x.expiresOn) }));
   const u = usages.map((x) => ({ ...x, startDate: toDateOnly(x.startDate), endDate: toDateOnly(x.endDate) }));
   return { grants: g, usages: u, summary: summarizeLeave(g, u, today) };
 }
 
-/** [start, end] 범위의 쉬는 날: 법정 공휴일 · 대체공휴일 + 회사 휴무일(CLOSED). 회사 행사일(EVENT)은 근무일 */
-export async function getDayOffChecker(client: Client, start: string, end: string) {
+/** [start, end] 범위의 쉬는 날: 법정 공휴일 · 대체공휴일 + 그 회사 휴무일(CLOSED). 회사 행사일(EVENT)은 근무일 */
+export async function getDayOffChecker(client: Client, companyId: string, start: string, end: string) {
   const endExclusive = toDateOnly(new Date(fromDateOnly(end).getTime() + 86_400_000));
   const off = new Set(getHolidaysBetween(start, endExclusive).map((h) => h.date));
   const closed = await client.companyDay.findMany({
-    where: { kind: "CLOSED", startDate: { lte: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
+    where: { companyId, kind: "CLOSED", startDate: { lte: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
     select: { startDate: true, endDate: true },
   });
   for (const c of closed)
@@ -89,14 +105,16 @@ export async function getDayOffChecker(client: Client, start: string, end: strin
   return (d: string) => off.has(d);
 }
 
-/** 홈 대시보드: 오늘 기준 연차 지급 · 사용 · 잔여 */
+/** 홈 대시보드: 오늘 기준 연차 지급 · 사용 · 잔여. 회사가 없으면(개인 계정) null */
 export async function getLeaveSummary(userId: string, today = appToday()) {
-  const policy = await getLeavePolicy();
+  const me = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { companyId: true } });
+  if (!me.companyId) return null;
+  const policy = await getLeavePolicy(me.companyId);
   // 입사 기념일이 지나 새로 지급될 몫이 있으면 여기서 채운다
   await syncLeaveGrants(userId, { policy, today });
   const [user, { grants, usages, summary }] = await Promise.all([
     db.user.findUniqueOrThrow({ where: { id: userId }, select: { hireDate: true } }),
-    loadLeaveBalance(db, userId, today),
+    loadLeaveBalance(db, userId, me.companyId, today),
   ]);
   const hireDate = user.hireDate ? toDateOnly(user.hireDate) : null;
   const inWindow = (d: string) => !!summary.windowStart && !!summary.windowEnd && d >= summary.windowStart && d < summary.windowEnd;
@@ -116,4 +134,4 @@ export async function getLeaveSummary(userId: string, today = appToday()) {
     next: hireDate ? nextLeaveGrant(policy, hireDate, today) : null,
   };
 }
-export type LeaveSummary = Awaited<ReturnType<typeof getLeaveSummary>>;
+export type LeaveSummary = NonNullable<Awaited<ReturnType<typeof getLeaveSummary>>>;

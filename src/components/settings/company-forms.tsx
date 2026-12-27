@@ -1,10 +1,21 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
-import { useState } from "react";
-import { createCompanyDay, deleteCompanyDay, setCompanyAdmin, setHireDate, updateLeavePolicy } from "@/server/actions/company";
+import { Copy, Trash2 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import {
+  createCompanyDay,
+  deleteCompanyDay,
+  leaveCompany,
+  removeMember,
+  renameCompany,
+  setCompanyAdmin,
+  setHireDate,
+  setInvite,
+  updateLeavePolicy,
+} from "@/server/actions/company";
 import { Badge, Button, Field, Input, Select } from "@/components/ui";
-import { handleResult } from "@/components/toast";
+import { handleResult, toast } from "@/components/toast";
 import { annualDays, describePolicy, type LeavePolicyInput } from "@/lib/leave";
 import { formatDateOnly } from "@/lib/dates";
 
@@ -100,6 +111,7 @@ export function MemberLeaveTable({ members, meId }: { members: Member[]; meId: s
             <th className="py-2 font-medium">구성원</th>
             <th className="py-2 font-medium">입사일</th>
             <th className="py-2 text-center font-medium">회사 관리자</th>
+            <th className="py-2" aria-label="내보내기" />
           </tr>
         </thead>
         <tbody>
@@ -152,6 +164,23 @@ function MemberRow({ member: m, isMe }: { member: Member; isMe: boolean }) {
             handleResult(await setCompanyAdmin(m.id, value), value ? `${m.name}님을 회사 관리자로 지정했습니다.` : `${m.name}님의 회사 관리자를 해제했습니다.`);
           }}
         />
+      </td>
+      <td className="py-2 pl-2 text-right">
+        {!isMe && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="text-red-600 hover:bg-red-50"
+            aria-label={`${m.name} 내보내기`}
+            onClick={async () => {
+              if (!confirm(`${m.name}님을 회사에서 내보낼까요?\n입사일과 관리자 지정이 지워지고, 연차 내역은 회사 기록으로 남습니다.`)) return;
+              handleResult(await removeMember(m.id), `${m.name}님을 회사에서 내보냈습니다.`);
+            }}
+          >
+            내보내기
+          </Button>
+        )}
       </td>
     </tr>
   );
@@ -235,5 +264,110 @@ export function CompanyDaysPanel({ days }: { days: Day[] }) {
         </ul>
       )}
     </div>
+  );
+}
+
+export function CompanyNameForm({ name }: { name: string }) {
+  const [value, setValue] = useState(name);
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        handleResult(await renameCompany(value), "회사 이름을 바꿨습니다.");
+        setBusy(false);
+      }}
+    >
+      <div className="min-w-0 flex-1">
+        <Field label="회사 이름">
+          <Input value={value} onChange={(e) => setValue(e.target.value)} maxLength={80} required />
+        </Field>
+      </div>
+      <Button type="submit" variant="secondary" disabled={busy || value.trim() === name}>
+        이름 저장
+      </Button>
+    </form>
+  );
+}
+
+/** 초대 링크: 만들기 / 다시 만들기(예전 링크 무효) / 끄기 */
+export function InvitePanel({ inviteCode }: { inviteCode: string | null }) {
+  const [origin, setOrigin] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setOrigin(window.location.origin), []);
+  const link = inviteCode ? `${origin}/join/${inviteCode}` : "";
+
+  async function change(enabled: boolean, message: string) {
+    setBusy(true);
+    handleResult(await setInvite(enabled), message);
+    setBusy(false);
+  }
+
+  return (
+    <div className="space-y-2">
+      <p className="text-xs font-medium text-slate-600">초대 링크</p>
+      {inviteCode ? (
+        <>
+          <div className="flex gap-2">
+            <Input readOnly value={link} aria-label="초대 링크 주소" onFocus={(e) => e.currentTarget.select()} className="min-w-0 flex-1 font-mono text-xs sm:text-xs" />
+            <Button
+              type="button"
+              variant="secondary"
+              aria-label="초대 링크 복사"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(link);
+                  toast("초대 링크를 복사했습니다.");
+                } catch {
+                  toast("복사하지 못했습니다. 주소를 직접 선택해 복사하세요.", "error");
+                }
+              }}
+            >
+              <Copy size={14} /> 복사
+            </Button>
+          </div>
+          <p className="text-xs text-slate-400">이 링크를 받은 사람은 가입하거나 로그인해 이 회사에 합류할 수 있습니다. 한 사람은 한 회사에만 속합니다.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => change(true, "새 초대 링크를 만들었습니다. 예전 링크는 더 이상 쓸 수 없습니다.")}>
+              다시 만들기
+            </Button>
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => change(false, "초대 링크를 껐습니다.")}>
+              초대 끄기
+            </Button>
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm text-slate-500">초대 링크가 꺼져 있습니다.</p>
+          <Button type="button" size="sm" disabled={busy} onClick={() => change(true, "초대 링크를 만들었습니다.")}>
+            초대 링크 만들기
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function LeaveCompanyButton({ companyName }: { companyName: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="secondary"
+      disabled={busy}
+      onClick={async () => {
+        if (!confirm(`'${companyName}'에서 나갈까요?\n입사일이 지워지고 연차 기능을 쓸 수 없게 됩니다. 연차 내역은 회사 기록으로 남습니다.`)) return;
+        setBusy(true);
+        const ok = handleResult(await leaveCompany(), "회사에서 나왔습니다.");
+        setBusy(false);
+        if (ok) router.refresh();
+      }}
+    >
+      회사 나가기
+    </Button>
   );
 }

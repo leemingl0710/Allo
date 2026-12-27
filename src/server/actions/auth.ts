@@ -8,6 +8,7 @@ import { Prisma } from "@prisma/client";
 import { codeSchema, emailSchema, signupSchema, usernameSchema } from "@/lib/validators";
 import { checkCode, consumeCode, issueCode, VerificationError } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
+import { isJoinPath } from "@/lib/company";
 
 export type FormState = { error?: string } | undefined;
 
@@ -36,11 +37,22 @@ export async function verifySignupCode(rawEmail: string, rawCode: string) {
   });
 }
 
+/** 가입 직전에 초대가 꺼졌거나 다시 만들어졌으면 합류시키지 않는다 */
+async function stillInvited(tx: Prisma.TransactionClient, code: string) {
+  const c = await tx.company.findUnique({ where: { inviteCode: code }, select: { id: true } });
+  if (!c) throw new InviteGoneError();
+  return c.id;
+}
+class InviteGoneError extends Error {}
+
 /** 인증된 이메일로 계정 생성 */
 export async function signupAction(_: FormState, form: FormData): Promise<FormState> {
   const parsed = signupSchema.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: parsed.error.issues[0].message };
-  const { username, name, email, password, code } = parsed.data;
+  const { username, name, email, password, code, accountType, companyName, invite } = parsed.data;
+  // 초대 링크로 가입: 가입하면서 그 회사에 합류. 링크가 꺼졌으면 가입 전에 알려 준다
+  const invited = invite ? await db.company.findUnique({ where: { inviteCode: invite }, select: { id: true } }) : null;
+  if (invite && !invited) return { error: "초대 링크가 만료되었거나 꺼져 있습니다. 회사 관리자에게 새 링크를 받으세요." };
   if (await db.user.findUnique({ where: { username }, select: { id: true } })) return { error: "이미 사용 중인 아이디입니다." };
   if (await db.user.findUnique({ where: { email }, select: { id: true } })) return { error: "이미 가입된 이메일입니다." };
   try {
@@ -55,8 +67,12 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
           email,
           passwordHash,
           emailVerifiedAt: new Date(),
-          // 첫 가입자는 회사 관리자가 된다 (연차 기준 · 회사 공유일을 관리할 사람이 있어야 함)
-          isCompanyAdmin: (await tx.user.count({ where: { isCompanyAdmin: true } })) === 0,
+          // 회사로 가입하면 새 회사를 만들고 그 관리자가 된다. 초대 링크로 가입하면 그 회사 구성원
+          ...(accountType === "COMPANY"
+            ? { isCompanyAdmin: true, company: { create: { name: companyName } } }
+            : invited
+              ? { companyId: await stillInvited(tx, invite) }
+              : {}),
           // 알림 센터에도 가입 완료 알림을 남긴다
           notifications: {
             create: { type: "WELCOME", title: "회원가입이 완료되었습니다", body: `${name}님, Allo에 오신 걸 환영해요!`, link: "/today" },
@@ -67,6 +83,7 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
     });
   } catch (e) {
     if (e instanceof VerificationError) return { error: e.message };
+    if (e instanceof InviteGoneError) return { error: "초대 링크가 만료되었거나 꺼져 있습니다. 회사 관리자에게 새 링크를 받으세요." };
     // 확인과 생성 사이에 같은 아이디·이메일이 먼저 가입한 경우
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { error: "이미 사용 중인 아이디 또는 이메일입니다." };
     throw e;
@@ -80,7 +97,7 @@ export async function loginAction(_: FormState, form: FormData): Promise<FormSta
     await signIn("credentials", {
       login: String(form.get("login") ?? ""),
       password: String(form.get("password") ?? ""),
-      redirectTo: "/today",
+      redirectTo: isJoinPath(String(form.get("next") ?? "")) ? String(form.get("next")) : "/today",
     });
   } catch (e) {
     if (e instanceof AuthError) return { error: "아이디(이메일) 또는 비밀번호가 올바르지 않습니다." };

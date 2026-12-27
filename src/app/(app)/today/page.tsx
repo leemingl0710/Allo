@@ -70,7 +70,8 @@ export default async function TodayPage() {
         ))}
       </div>
 
-      <LeaveCard leave={leave} isAdmin={user.isCompanyAdmin} />
+      {/* 개인 계정(회사 없음)은 연차 기능을 숨긴다 */}
+      {leave && <LeaveCard leave={leave} isAdmin={user.isCompanyAdmin} />}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="p-4 sm:p-5 lg:col-span-2">

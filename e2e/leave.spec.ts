@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 import { getKoreanHolidays } from "../src/lib/holidays";
 import { addMonths, addYears } from "../src/lib/leave";
 import type { Page } from "@playwright/test";
-import { db, makeCompanyAdmin } from "./db";
-import { go, signup, uid } from "./helpers";
+import { db } from "./db";
+import { createInvite, go, signup, uid } from "./helpers";
 
 /** 앱 시간대(KST) 기준 오늘 */
 const today = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -44,14 +44,12 @@ test("회사 관리: 연차 기준 · 입사일 → 홈 연차 현황, 회사 �
   // 두 명 가입 + 설정 · 홈 · 달력을 여러 번 오가므로 기본 60초로는 모자란다
   test.setTimeout(240_000);
   const id = uid();
-  // 전역 설정(연차 기준)을 바꾸므로 끝나면 원래대로 돌린다
-  const savedPolicy = await db.leavePolicy.findUnique({ where: { id: "default" } });
   try {
     const a = await (await browser.newContext()).newPage();
     const b = await (await browser.newContext()).newPage();
-    await signup(a, `관리자${id}`, `a${id}@e2e.test`);
-    await signup(b, `직원${id}`, `b${id}@e2e.test`);
-    await makeCompanyAdmin(`a${id}@e2e.test`);
+    // A는 회사로 가입해 관리자, B는 A의 초대 링크로 가입해 구성원 (연차 기준 · 공유일은 이 회사에만 적용)
+    await signup(a, `관리자${id}`, `a${id}@e2e.test`, undefined, { company: `회사${id}` });
+    await signup(b, `직원${id}`, `b${id}@e2e.test`, undefined, { invite: await createInvite(a) });
 
     // 입사일이 없으면 지급 없음
     await go(a, "/today");
@@ -92,7 +90,7 @@ test("회사 관리: 연차 기준 · 입사일 → 홈 연차 현황, 회사 �
     // 지난 사용 내역도 사용·잔여에 반영 (달력 등록은 아래에서 확인)
     const user = await db.user.findUniqueOrThrow({ where: { email: `a${id}@e2e.test` } });
     await db.leaveUsage.create({
-      data: { userId: user.id, startDate: new Date(`${today()}T00:00:00Z`), endDate: new Date(`${today()}T00:00:00Z`), days: 1.5, unit: "FULL", status: "USED" },
+      data: { userId: user.id, companyId: user.companyId!, startDate: new Date(`${today()}T00:00:00Z`), endDate: new Date(`${today()}T00:00:00Z`), days: 1.5, unit: "FULL", status: "USED" },
     });
     await expectLeave(a, { granted: "21일", used: "1.5일", remaining: "19.5일" });
 
@@ -202,9 +200,6 @@ test("회사 관리: 연차 기준 · 입사일 → 홈 연차 현황, 회사 �
     await a.getByRole("button", { name: `창립${id} 삭제` }).click();
     await expect(a.getByText("공유일을 삭제했습니다.")).toBeVisible();
   } finally {
-    if (savedPolicy) await db.leavePolicy.update({ where: { id: "default" }, data: savedPolicy });
-    else await db.leavePolicy.deleteMany({ where: { id: "default" } });
-    await db.companyDay.deleteMany({ where: { title: `창립${id}` } });
     await db.$disconnect();
   }
 });

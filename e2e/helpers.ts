@@ -38,9 +38,28 @@ export async function requestCode(page: Page, email: string) {
   await expect(signupField(page, "인증번호")).toBeVisible();
 }
 
-export async function signup(page: Page, name: string, email: string, password = "password123!") {
+/**
+ * 가입하고 홈으로. opts.company: 회사로 가입(새 회사 + 관리자), opts.invite: 초대 링크 코드로 가입(그 회사 구성원).
+ * 기본은 개인 가입.
+ */
+export async function signup(
+  page: Page,
+  name: string,
+  email: string,
+  password = "password123!",
+  opts: { company?: string; invite?: string } = {},
+) {
   page.on("dialog", (d) => d.accept());
-  await go(page, "/signup");
+  await go(page, opts.invite ? `/signup?invite=${opts.invite}` : "/signup");
+  if (opts.invite) await expect(page.getByText("에 구성원으로 합류합니다.", { exact: false })).toBeVisible();
+  else {
+    // 기본은 개인
+    await expect(page.getByRole("radio", { name: /^개인/ })).toBeChecked();
+    if (opts.company) {
+      await page.getByRole("radio", { name: /^회사/ }).check();
+      await page.locator("#su-company").fill(opts.company);
+    }
+  }
   await page.locator("#su-id").fill(`u${email.split("@")[0].replace(/[^a-z0-9_]/g, "")}`.slice(0, 20).padEnd(6, "0"));
   await page.getByRole("button", { name: "중복 확인" }).click();
   await expect(page.getByText("사용할 수 있는 아이디입니다.")).toBeVisible();
@@ -64,4 +83,17 @@ export async function createProject(page: Page, name: string) {
   await expect(page.getByRole("heading", { name })).toBeVisible();
   await page.waitForLoadState("networkidle");
   return page.url().split("/projects/")[1].split("?")[0];
+}
+
+/** 회사 관리자 화면에서 초대 링크를 만들고(이미 있으면 그대로) 코드를 돌려준다 */
+export async function createInvite(page: Page) {
+  await go(page, "/settings");
+  const make = page.getByRole("button", { name: "초대 링크 만들기" });
+  if (await make.isVisible()) {
+    await make.click();
+    await expect(page.getByText("초대 링크를 만들었습니다.")).toBeVisible();
+  }
+  const link = page.getByLabel("초대 링크 주소");
+  await expect(link).toHaveValue(/\/join\/\w+$/);
+  return (await link.inputValue()).split("/join/")[1];
 }
