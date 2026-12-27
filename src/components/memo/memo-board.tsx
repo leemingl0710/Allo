@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createMemo, deleteMemo, getEditableMemo, toggleMemoPin, updateMemo } from "@/server/actions/memos";
 import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, Textarea, modalFooter } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
@@ -28,11 +28,37 @@ export type MemoDTO = {
 };
 type EventOpt = { id: string; title: string; projectId: string | null };
 type MemoFields = Pick<MemoDTO, "title" | "content" | "kind" | "pinned"> & { projectId: string; eventId: string };
-type MemoDraft = { memoId: string | null; sourceProjectId: string | null; fields: MemoFields; savedAt: string };
+/** baseUpdatedAt: 초안을 만들 때 기준이 된 메모의 updatedAt. 서버 쪽이 그 뒤에 바뀌었으면 초안을 자동으로 쓰지 않는다. */
+type MemoDraft = { memoId: string | null; sourceProjectId: string | null; baseUpdatedAt?: string | null; fields: MemoFields; savedAt: string };
 type Drafts = Record<string, MemoDraft>;
 
+const isStr = (v: unknown): v is string => typeof v === "string";
+
+function isDraft(v: unknown): v is MemoDraft {
+  if (!v || typeof v !== "object") return false;
+  const d = v as Record<string, unknown>;
+  const f = d.fields as Record<string, unknown> | null | undefined;
+  return (
+    (d.memoId === null || isStr(d.memoId)) &&
+    (d.sourceProjectId === null || isStr(d.sourceProjectId)) &&
+    (d.baseUpdatedAt == null || isStr(d.baseUpdatedAt)) &&
+    isStr(d.savedAt) &&
+    !!f && typeof f === "object" &&
+    isStr(f.title) && isStr(f.content) && isStr(f.projectId) && isStr(f.eventId) &&
+    typeof f.pinned === "boolean" && isStr(f.kind) && f.kind in MEMO_KIND_META
+  );
+}
+
+/** 저장소 값이 깨져 있어도 화면이 죽지 않도록 형식이 맞는 초안만 돌려준다. */
 function readDrafts(key: string): Drafts {
-  return JSON.parse(localStorage.getItem(key) ?? "{}") as Drafts;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(localStorage.getItem(key) ?? "{}");
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+  return Object.fromEntries(Object.entries(parsed).filter(([, d]) => isDraft(d))) as Drafts;
 }
 
 export function MemoBoard({
@@ -62,6 +88,14 @@ export function MemoBoard({
   const [drafts, setDrafts] = useState<Drafts>({});
   const [openingDraft, setOpeningDraft] = useState(false);
   const [activeDraftKey, setActiveDraftKey] = useState<string | null>(null);
+  // 편집기를 열거나 닫을 때마다 올라간다. 초안을 불러오는 사이 다른 편집기가 열렸으면 늦게 온 응답을 버린다.
+  const editorRequest = useRef(0);
+
+  function openEditor(target: MemoDTO | "new") {
+    editorRequest.current++;
+    setActiveDraftKey(null);
+    setEditing(target);
+  }
 
   useEffect(() => {
     function sync() {
@@ -96,7 +130,11 @@ export function MemoBoard({
   useEffect(() => {
     if (openId) {
       const m = memos.find((x) => x.id === openId);
-      if (m) setEditing(m);
+      if (m) {
+        editorRequest.current++;
+        setActiveDraftKey(null);
+        setEditing(m);
+      }
     }
   }, [openId, memos]);
 
@@ -109,6 +147,7 @@ export function MemoBoard({
   }
 
   const close = () => {
+    editorRequest.current++;
     setEditing(null);
     setActiveDraftKey(null);
     if (openId) setParam("open", "");
@@ -126,14 +165,22 @@ export function MemoBoard({
         toast("이 프로젝트에서 메모를 작성할 권한이 없습니다.", "error");
         return;
       }
+      editorRequest.current++;
       setActiveDraftKey(key);
       setEditing("new");
       return;
     }
+    const request = ++editorRequest.current;
     setOpeningDraft(true);
     try {
       const result = await getEditableMemo(draft.memoId);
-      if (!handleResult(result) || !result.ok || !result.data) return;
+      if (request !== editorRequest.current) return;
+      if (!handleResult(result) || !result.ok) return;
+      if (!result.data) {
+        // 권한은 다시 생길 수 있으므로 초안을 지우지 않는다. 필요 없으면 사용자가 휴지통 버튼으로 지운다.
+        toast("메모가 삭제되었거나 수정 권한이 없어 열 수 없습니다. 임시저장은 그대로 남겨 두었습니다.", "error");
+        return;
+      }
       if (fixedProjectId && result.data.projectId !== fixedProjectId) {
         toast("메모가 다른 위치로 이동했습니다. 전체 메모에서 열어 주세요.", "error");
         return;
@@ -141,7 +188,7 @@ export function MemoBoard({
       setActiveDraftKey(key);
       setEditing(result.data);
     } catch {
-      toast("메모를 열지 못했습니다. 다시 시도해 주세요.", "error");
+      if (request === editorRequest.current) toast("메모를 열지 못했습니다. 다시 시도해 주세요.", "error");
     } finally {
       setOpeningDraft(false);
     }
@@ -185,7 +232,7 @@ export function MemoBoard({
           </>
         )}
         {canCreate && (
-          <Button onClick={() => setEditing("new")} className="max-sm:fixed max-sm:bottom-5 max-sm:right-5 max-sm:z-30 max-sm:h-12 max-sm:rounded-full max-sm:px-5 max-sm:shadow-lg">
+          <Button onClick={() => openEditor("new")} className="max-sm:fixed max-sm:bottom-5 max-sm:right-5 max-sm:z-30 max-sm:h-12 max-sm:rounded-full max-sm:px-5 max-sm:shadow-lg">
             <Plus size={15} /> 새 메모
           </Button>
         )}
@@ -231,13 +278,13 @@ export function MemoBoard({
           <h3 className="mb-2 flex items-center gap-1 text-xs font-semibold text-slate-500">
             <Pin size={12} /> 고정됨
           </h3>
-          <Grid memos={pinned} onOpen={setEditing} />
+          <Grid memos={pinned} onOpen={openEditor} />
         </section>
       )}
       {rest.length > 0 && (
         <section>
           {pinned.length > 0 && <h3 className="mb-2 text-xs font-semibold text-slate-500">전체</h3>}
-          <Grid memos={rest} onOpen={setEditing} />
+          <Grid memos={rest} onOpen={openEditor} />
         </section>
       )}
 
@@ -300,6 +347,51 @@ function Grid({ memos, onOpen }: { memos: MemoDTO[]; onOpen: (m: MemoDTO) => voi
   );
 }
 
+const INDENT = "\t";
+
+function replaceRange(el: HTMLTextAreaElement, start: number, end: number, text: string) {
+  el.setSelectionRange(start, end);
+  // execCommand keeps the browser undo stack (Ctrl+Z) intact; fall back where it is unsupported.
+  if (!document.execCommand("insertText", false, text)) {
+    el.setRangeText(text, start, end, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+}
+
+// Tab inserts a real tab (rendered at 8 columns, so it stops at the next tab stop after any text); with a multi-line selection Tab/Shift+Tab indent or outdent each line.
+function handleIndentKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+  if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  const el = e.currentTarget;
+  const { value, selectionStart: start, selectionEnd: end } = el;
+
+  if (!e.shiftKey && !value.slice(start, end).includes("\n")) {
+    replaceRange(el, start, end, INDENT);
+    return;
+  }
+
+  const lineStart = value.lastIndexOf("\n", start - 1) + 1;
+  let blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
+  // 내어쓰기는 줄 앞의 들여쓰기를 지우므로, 커서가 줄 맨 앞에 있어도 그 줄 전체를 대상으로 삼는다.
+  if (e.shiftKey) {
+    const lineEnd = value.indexOf("\n", blockEnd);
+    blockEnd = lineEnd === -1 ? value.length : lineEnd;
+  }
+  const lines = value.slice(lineStart, blockEnd).split("\n");
+  const next = e.shiftKey ? lines.map((l) => l.replace(/^(\t| {1,8})/, "")) : lines.map((l) => INDENT + l);
+  const firstDelta = next[0].length - lines[0].length;
+  const block = next.join("\n");
+  if (block === value.slice(lineStart, blockEnd)) return; // 지울 들여쓰기가 없으면 빈 되돌리기 단계를 만들지 않는다.
+
+  replaceRange(el, lineStart, blockEnd, block);
+  if (start === end) {
+    const caret = Math.max(lineStart, start + firstDelta);
+    el.setSelectionRange(caret, caret);
+  } else {
+    el.setSelectionRange(lineStart, lineStart + block.length);
+  }
+}
+
 /** 텍스트 안의 URL을 링크로 */
 function Linkify({ text }: { text: string }) {
   const parts = text.split(/(https?:\/\/[^\s]+)/g);
@@ -344,33 +436,87 @@ function MemoEditor({
     projectId: memo?.projectId ?? fixedProjectId ?? "",
     eventId: memo?.eventId ?? "",
   }));
-  const [initialDraft] = useState(draft);
-  const [initial] = useState(initialDraft?.fields ?? original);
+  // 초안을 만든 뒤 프로젝트 권한이 바뀌었을 수 있다. 지금 쓸 수 없는 프로젝트를 골라 둔 초안은 메모의 원래 연결로 되돌린다.
+  // 일정은 목록(최근 300개)에 없어도 지우지 않고, 아래 선택칸에 따로 보여 줘서 사용자가 확인하고 바꿀 수 있게 한다.
+  const [initialDraft] = useState(() => {
+    if (!draft) return draft;
+    const f = draft.fields;
+    const projectOk =
+      f.projectId === "" ||
+      f.projectId === original.projectId ||
+      projects.some((p) => p.id === f.projectId && p.role !== "VIEWER");
+    if (projectOk) return draft;
+    return { ...draft, fields: { ...f, projectId: original.projectId, eventId: original.eventId } };
+  });
+  // 읽기 전용이면 초안을 보여 주지 않고, 초안 이후 서버 메모가 바뀌었으면 사용자가 고를 때까지 서버 내용을 보여 준다.
+  const draftStale = !!memo && !!initialDraft && initialDraft.baseUpdatedAt !== memo.updatedAt;
+  const [draftLoaded, setDraftLoaded] = useState(!readOnly && !!initialDraft && !draftStale);
+  const [initial, setInitial] = useState(draftLoaded && initialDraft ? initialDraft.fields : original);
   const [fields, setFields] = useState(initial);
   const { title, content, kind, pinned, projectId, eventId } = fields;
   const [preview, setPreview] = useState(readOnly);
   const [busy, setBusy] = useState(false);
   const [draftError, setDraftError] = useState("");
+  const tabMovesFocus = useRef(false);
 
   const eventOptions = events.filter((e) => (e.projectId ?? "") === projectId);
   const showProject = !fixedProjectId || initial.projectId !== fixedProjectId;
+  const matchesOriginal = Object.keys(original).every((key) => fields[key as keyof MemoFields] === original[key as keyof MemoFields]);
 
   function edit(patch: Partial<MemoFields>) {
     setFields((current) => ({ ...current, ...patch }));
+  }
+
+  function loadDraft() {
+    if (!initialDraft) return;
+    setInitial(initialDraft.fields);
+    setFields(initialDraft.fields);
+    setDraftLoaded(true);
+  }
+
+  // Esc를 누른 다음의 Tab은 들여쓰기 대신 원래대로 다음 칸으로 이동한다(키보드만으로 창을 빠져나갈 수 있게). Esc를 한 번 더 누르면 창이 닫힌다.
+  function onContentKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Escape" && !tabMovesFocus.current && !e.nativeEvent.isComposing) {
+      tabMovesFocus.current = true;
+      e.preventDefault();
+      return;
+    }
+    const escaped = tabMovesFocus.current;
+    tabMovesFocus.current = false;
+    if (e.key === "Tab" && escaped) return;
+    handleIndentKey(e);
+  }
+
+  function discard() {
+    if (busy || !confirm("저장하지 않은 변경 사항을 버릴까요?")) return;
+    if (draftLoaded && !onDraftChange(null)) {
+      setDraftError("임시저장을 지우지 못했습니다. 다시 시도해 주세요.");
+      return;
+    }
+    onDone();
   }
 
   function closeWithDraft() {
     if (busy) return;
     const changed = Object.keys(initial).some((key) => fields[key as keyof MemoFields] !== initial[key as keyof MemoFields]);
     if (!readOnly && changed) {
-      const matchesOriginal = Object.keys(original).every((key) => fields[key as keyof MemoFields] === original[key as keyof MemoFields]);
       const hasContent = !!(title.trim() || content.trim());
       const next = (memo ? !matchesOriginal : hasContent) ? {
         memoId: memo?.id ?? null,
         sourceProjectId: memo ? memo.projectId : initialDraft?.sourceProjectId ?? fixedProjectId ?? null,
+        baseUpdatedAt: memo?.updatedAt ?? null,
         fields,
         savedAt: new Date().toISOString(),
       } : null;
+      // 불러오지 않은 이전 초안은 사용자가 확인하기 전에는 지우거나 덮어쓰지 않는다.
+      const keepsUnloadedDraft = !!initialDraft && !draftLoaded;
+      if (keepsUnloadedDraft) {
+        if (!next) {
+          onDone();
+          return;
+        }
+        if (!confirm("이전에 임시저장한 내용을 지금 고친 내용으로 바꿀까요?\n취소하면 창이 닫히지 않습니다. 이전 임시저장본을 불러오거나 저장할 수 있습니다.")) return;
+      }
       if ((next || initialDraft) && !onDraftChange(next)) {
         setDraftError("임시저장하지 못했습니다. 브라우저 저장 공간을 확인하거나 저장 버튼을 눌러 주세요.");
         return;
@@ -410,7 +556,13 @@ function MemoEditor({
   return (
     <Modal open onClose={closeWithDraft} title={memo ? (readOnly ? "메모" : "메모 수정") : "새 메모"} wide>
       <form onSubmit={submit} className="space-y-4">
-        {initialDraft && !readOnly && <Badge>임시 저장</Badge>}
+        {draftLoaded && <Badge>임시 저장</Badge>}
+        {!readOnly && initialDraft && !draftLoaded && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+            <span>임시저장한 뒤에 이 메모가 수정되어 최신 내용을 보여 줍니다.</span>
+            <Button type="button" variant="secondary" size="sm" onClick={loadDraft}>임시저장본 불러오기</Button>
+          </div>
+        )}
         {draftError && <p role="alert" className="text-sm text-red-600">{draftError}</p>}
         <fieldset disabled={readOnly || busy} className="space-y-4">
           <Field label="제목">
@@ -443,6 +595,10 @@ function MemoEditor({
             <Field label="연결 일정">
               <Select value={eventId} onChange={(e) => edit({ eventId: e.target.value })}>
                 <option value="">없음</option>
+                {/* 목록에 없는 일정(오래됐거나 삭제됨)도 연결된 사실을 보여 줘야 사용자가 풀 수 있다 */}
+                {eventId && !eventOptions.some((ev) => ev.id === eventId) && (
+                  <option value={eventId}>{memo?.eventId === eventId && memo.event ? memo.event.title : "목록에 없는 일정"}</option>
+                )}
                 {eventOptions.map((ev) => (
                   <option key={ev.id} value={ev.id}>{ev.title}</option>
                 ))}
@@ -463,8 +619,18 @@ function MemoEditor({
                 <Linkify text={content || "(내용 없음)"} />
               </div>
             ) : (
-              <Textarea value={content} onChange={(e) => edit({ content: e.target.value })} rows={10} className="min-h-[50dvh] resize-y" placeholder="작업 노트, 회고, 참고 링크 등을 자유롭게 적으세요." />
+              <Textarea
+                value={content}
+                onChange={(e) => edit({ content: e.target.value })}
+                onKeyDown={onContentKeyDown}
+                onBlur={() => (tabMovesFocus.current = false)}
+                rows={10}
+                className="min-h-[50dvh] resize-y [tab-size:8]"
+                placeholder="작업 노트, 회고, 참고 링크 등을 자유롭게 적으세요."
+                aria-describedby="memo-content-keys"
+              />
             )}
+            {!preview && <p id="memo-content-keys" className="text-xs text-slate-400">Tab 들여쓰기 · Esc 누른 뒤 Tab으로 다음 칸 이동</p>}
           </div>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={pinned} onChange={(e) => edit({ pinned: e.target.checked })} className="size-4 accent-brand-600" />
@@ -487,6 +653,9 @@ function MemoEditor({
             <span />
           )}
           <div className="flex gap-2">
+            {!readOnly && (!matchesOriginal || draftLoaded) && (
+              <Button type="button" variant="ghost" disabled={busy} onClick={discard}>변경 취소</Button>
+            )}
             <Button type="button" variant="secondary" disabled={busy} onClick={closeWithDraft}>닫기</Button>
             {!readOnly && <Button type="submit" disabled={busy}>저장</Button>}
           </div>

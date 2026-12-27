@@ -87,7 +87,9 @@ export function Modal({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const openRef = useRef(open);
   useEffect(() => {
+    openRef.current = open;
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) d.showModal();
@@ -99,6 +101,13 @@ export function Modal({
       onCancel={(e) => {
         e.preventDefault();
         onClose();
+      }}
+      // 브라우저가 취소할 수 없는 cancel로 창을 강제로 닫았는데 onClose가 닫기를 거부했다면(저장 중 등) 다시 띄워 상태를 맞춘다.
+      onClose={() => {
+        setTimeout(() => {
+          const d = ref.current;
+          if (d && openRef.current && !d.open) d.showModal();
+        });
       }}
       onClick={(e) => e.target === ref.current && onClose()}
       className={clsx(
