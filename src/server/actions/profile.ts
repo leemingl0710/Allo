@@ -8,6 +8,7 @@ import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
 import { checkCode, consumeCode, issueCode } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
+import { leaveCompanyBlock } from "@/lib/company";
 import { getOwnedSharedProjects } from "../queries";
 import { z } from "zod";
 
@@ -73,6 +74,19 @@ export async function deleteAccount(input: unknown) {
 
     const shared = await getOwnedSharedProjects(user.id);
     await db.$transaction(async (tx) => {
+      // 회사의 마지막 관리자가 나가면 남은 구성원을 관리할 사람이 없다 (트랜잭션 안에서 다시 읽는다)
+      const cur = await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true, isCompanyAdmin: true } });
+      if (cur.companyId) {
+        const companyId = cur.companyId;
+        const [adminCount, memberCount] = await Promise.all([
+          tx.user.count({ where: { companyId, isCompanyAdmin: true } }),
+          tx.user.count({ where: { companyId } }),
+        ]);
+        const block = leaveCompanyBlock({ isAdmin: cur.isCompanyAdmin, adminCount, memberCount });
+        if (block) throw new UserError(`${block} (설정 → 회사 관리)`);
+        // 마지막 구성원이면 회사(와 예전 구성원의 기록)는 남기고 초대만 끈다
+        if (memberCount === 1) await tx.company.update({ where: { id: companyId }, data: { inviteCode: null } });
+      }
       for (const p of shared) {
         const decision = decisions[p.id];
         if (!decision) throw new UserError(`'${p.name}' 프로젝트의 처리 방법을 선택하세요.`);
@@ -103,7 +117,8 @@ export async function deleteAccount(input: unknown) {
         await tx.todo.updateMany({ where: { projectId: m.projectId, createdById: user.id }, data: { createdById: to } });
       }
       await tx.user.delete({ where: { id: user.id } }); // 개인 프로젝트·개인 자료는 cascade 삭제
-    });
+      // 두 관리자가 동시에 탈퇴해 관리자 없는 회사가 남지 않게 직렬화
+    }, { isolationLevel: "Serializable" });
   });
   if (!res.ok) return res;
   await signOut({ redirectTo: "/login?withdrawn=1" });

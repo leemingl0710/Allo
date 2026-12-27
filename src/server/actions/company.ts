@@ -1,0 +1,169 @@
+"use server";
+
+import { randomBytes } from "node:crypto";
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { requireUser } from "@/auth";
+import { db } from "@/lib/db";
+import { ForbiddenError, requireCompanyAdmin, requireSameCompanyMember } from "@/lib/authz";
+import { fromDateOnly } from "@/lib/dates";
+import { demoteBlock, isInviteCode, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
+import { companyDaySchema, companyNameSchema, dateOnlySchema, leavePolicySchema } from "@/lib/validators";
+import { run, UserError } from "../action-utils";
+import { archiveMembership, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
+import type { Prisma } from "@prisma/client";
+
+const id = z.string().min(1);
+
+/** 연차 기준 저장 → 이 회사 구성원의 유효한 지급분을 새 기준으로 다시 계산 */
+export async function updateLeavePolicy(input: unknown) {
+  return run(async () => {
+    const user = await requireUser();
+    const companyId = await requireCompanyAdmin(user.id);
+    const policy = leavePolicySchema.parse(input);
+    await db.leavePolicy.upsert({ where: { companyId }, create: { companyId, ...policy }, update: policy });
+    await syncAllLeaveGrants(companyId, policy);
+    revalidatePath("/", "layout");
+  });
+}
+
+export async function renameCompany(name: string) {
+  return run(async () => {
+    const user = await requireUser();
+    const companyId = await requireCompanyAdmin(user.id);
+    await db.company.update({ where: { id: companyId }, data: { name: companyNameSchema.parse(name) } });
+    revalidatePath("/", "layout");
+  });
+}
+
+/** 같은 회사 구성원의 입사일 (비우면 연차 지급 중단) → 그 구성원의 지급 내역을 처음부터 다시 만든다 */
+export async function setHireDate(userId: string, hireDate: string | null) {
+  return run(async () => {
+    const user = await requireUser();
+    const companyId = await requireCompanyAdmin(user.id);
+    const target = await requireSameCompanyMember(companyId, id.parse(userId));
+    const date = hireDate ? dateOnlySchema.parse(hireDate) : null;
+    // 확인 뒤 다른 회사로 옮겼으면 바꾸지 않는다 (회사 조건을 쓰기에 함께 건다)
+    const { count } = await db.user.updateMany({ where: { id: target.id, companyId }, data: { hireDate: date ? fromDateOnly(date) : null } });
+    if (count === 0) throw new ForbiddenError("같은 회사 구성원이 아닙니다.");
+    await syncLeaveGrants(target.id, { rebuild: true });
+    revalidatePath("/", "layout");
+  });
+}
+
+/** 같은 회사 구성원을 관리자로 지정·해제. 관리자는 최소 한 명 남아야 한다 */
+export async function setCompanyAdmin(userId: string, value: boolean) {
+  return run(async () => {
+    const user = await requireUser();
+    const companyId = await requireCompanyAdmin(user.id);
+    const flag = z.boolean().parse(value);
+    const target = await requireSameCompanyMember(companyId, id.parse(userId));
+    await db.$transaction(
+      async (tx) => {
+        const { count } = await tx.user.updateMany({ where: { id: target.id, companyId }, data: { isCompanyAdmin: flag } });
+        if (count === 0) throw new ForbiddenError("같은 회사 구성원이 아닙니다.");
+        const block = flag ? null : demoteBlock(await tx.user.count({ where: { companyId, isCompanyAdmin: true } }));
+        if (block) throw new UserError(block);
+      },
+      // 두 관리자가 동시에 서로를 해제해 관리자가 0명이 되지 않게 직렬화
+      { isolationLevel: "Serializable" },
+    );
+    revalidatePath("/", "layout");
+  });
+}
+
+/**
+ * 회사를 떠나는 공통 처리: 소속·관리자·입사일을 지우고 연차 내역은 회사 기록으로 보관한다.
+ * 마지막 구성원이 나가도 회사(와 그 기록)는 지우지 않고 초대만 끈다.
+ */
+async function detachMember(tx: Prisma.TransactionClient, companyId: string, userId: string) {
+  const [target, adminCount, memberCount] = await Promise.all([
+    tx.user.findUniqueOrThrow({ where: { id: userId }, select: { isCompanyAdmin: true, companyId: true } }),
+    tx.user.count({ where: { companyId, isCompanyAdmin: true } }),
+    tx.user.count({ where: { companyId } }),
+  ]);
+  if (target.companyId !== companyId) throw new UserError("이미 회사를 떠난 구성원입니다.");
+  const block = leaveCompanyBlock({ isAdmin: target.isCompanyAdmin, adminCount, memberCount });
+  if (block) throw new UserError(block);
+  await tx.user.update({ where: { id: userId }, data: { companyId: null, isCompanyAdmin: false, hireDate: null } });
+  await archiveMembership(tx, companyId, userId);
+  if (memberCount === 1) await tx.company.update({ where: { id: companyId }, data: { inviteCode: null } });
+}
+
+/** 관리자가 같은 회사 구성원을 내보낸다 (본인은 '회사 나가기'로) */
+export async function removeMember(userId: string) {
+  return run(async () => {
+    const user = await requireUser();
+    const companyId = await requireCompanyAdmin(user.id);
+    const target = await requireSameCompanyMember(companyId, id.parse(userId));
+    if (target.id === user.id) throw new UserError("본인은 '회사 나가기'로 나갈 수 있습니다.");
+    await db.$transaction((tx) => detachMember(tx, companyId, target.id), { isolationLevel: "Serializable" });
+    revalidatePath("/", "layout");
+  });
+}
+
+/** 본인이 회사에서 나간다. 지급·사용 내역은 그 회사 기록으로 남는다 */
+export async function leaveCompany() {
+  return run(async () => {
+    const user = await requireUser();
+    if (!user.companyId) throw new UserError("속한 회사가 없습니다.");
+    const companyId = user.companyId;
+    await db.$transaction((tx) => detachMember(tx, companyId, user.id), { isolationLevel: "Serializable" });
+    revalidatePath("/", "layout");
+  });
+}
+
+/** 초대 링크 만들기(다시 만들면 예전 링크는 더 이상 쓸 수 없음) / 끄기 */
+export async function setInvite(enabled: boolean) {
+  return run(async () => {
+    const user = await requireUser();
+    const companyId = await requireCompanyAdmin(user.id);
+    const inviteCode = z.boolean().parse(enabled) ? makeInviteCode((n) => randomBytes(n)) : null;
+    await db.company.update({ where: { id: companyId }, data: { inviteCode } });
+    revalidatePath("/settings");
+    return { inviteCode };
+  });
+}
+
+/** 초대 링크로 합류. 한 사람은 한 회사에만 속한다 */
+export async function joinCompany(code: string) {
+  return run(async () => {
+    const user = await requireUser();
+    if (!isInviteCode(code)) throw new UserError("초대 링크가 올바르지 않습니다.");
+    const company = await db.company.findUnique({ where: { inviteCode: code }, select: { id: true, name: true } });
+    if (!company) throw new UserError("초대 링크가 만료되었거나 꺼져 있습니다. 회사 관리자에게 새 링크를 받으세요.");
+    // 확인과 합류 사이에 다른 회사에 들어가지 않았을 때만
+    const { count } = await db.user.updateMany({ where: { id: user.id, companyId: null }, data: { companyId: company.id } });
+    if (count === 0) {
+      const me = await db.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true } });
+      if (me.companyId === company.id) return { name: company.name };
+      throw new UserError("이미 다른 회사에 속해 있습니다. 먼저 설정에서 회사를 나간 뒤 합류하세요.");
+    }
+    revalidatePath("/", "layout");
+    return { name: company.name };
+  });
+}
+
+export async function createCompanyDay(input: unknown) {
+  return run(async () => {
+    const user = await requireUser();
+    const companyId = await requireCompanyAdmin(user.id);
+    const d = companyDaySchema.parse(input);
+    const row = await db.companyDay.create({
+      data: { ...d, companyId, startDate: fromDateOnly(d.startDate), endDate: fromDateOnly(d.endDate), createdById: user.id },
+    });
+    revalidatePath("/", "layout");
+    return { id: row.id };
+  });
+}
+
+export async function deleteCompanyDay(dayId: string) {
+  return run(async () => {
+    const user = await requireUser();
+    const companyId = await requireCompanyAdmin(user.id);
+    // 다른 회사의 공유일 id를 넘겨도 지워지지 않게 회사로 함께 거른다
+    const { count } = await db.companyDay.deleteMany({ where: { id: id.parse(dayId), companyId } });
+    if (count === 0) throw new ForbiddenError("이 회사의 공유일이 아니거나 이미 삭제되었습니다.");
+    revalidatePath("/", "layout");
+  });
+}

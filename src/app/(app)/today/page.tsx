@@ -6,12 +6,14 @@ import { Card } from "@/components/ui";
 import { EventList, type EventListItem } from "@/components/event/event-list";
 import { QuickAdd, TodoList, type TodoDTO } from "@/components/todo/todo-list";
 import { toEventDTO } from "@/components/event/types";
+import { LeaveCard } from "@/components/leave/leave-card";
+import { getLeaveSummary } from "@/server/leave";
 
 export const metadata = { title: "오늘 · Allo" };
 
 export default async function TodayPage() {
   const user = await requireUser();
-  const [data, projects] = await Promise.all([getTodayData(user.id), getSidebarProjects(user.id)]);
+  const [data, projects, leave] = await Promise.all([getTodayData(user.id), getSidebarProjects(user.id), getLeaveSummary(user.id)]);
   const roleOf = new Map(projects.map((p) => [p.id, p.role]));
   const canEdit = (e: { projectId: string | null }) => (e.projectId ? roleOf.get(e.projectId) !== "VIEWER" : true);
 
@@ -67,6 +69,9 @@ export default async function TodayPage() {
           </Card>
         ))}
       </div>
+
+      {/* 개인 계정(회사 없음)은 연차 기능을 숨긴다 */}
+      {leave && <LeaveCard leave={leave} isAdmin={user.isCompanyAdmin} />}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="p-4 sm:p-5 lg:col-span-2">

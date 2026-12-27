@@ -10,7 +10,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">달력</h1>
-      <CalendarView projects={projects} focusProjectId={sp.project} />
+      <CalendarView projects={projects} focusProjectId={sp.project} leave={!!user.companyId} />
     </div>
   );
 }

@@ -9,6 +9,8 @@ export const authConfig = {
     authorized({ auth, request }) {
       const path = request.nextUrl.pathname;
       const isAuthPage = path.startsWith("/login") || path.startsWith("/signup");
+      // 초대 링크는 로그인하지 않아도 열린다 (회사 이름을 보여 주고 로그인·가입으로 안내)
+      if (path.startsWith("/join/")) return true;
       if (isAuthPage) {
         if (auth?.user) return Response.redirect(new URL("/today", request.nextUrl));
         return true;
