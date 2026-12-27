@@ -88,6 +88,14 @@ export function MemoBoard({
   const [drafts, setDrafts] = useState<Drafts>({});
   const [openingDraft, setOpeningDraft] = useState(false);
   const [activeDraftKey, setActiveDraftKey] = useState<string | null>(null);
+  // 편집기를 열거나 닫을 때마다 올라간다. 초안을 불러오는 사이 다른 편집기가 열렸으면 늦게 온 응답을 버린다.
+  const editorRequest = useRef(0);
+
+  function openEditor(target: MemoDTO | "new") {
+    editorRequest.current++;
+    setActiveDraftKey(null);
+    setEditing(target);
+  }
 
   useEffect(() => {
     function sync() {
@@ -122,7 +130,11 @@ export function MemoBoard({
   useEffect(() => {
     if (openId) {
       const m = memos.find((x) => x.id === openId);
-      if (m) setEditing(m);
+      if (m) {
+        editorRequest.current++;
+        setActiveDraftKey(null);
+        setEditing(m);
+      }
     }
   }, [openId, memos]);
 
@@ -135,6 +147,7 @@ export function MemoBoard({
   }
 
   const close = () => {
+    editorRequest.current++;
     setEditing(null);
     setActiveDraftKey(null);
     if (openId) setParam("open", "");
@@ -152,17 +165,20 @@ export function MemoBoard({
         toast("이 프로젝트에서 메모를 작성할 권한이 없습니다.", "error");
         return;
       }
+      editorRequest.current++;
       setActiveDraftKey(key);
       setEditing("new");
       return;
     }
+    const request = ++editorRequest.current;
     setOpeningDraft(true);
     try {
       const result = await getEditableMemo(draft.memoId);
+      if (request !== editorRequest.current) return;
       if (!handleResult(result) || !result.ok) return;
       if (!result.data) {
-        changeDraft(key, null);
-        toast("메모가 삭제되었거나 수정 권한이 없어 임시저장을 정리했습니다.", "error");
+        // 권한은 다시 생길 수 있으므로 초안을 지우지 않는다. 필요 없으면 사용자가 휴지통 버튼으로 지운다.
+        toast("메모가 삭제되었거나 수정 권한이 없어 열 수 없습니다. 임시저장은 그대로 남겨 두었습니다.", "error");
         return;
       }
       if (fixedProjectId && result.data.projectId !== fixedProjectId) {
@@ -172,7 +188,7 @@ export function MemoBoard({
       setActiveDraftKey(key);
       setEditing(result.data);
     } catch {
-      toast("메모를 열지 못했습니다. 다시 시도해 주세요.", "error");
+      if (request === editorRequest.current) toast("메모를 열지 못했습니다. 다시 시도해 주세요.", "error");
     } finally {
       setOpeningDraft(false);
     }
@@ -216,7 +232,7 @@ export function MemoBoard({
           </>
         )}
         {canCreate && (
-          <Button onClick={() => setEditing("new")} className="max-sm:fixed max-sm:bottom-5 max-sm:right-5 max-sm:z-30 max-sm:h-12 max-sm:rounded-full max-sm:px-5 max-sm:shadow-lg">
+          <Button onClick={() => openEditor("new")} className="max-sm:fixed max-sm:bottom-5 max-sm:right-5 max-sm:z-30 max-sm:h-12 max-sm:rounded-full max-sm:px-5 max-sm:shadow-lg">
             <Plus size={15} /> 새 메모
           </Button>
         )}
@@ -262,13 +278,13 @@ export function MemoBoard({
           <h3 className="mb-2 flex items-center gap-1 text-xs font-semibold text-slate-500">
             <Pin size={12} /> 고정됨
           </h3>
-          <Grid memos={pinned} onOpen={setEditing} />
+          <Grid memos={pinned} onOpen={openEditor} />
         </section>
       )}
       {rest.length > 0 && (
         <section>
           {pinned.length > 0 && <h3 className="mb-2 text-xs font-semibold text-slate-500">전체</h3>}
-          <Grid memos={rest} onOpen={setEditing} />
+          <Grid memos={rest} onOpen={openEditor} />
         </section>
       )}
 
@@ -355,11 +371,17 @@ function handleIndentKey(e: KeyboardEvent<HTMLTextAreaElement>) {
   }
 
   const lineStart = value.lastIndexOf("\n", start - 1) + 1;
-  const blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
+  let blockEnd = end > start && value[end - 1] === "\n" ? end - 1 : end;
+  // 내어쓰기는 줄 앞의 들여쓰기를 지우므로, 커서가 줄 맨 앞에 있어도 그 줄 전체를 대상으로 삼는다.
+  if (e.shiftKey) {
+    const lineEnd = value.indexOf("\n", blockEnd);
+    blockEnd = lineEnd === -1 ? value.length : lineEnd;
+  }
   const lines = value.slice(lineStart, blockEnd).split("\n");
   const next = e.shiftKey ? lines.map((l) => l.replace(/^(\t| {1,8})/, "")) : lines.map((l) => INDENT + l);
   const firstDelta = next[0].length - lines[0].length;
   const block = next.join("\n");
+  if (block === value.slice(lineStart, blockEnd)) return; // 지울 들여쓰기가 없으면 빈 되돌리기 단계를 만들지 않는다.
 
   replaceRange(el, lineStart, blockEnd, block);
   if (start === end) {
@@ -414,7 +436,18 @@ function MemoEditor({
     projectId: memo?.projectId ?? fixedProjectId ?? "",
     eventId: memo?.eventId ?? "",
   }));
-  const [initialDraft] = useState(draft);
+  // 초안을 만든 뒤 프로젝트 권한이 바뀌었을 수 있다. 지금 쓸 수 없는 프로젝트를 골라 둔 초안은 메모의 원래 연결로 되돌린다.
+  // 일정은 목록(최근 300개)에 없어도 지우지 않고, 아래 선택칸에 따로 보여 줘서 사용자가 확인하고 바꿀 수 있게 한다.
+  const [initialDraft] = useState(() => {
+    if (!draft) return draft;
+    const f = draft.fields;
+    const projectOk =
+      f.projectId === "" ||
+      f.projectId === original.projectId ||
+      projects.some((p) => p.id === f.projectId && p.role !== "VIEWER");
+    if (projectOk) return draft;
+    return { ...draft, fields: { ...f, projectId: original.projectId, eventId: original.eventId } };
+  });
   // 읽기 전용이면 초안을 보여 주지 않고, 초안 이후 서버 메모가 바뀌었으면 사용자가 고를 때까지 서버 내용을 보여 준다.
   const draftStale = !!memo && !!initialDraft && initialDraft.baseUpdatedAt !== memo.updatedAt;
   const [draftLoaded, setDraftLoaded] = useState(!readOnly && !!initialDraft && !draftStale);
@@ -475,6 +508,15 @@ function MemoEditor({
         fields,
         savedAt: new Date().toISOString(),
       } : null;
+      // 불러오지 않은 이전 초안은 사용자가 확인하기 전에는 지우거나 덮어쓰지 않는다.
+      const keepsUnloadedDraft = !!initialDraft && !draftLoaded;
+      if (keepsUnloadedDraft) {
+        if (!next) {
+          onDone();
+          return;
+        }
+        if (!confirm("이전에 임시저장한 내용을 지금 고친 내용으로 바꿀까요?\n취소하면 창이 닫히지 않습니다. 이전 임시저장본을 불러오거나 저장할 수 있습니다.")) return;
+      }
       if ((next || initialDraft) && !onDraftChange(next)) {
         setDraftError("임시저장하지 못했습니다. 브라우저 저장 공간을 확인하거나 저장 버튼을 눌러 주세요.");
         return;
@@ -553,6 +595,10 @@ function MemoEditor({
             <Field label="연결 일정">
               <Select value={eventId} onChange={(e) => edit({ eventId: e.target.value })}>
                 <option value="">없음</option>
+                {/* 목록에 없는 일정(오래됐거나 삭제됨)도 연결된 사실을 보여 줘야 사용자가 풀 수 있다 */}
+                {eventId && !eventOptions.some((ev) => ev.id === eventId) && (
+                  <option value={eventId}>{memo?.eventId === eventId && memo.event ? memo.event.title : "목록에 없는 일정"}</option>
+                )}
                 {eventOptions.map((ev) => (
                   <option key={ev.id} value={ev.id}>{ev.title}</option>
                 ))}
