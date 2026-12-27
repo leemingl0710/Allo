@@ -33,16 +33,16 @@ const STORAGE = "allo:calendar-filters";
 
 export function CalendarView({
   projects,
-  fixedProjectId,
   canCreate = true,
+  focusProjectId,
 }: {
   projects: ProjectOption[];
-  /** 프로젝트 상세에서 사용 시 해당 프로젝트로 고정 */
-  fixedProjectId?: string;
   canCreate?: boolean;
+  /** 주소의 ?project= 값. 처음 열 때 이 프로젝트만 보여 준다. 이때 바꾼 필터는 저장된 필터를 바꾸지 않는다(색상 기준 제외). */
+  focusProjectId?: string;
 }) {
   const ref = useRef<FullCalendar>(null);
-  const [filters, setFilters] = useState<Filters>(() => fixedProjectId ? { ...DEFAULT, colorBy: "status" } : DEFAULT);
+  const [filters, setFilters] = useState<Filters>(DEFAULT);
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const [isMobile, setIsMobile] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -51,8 +51,7 @@ export function CalendarView({
   const [leaveDetail, setLeaveDetail] = useState<LeaveDetail | null>(null);
   /** 팝오버의 '일정으로': 고른 기간 그대로 일정 등록 창을 연다 */
   const openEventRef = useRef<(() => void) | null>(null);
-  // 연차 등록은 내 달력(프로젝트 달력이 아닌 곳)에서만
-  const leaveEnabled = !fixedProjectId && canCreate;
+  const leaveEnabled = canCreate;
 
   // 작은 화면 여부 (640px 미만)
   useEffect(() => {
@@ -63,29 +62,48 @@ export function CalendarView({
     return () => mq.removeEventListener("change", on);
   }, []);
 
+  // 저장소에 남아 있는 필터. 프로젝트만 보기 중에도 이것만 저장한다.
+  const saved = useRef<Filters>(DEFAULT);
+  // 이미 적용한 ?project= 값. projects가 새로 내려와도 같은 값을 다시 적용해 사용자가 바꾼 필터를 덮지 않는다.
+  const appliedFocus = useRef<string | null>(null);
+
   useEffect(() => {
-    if (fixedProjectId) return;
+    let next = DEFAULT;
     try {
-      const saved = localStorage.getItem(STORAGE);
-      if (saved) {
-        const { scope, projectIds, statuses, personal, routines, holidays, colorBy } = JSON.parse(saved) as Partial<Filters> & { personal?: boolean };
+      const raw = localStorage.getItem(STORAGE);
+      if (raw) {
+        const { scope, projectIds, statuses, personal, routines, holidays, colorBy } = JSON.parse(raw) as Partial<Filters> & { personal?: boolean };
         const availableIds = projectIds?.filter((id) => projects.some((project) => project.id === id)) ?? [];
-        setFilters({
+        next = {
           scope: scope ?? (personal === false || availableIds.length ? "project" : DEFAULT.scope),
           projectIds: availableIds,
           statuses: statuses ?? DEFAULT.statuses,
           routines: routines ?? DEFAULT.routines,
           holidays: holidays ?? DEFAULT.holidays,
           colorBy: colorBy ?? DEFAULT.colorBy,
-        });
+        };
       }
     } catch {}
-  }, [fixedProjectId, projects]);
+    saved.current = next;
+    // 프로젝트 화면에서 넘어오면 그 프로젝트의 일정만, 반복 일정과 모든 상태를 포함해 보여 준다.
+    if (focusProjectId && projects.some((project) => project.id === focusProjectId)) {
+      if (appliedFocus.current === focusProjectId) return;
+      appliedFocus.current = focusProjectId;
+      next = { ...next, scope: "project", projectIds: [focusProjectId], statuses: [], routines: true };
+    } else {
+      appliedFocus.current = null;
+    }
+    const value = next;
+    // projects가 새로 내려올 때마다 다시 실행되므로, 값이 같으면 그대로 둬서 불필요한 다시 불러오기를 막는다
+    setFilters((prev) => (JSON.stringify(prev) === JSON.stringify(value) ? prev : value));
+  }, [projects, focusProjectId]);
 
   const update = (patch: Partial<Filters>) =>
     setFilters((f) => {
       const next = { ...f, ...patch };
-      if (!fixedProjectId) localStorage.setItem(STORAGE, JSON.stringify(next));
+      // 프로젝트만 보기는 잠깐 보는 화면이다. 이때 고른 범위·프로젝트·상태·반복 일정은 화면에만 쓰고, 색상 기준만 저장한다.
+      saved.current = appliedFocus.current ? (patch.colorBy ? { ...saved.current, colorBy: patch.colorBy } : saved.current) : next;
+      localStorage.setItem(STORAGE, JSON.stringify(saved.current));
       return next;
     });
 
@@ -106,17 +124,18 @@ export function CalendarView({
       const items = await fetchCalendarEvents({
         start: arg.start.toISOString(),
         end: arg.end.toISOString(),
-        scope: fixedProjectId ? "project" : filters.scope,
-        projectIds: fixedProjectId ? [fixedProjectId] : filters.scope === "project" ? filters.projectIds : undefined,
+        scope: filters.scope,
+        projectIds: filters.scope === "project" ? filters.projectIds : undefined,
         statuses: filters.statuses,
         routines: filters.routines,
       });
       return items.map((it) => {
+        // 프로젝트 색 기준이어도 개인 일정은 프로젝트 색이 없으니 상태 색으로 보여 준다
         const color =
-          filters.colorBy === "project" ? (it.project?.color ?? "#64748b") : STATUS_META[it.event.status].color;
+          filters.colorBy === "project" && it.project ? it.project.color : STATUS_META[it.event.status].color;
         return {
           id: it.key,
-          title: `${it.isRecurring ? "↻ " : ""}${!fixedProjectId && it.project ? `[${it.project.name}] ` : ""}${it.event.title}`,
+          title: `${it.isRecurring ? "↻ " : ""}${it.project ? `[${it.project.name}] ` : ""}${it.event.title}`,
           start: it.occurrenceStart,
           end: it.occurrenceEnd,
           allDay: it.event.allDay,
@@ -129,7 +148,7 @@ export function CalendarView({
       });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [JSON.stringify(filters), fixedProjectId],
+    [JSON.stringify(filters)],
   );
 
   // 공휴일 · 회사 공유일: 모든 구성원에게 같고, 범위·상태 필터와 무관하게 '공휴일' 체크만 따른다
@@ -195,15 +214,13 @@ export function CalendarView({
 
   return (
     <div className="space-y-3">
-      {!fixedProjectId && (
-        <div role="group" aria-label="일정 범위" className="flex flex-wrap items-center gap-2">
-          {(Object.keys(SCOPES) as Scope[]).map((scope) => (
-            <Chip key={scope} active={filters.scope === scope} onClick={() => update({ scope })}>
-              {SCOPES[scope]}
-            </Chip>
-          ))}
-        </div>
-      )}
+      <div role="group" aria-label="일정 범위" className="flex flex-wrap items-center gap-2">
+        {(Object.keys(SCOPES) as Scope[]).map((scope) => (
+          <Chip key={scope} active={filters.scope === scope} onClick={() => update({ scope })}>
+            {SCOPES[scope]}
+          </Chip>
+        ))}
+      </div>
       <div className="flex items-center gap-2 sm:hidden">
         <button
           type="button"
@@ -220,7 +237,7 @@ export function CalendarView({
           <ChevronDown size={14} className={clsx("transition", filtersOpen && "rotate-180")} />
         </button>
         {canCreate && (
-          <Button className="ml-auto" onClick={() => setDialog({ mode: "create", defaults: { projectId: fixedProjectId ?? null } })}>
+          <Button className="ml-auto" onClick={() => setDialog({ mode: "create", defaults: { projectId: null } })}>
             <Plus size={15} /> 일정
           </Button>
         )}
@@ -239,7 +256,7 @@ export function CalendarView({
             </Chip>
           ))}
         </div>
-        {!fixedProjectId && filters.scope === "project" && (
+        {filters.scope === "project" && (
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-xs font-medium text-slate-500">프로젝트 선택</span>
             {projects.length > 0 && (
@@ -278,7 +295,7 @@ export function CalendarView({
           )}
         </div>
         {canCreate && (
-          <Button size="sm" className="ml-auto max-sm:hidden" onClick={() => setDialog({ mode: "create", defaults: { projectId: fixedProjectId ?? null } })}>
+          <Button size="sm" className="ml-auto max-sm:hidden" onClick={() => setDialog({ mode: "create", defaults: { projectId: null } })}>
             <Plus size={14} /> 일정
           </Button>
         )}
@@ -313,7 +330,7 @@ export function CalendarView({
             const openEvent = () =>
               setDialog({
                 mode: "create",
-                defaults: { start: info.start.toISOString(), end: info.end.toISOString(), allDay: info.allDay, projectId: fixedProjectId ?? null },
+                defaults: { start: info.start.toISOString(), end: info.end.toISOString(), allDay: info.allDay, projectId: null },
               });
             // 월 보기에서 날짜를 고르면 연차 등록 팝오버, 그 밖(주·일 보기의 시간 선택)은 바로 일정 등록
             if (!leaveEnabled || info.view.type !== "dayGridMonth") return openEvent();
