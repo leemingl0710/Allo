@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cancelLeave, previewLeave, registerLeave } from "@/server/actions/leave";
+import { cancelLeave, previewLeave, registerLeave, type LeavePreview } from "@/server/actions/leave";
 import { Button, Modal } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { formatLeaveRange, LEAVE_UNIT_LABEL, type LeaveUnit } from "@/lib/leave";
@@ -10,7 +10,6 @@ import { formatLeaveRange, LEAVE_UNIT_LABEL, type LeaveUnit } from "@/lib/leave"
 const fmtDays = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}일`;
 
 export type LeaveSelection = { start: string; end: string; x: number; y: number };
-type Preview = { ok: true; days: number; remaining: number; after: number } | { ok: false; days: number; remaining: number; error: string };
 
 const UNITS: LeaveUnit[] = ["FULL", "AM_HALF", "PM_HALF"];
 
@@ -29,7 +28,9 @@ export function LeaveSelectPopover({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [unit, setUnit] = useState<LeaveUnit>("FULL");
-  const [preview, setPreview] = useState<Preview | null>(null);
+  // 종일 · 반차 미리보기를 한 번에 받아 두고, 단위를 바꾸면 바로 보여 준다
+  const [previews, setPreviews] = useState<Record<LeaveUnit, LeavePreview> | null>(null);
+  const preview = previews?.[unit] ?? null;
   const [busy, setBusy] = useState(false);
   const [pos, setPos] = useState({ left: sel.x, top: sel.y });
   const single = sel.start === sel.end;
@@ -47,16 +48,17 @@ export function LeaveSelectPopover({
 
   useEffect(() => {
     let alive = true;
-    setPreview(null);
-    previewLeave({ startDate: sel.start, endDate: sel.end, unit }).then((res) => {
+    setPreviews(null);
+    previewLeave({ startDate: sel.start, endDate: sel.end }).then((res) => {
       if (!alive) return;
-      if (res.ok && res.data) setPreview(res.data);
-      else setPreview({ ok: false, days: 0, remaining: 0, error: res.ok ? "미리보기를 불러오지 못했습니다." : res.error });
+      if (res.ok && res.data) return setPreviews(res.data);
+      const failed: LeavePreview = { ok: false, days: 0, remaining: 0, error: res.ok ? "미리보기를 불러오지 못했습니다." : res.error };
+      setPreviews({ FULL: failed, AM_HALF: failed, PM_HALF: failed });
     });
     return () => {
       alive = false;
     };
-  }, [sel.start, sel.end, unit]);
+  }, [sel.start, sel.end]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
