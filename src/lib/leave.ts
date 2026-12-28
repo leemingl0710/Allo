@@ -257,6 +257,29 @@ export function countLeaveDays(start: string, end: string, unit: LeaveUnit, isDa
   return isHalf(unit) ? n * 0.5 : n;
 }
 
+/**
+ * 한 사람의 연차들을 다시 셀 때 각 연차의 차감 일수. rows는 등록한 순서대로 넘긴다.
+ * 근무일의 오전·오후 칸을 먼저 등록한 연차부터 차지하고, 이미 다른 연차가 차지한 칸은 다시 세지 않는다.
+ * (쉬는 날은 겹침 검사에서 빠지므로, 휴무일이 없어지면 두 연차가 같은 날을 덮고 있을 수 있다)
+ */
+export function chargedLeaveDays(rows: { id: string; startDate: string; endDate: string; unit: LeaveUnit }[], isDayOff: (d: string) => boolean) {
+  const taken = new Set<string>();
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    const slots = r.unit === "FULL" ? ["AM", "PM"] : [r.unit === "AM_HALF" ? "AM" : "PM"];
+    let days = 0;
+    for (const d of leaveWorkdays(r.startDate, r.endDate, isDayOff))
+      for (const s of slots) {
+        const key = `${d}:${s}`;
+        if (taken.has(key)) continue;
+        taken.add(key);
+        days += 0.5;
+      }
+    out.set(r.id, days);
+  }
+  return out;
+}
+
 export type LeaveRequest = { startDate: string; endDate: string; unit: LeaveUnit };
 export type ExistingLeave = LeaveRequest & { status: LeaveUsageStatus };
 type Balance = { remaining: number; windowStart: string | null; windowEnd: string | null };

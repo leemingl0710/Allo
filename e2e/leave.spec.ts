@@ -87,10 +87,12 @@ test("회사 관리: 연차 기준 · 입사일 → 홈 연차 현황, 회사 �
     await expect(a.getByText("연차 기준을 저장하고 구성원 연차를 다시 계산했습니다.")).toBeVisible();
     await expectLeave(a, { granted: "21일", used: "0일", remaining: "21일" });
 
-    // 지난 사용 내역도 사용·잔여에 반영 (달력 등록은 아래에서 확인)
+    // 지난 사용 내역도 사용·잔여에 반영 (달력 등록은 아래에서 확인).
+    // 어제로 넣는다: 오늘은 아래에서 회사 휴무일로 지정하므로, 오늘이면 차감 일수를 다시 세어 0일이 된다
     const user = await db.user.findUniqueOrThrow({ where: { email: `a${id}@e2e.test` } });
+    const yesterday = new Date(`${shift(today(), -1)}T00:00:00Z`);
     await db.leaveUsage.create({
-      data: { userId: user.id, companyId: user.companyId!, startDate: new Date(`${today()}T00:00:00Z`), endDate: new Date(`${today()}T00:00:00Z`), days: 1.5, unit: "FULL", status: "USED" },
+      data: { userId: user.id, companyId: user.companyId!, startDate: yesterday, endDate: yesterday, days: 1.5, unit: "FULL", status: "USED" },
     });
     await expectLeave(a, { granted: "21일", used: "1.5일", remaining: "19.5일" });
 

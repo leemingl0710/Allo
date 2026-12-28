@@ -5,8 +5,8 @@ import { getHolidaysBetween } from "@/lib/holidays";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import {
   canCancelLeave,
+  chargedLeaveDays,
   computeLeaveGrants,
-  countLeaveDays,
   DEFAULT_LEAVE_POLICY,
   describePolicy,
   grantKey,
@@ -112,18 +112,37 @@ export async function getDayOffChecker(client: Client, companyId: string, start:
 /**
  * 회사 휴무일을 바꾼 뒤: [start, end]와 겹치는 그 회사의 사용 중인 연차의 차감 일수를 다시 센다.
  * 차감 일수는 등록할 때 저장해 두므로, 휴무일이 생기거나 없어지면 맞춰 줘야 한다.
- * 휴무일만 남아 0일이 되면 0일로 둔다 (기록은 남기고 차감만 없어짐).
+ * 같은 사람의 연차 둘이 같은 날을 덮으면 그날은 먼저 등록한 연차에서만 센다 (chargedLeaveDays).
+ * 휴무일만 남아 0일이 되면 0일로 둔다 (기록은 남기고 차감만 없어짐). 일수가 바뀐 사람들의 id를 돌려준다.
  */
 export async function recountLeaveDays(tx: Prisma.TransactionClient, companyId: string, start: string, end: string) {
-  const rows = await tx.leaveUsage.findMany({
-    where: { companyId, archivedAt: null, status: "USED", startDate: { lte: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
+  const live = { companyId, archivedAt: null, status: "USED" as const };
+  const affected = await tx.leaveUsage.findMany({
+    where: { ...live, startDate: { lte: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
+    select: { id: true, userId: true, startDate: true, endDate: true },
   });
-  for (const r of rows) {
-    const s = toDateOnly(r.startDate);
-    const e = toDateOnly(r.endDate);
-    const days = countLeaveDays(s, e, r.unit, await getDayOffChecker(tx, companyId, s, e));
-    if (days !== r.days) await tx.leaveUsage.update({ where: { id: r.id }, data: { days } });
+  if (affected.length === 0) return [];
+  const from = toDateOnly(new Date(Math.min(...affected.map((r) => r.startDate.getTime()))));
+  const to = toDateOnly(new Date(Math.max(...affected.map((r) => r.endDate.getTime()))));
+  // 다시 세는 연차와 같은 날을 덮을 수 있는 그 사람들의 다른 연차까지 읽는다
+  const rows = await tx.leaveUsage.findMany({
+    where: { ...live, userId: { in: [...new Set(affected.map((r) => r.userId))] }, startDate: { lte: fromDateOnly(to) }, endDate: { gte: fromDateOnly(from) } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const isDayOff = await getDayOffChecker(tx, companyId, from, to);
+  const ids = new Set(affected.map((r) => r.id));
+  const changed = new Set<string>();
+  for (const userId of new Set(rows.map((r) => r.userId))) {
+    const mine = rows.filter((r) => r.userId === userId);
+    const days = chargedLeaveDays(mine.map((r) => ({ id: r.id, unit: r.unit, startDate: toDateOnly(r.startDate), endDate: toDateOnly(r.endDate) })), isDayOff);
+    for (const r of mine) {
+      const d = days.get(r.id)!;
+      if (!ids.has(r.id) || d === r.days) continue;
+      await tx.leaveUsage.update({ where: { id: r.id }, data: { days: d } });
+      changed.add(userId);
+    }
   }
+  return [...changed];
 }
 
 /** 홈 대시보드: 오늘 기준 연차 지급 · 사용 · 잔여. 회사가 없으면(개인 계정) null */

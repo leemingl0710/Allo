@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getHolidaysBetween } from "@/lib/holidays";
-import { canCancelLeave, computeLeaveGrants, countLeaveDays, DEFAULT_LEAVE_POLICY, formatLeaveRange, leaveWorkdays, planLeaveUsage, summarizeLeave, type ExistingLeave, type LeaveRequest } from "@/lib/leave";
+import { canCancelLeave, chargedLeaveDays, computeLeaveGrants, countLeaveDays, DEFAULT_LEAVE_POLICY, formatLeaveRange, leaveWorkdays, planLeaveUsage, summarizeLeave, type ExistingLeave, type LeaveRequest } from "@/lib/leave";
 
 const holidays = new Set(getHolidaysBetween("2027-01-01", "2028-01-01").map((h) => h.date));
 const off = (d: string) => holidays.has(d);
@@ -111,6 +111,26 @@ describe("연차 등록 규칙 (planLeaveUsage)", () => {
 
   it("기간이 거꾸로면 막는다", () => {
     expect(planLeaveUsage(req("2027-01-15", "2027-01-13"), { ...ctx(), isDayOff: none })).toMatchObject({ ok: false });
+  });
+});
+
+describe("휴무일이 바뀐 뒤 다시 세기 (chargedLeaveDays)", () => {
+  const row = (id: string, startDate: string, endDate: string, unit: LeaveRequest["unit"] = "FULL") => ({ id, startDate, endDate, unit });
+
+  it("두 연차가 같은 날을 덮으면 먼저 등록한 연차에서만 센다", () => {
+    // 2027-01-13(수)이 휴무일이라 A(12~13)와 B(13~14)가 둘 다 등록됐는데, 휴무일이 없어진 경우
+    const days = chargedLeaveDays([row("A", "2027-01-12", "2027-01-13"), row("B", "2027-01-13", "2027-01-14")], none);
+    expect(days.get("A")).toBe(2);
+    expect(days.get("B")).toBe(1);
+  });
+
+  it("오전·오후 반차는 서로 다른 칸, 종일과 겹치면 남은 칸만", () => {
+    const days = chargedLeaveDays([row("am", "2027-01-13", "2027-01-13", "AM_HALF"), row("pm", "2027-01-13", "2027-01-13", "PM_HALF"), row("full", "2027-01-13", "2027-01-14")], none);
+    expect([days.get("am"), days.get("pm"), days.get("full")]).toEqual([0.5, 0.5, 1]);
+  });
+
+  it("휴무일이 생기면 그날은 빼고 센다", () => {
+    expect(chargedLeaveDays([row("A", "2027-01-12", "2027-01-14")], (d) => d === "2027-01-13").get("A")).toBe(2);
   });
 });
 
