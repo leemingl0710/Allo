@@ -10,7 +10,7 @@ import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import { canCancelLeave, planLeaveUsage, type LeaveRequest } from "@/lib/leave";
 import { leaveRequestSchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
-import { getDayOffChecker, loadLeaveBalance, syncLeaveGrants } from "../leave";
+import { getDayOffChecker, loadLeaveBalance, recountLeaveDays, syncLeaveGrants } from "../leave";
 
 type Client = Prisma.TransactionClient | typeof db;
 
@@ -98,12 +98,20 @@ export async function cancelLeave(id: string) {
     if (usage.companyId !== user.companyId || usage.archivedAt) throw new ForbiddenError("지금 회사의 연차만 취소할 수 있습니다.");
     if (!canCancelLeave({ startDate: toDateOnly(usage.startDate), status: usage.status }, appToday()))
       throw new UserError(usage.status === "CANCELED" ? "이미 취소한 연차입니다." : "이미 지난 연차는 취소할 수 없습니다.");
-    // 확인 뒤 다른 요청이 먼저 취소했으면 아무것도 바꾸지 않는다
-    const { count } = await db.leaveUsage.updateMany({
-      where: { id: usage.id, userId: user.id, companyId: usage.companyId, archivedAt: null, status: "USED" },
-      data: { status: "CANCELED", canceledAt: new Date() },
-    });
-    if (count === 0) throw new UserError("이미 취소한 연차입니다.");
+    const companyId = usage.companyId;
+    await db.$transaction(
+      async (tx) => {
+        // 확인 뒤 다른 요청이 먼저 취소했으면 아무것도 바꾸지 않는다
+        const { count } = await tx.leaveUsage.updateMany({
+          where: { id: usage.id, userId: user.id, companyId, archivedAt: null, status: "USED" },
+          data: { status: "CANCELED", canceledAt: new Date() },
+        });
+        if (count === 0) throw new UserError("이미 취소한 연차입니다.");
+        // 이 연차와 같은 날을 덮던 내 다른 연차는 그날을 이 연차에 넘겨 차감하지 않았으므로 다시 센다
+        await recountLeaveDays(tx, companyId, toDateOnly(usage.startDate), toDateOnly(usage.endDate), user.id);
+      },
+      { isolationLevel: "Serializable" },
+    );
     revalidatePath("/", "layout");
   });
 }

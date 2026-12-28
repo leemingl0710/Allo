@@ -44,8 +44,9 @@ export async function syncLeaveGrants(userId: string, opts: { rebuild?: boolean;
 
   await db.$transaction([
     db.leaveGrant.deleteMany({ where: { id: { in: deletes } } }),
+    // 동시에 돈 다른 맞추기(예: 입사일 변경의 rebuild)가 먼저 지웠을 수 있으므로 없으면 건너뛴다
     ...updates.map(({ id, grant: g }) =>
-      db.leaveGrant.update({ where: { id }, data: { days: g.days, expiresOn: fromDateOnly(g.expiresOn), note: g.note } }),
+      db.leaveGrant.updateMany({ where: { id }, data: { days: g.days, expiresOn: fromDateOnly(g.expiresOn), note: g.note } }),
     ),
     // 화면 두 개가 동시에 맞추면 같은 지급분을 두 번 만들 수 있으므로 겹치는 것은 건너뛴다
     db.leaveGrant.createMany({
@@ -110,13 +111,13 @@ export async function getDayOffChecker(client: Client, companyId: string, start:
 }
 
 /**
- * 회사 휴무일을 바꾼 뒤: [start, end]와 겹치는 그 회사의 사용 중인 연차의 차감 일수를 다시 센다.
+ * 회사 휴무일을 바꾸거나 연차를 취소한 뒤: [start, end]와 겹치는 그 회사(userId를 주면 그 사람)의 사용 중인 연차의 차감 일수를 다시 센다.
  * 차감 일수는 등록할 때 저장해 두므로, 휴무일이 생기거나 없어지면 맞춰 줘야 한다.
  * 같은 사람의 연차 둘이 같은 날을 덮으면 그날은 먼저 등록한 연차에서만 센다 (chargedLeaveDays).
  * 휴무일만 남아 0일이 되면 0일로 둔다 (기록은 남기고 차감만 없어짐). 일수가 바뀐 사람들의 id를 돌려준다.
  */
-export async function recountLeaveDays(tx: Prisma.TransactionClient, companyId: string, start: string, end: string) {
-  const live = { companyId, archivedAt: null, status: "USED" as const };
+export async function recountLeaveDays(tx: Prisma.TransactionClient, companyId: string, start: string, end: string, userId?: string) {
+  const live = { companyId, archivedAt: null, status: "USED" as const, ...(userId ? { userId } : {}) };
   const affected = await tx.leaveUsage.findMany({
     where: { ...live, startDate: { lte: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
     select: { id: true, userId: true, startDate: true, endDate: true },
