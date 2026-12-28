@@ -350,3 +350,6 @@ export function formatLeaveRange(start: string, end: string) {
   if (start === end) return head;
   return `${head} – ${s.y !== e.y || s.m !== e.m ? `${e.m}월 ` : ""}${e.day}일(${e.wd})`;
 }
+
+/** 연차 일수 표시: 1일, 0.5일 */
+export const formatDays = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}일`;

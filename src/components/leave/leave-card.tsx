@@ -7,10 +7,8 @@ import { cancelLeave } from "@/server/actions/leave";
 import { Button, Card, Modal } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { formatDateOnly } from "@/lib/dates";
-import { formatLeaveRange, LEAVE_KIND_LABEL, LEAVE_UNIT_LABEL } from "@/lib/leave";
+import { formatDays, formatLeaveRange, LEAVE_KIND_LABEL, LEAVE_UNIT_LABEL } from "@/lib/leave";
 import type { LeaveSummary } from "@/server/leave";
-
-const fmtDays = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}일`;
 
 /** 홈 대시보드 연차 현황: 평소에는 사용 · 잔여만, 누르면 상세 창 */
 export function LeaveCard({ leave, isAdmin }: { leave: LeaveSummary; isAdmin: boolean }) {
@@ -24,8 +22,8 @@ export function LeaveCard({ leave, isAdmin }: { leave: LeaveSummary; isAdmin: bo
         </h2>
         <p className="text-sm text-slate-500">
           입사일이 등록되지 않아 연차가 지급되지 않았습니다.{" "}
-          {isAdmin ? (
-            <Link href="/settings#company-admin" className="text-brand-600 hover:underline">
+          {leave.personal || isAdmin ? (
+            <Link href={leave.personal ? "/settings#personal-leave" : "/settings#company-admin"} className="text-brand-600 hover:underline">
               설정에서 입사일 입력하기
             </Link>
           ) : (
@@ -43,16 +41,16 @@ export function LeaveCard({ leave, isAdmin }: { leave: LeaveSummary; isAdmin: bo
           onClick={() => setOpen(true)}
           aria-haspopup="dialog"
           aria-expanded={open}
-          aria-label={`연차 현황: 사용 ${fmtDays(leave.used)}, 잔여 ${fmtDays(leave.remaining)}. 자세히 보기`}
+          aria-label={`연차 현황: 사용 ${formatDays(leave.used)}, 잔여 ${formatDays(leave.remaining)}. 자세히 보기`}
           className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-xl px-4 py-3 text-left hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-500 sm:px-5"
         >
           <span className="flex items-center gap-2 text-sm font-semibold">
             <Plane size={16} /> 연차
           </span>
           <span className="text-sm text-slate-600">
-            사용 <strong className="text-slate-900">{fmtDays(leave.used)}</strong>
+            사용 <strong className="text-slate-900">{formatDays(leave.used)}</strong>
             <span className="mx-1.5 text-slate-300">·</span>
-            잔여 <strong className="text-lg text-brand-600">{fmtDays(leave.remaining)}</strong>
+            잔여 <strong className="text-lg text-brand-600">{formatDays(leave.remaining)}</strong>
           </span>
           <span className="ml-auto flex items-center gap-0.5 text-xs text-slate-500">
             자세히 <ChevronRight size={14} />
@@ -80,8 +78,8 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
         ].map((s) => (
           <div key={s.label}>
             <dt className="text-xs text-slate-500">{s.label}</dt>
-            <dd className={`mt-0.5 text-xl font-bold ${s.tone ?? ""}`} aria-label={`연차 ${s.label} ${fmtDays(s.value)}`}>
-              {fmtDays(s.value)}
+            <dd className={`mt-0.5 text-xl font-bold ${s.tone ?? ""}`} aria-label={`연차 ${s.label} ${formatDays(s.value)}`}>
+              {formatDays(s.value)}
             </dd>
           </div>
         ))}
@@ -90,7 +88,7 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
         {leave.expiresOn && <li>사용 기한: {formatDateOnly(leave.expiresOn)} 전까지 (먼저 소멸하는 연차 기준)</li>}
         {leave.next && (
           <li>
-            다음 지급: {formatDateOnly(leave.next.grantedOn)} · {LEAVE_KIND_LABEL[leave.next.kind]} {fmtDays(leave.next.days)}
+            다음 지급: {formatDateOnly(leave.next.grantedOn)} · {LEAVE_KIND_LABEL[leave.next.kind]} {formatDays(leave.next.days)}
           </li>
         )}
         <li>기준: {leave.policyText}</li>
@@ -102,7 +100,7 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
             <span className="min-w-0 flex-1">
               {formatLeaveRange(u.startDate, u.endDate)} · {LEAVE_UNIT_LABEL[u.unit]}
             </span>
-            <span className="font-medium">−{fmtDays(u.days)}</span>
+            <span className="font-medium">−{formatDays(u.days)}</span>
             <Button
               size="sm"
               variant="secondary"
@@ -110,7 +108,7 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
               aria-label={`${formatLeaveRange(u.startDate, u.endDate)} ${LEAVE_UNIT_LABEL[u.unit]} 취소`}
               onClick={async () => {
                 setBusy(u.id);
-                handleResult(await cancelLeave(u.id), `연차를 취소했습니다. ${fmtDays(u.days)}이 복구되었습니다.`);
+                handleResult(await cancelLeave(u.id), `연차를 취소했습니다. ${formatDays(u.days)}이 복구되었습니다.`);
                 setBusy(null);
               }}
             >
@@ -126,7 +124,7 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
             <span>
               {formatLeaveRange(u.startDate, u.endDate)} · {LEAVE_UNIT_LABEL[u.unit]}
             </span>
-            <span className="shrink-0 font-medium">−{fmtDays(u.days)}</span>
+            <span className="shrink-0 font-medium">−{formatDays(u.days)}</span>
           </li>
         ))}
       </Section>
@@ -137,7 +135,7 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
             <span>
               {formatDateOnly(g.grantedOn)} · {LEAVE_KIND_LABEL[g.kind]} <span className="text-xs text-slate-400">{g.note}</span>
             </span>
-            <span className="shrink-0 font-medium">+{fmtDays(g.days)}</span>
+            <span className="shrink-0 font-medium">+{formatDays(g.days)}</span>
           </li>
         ))}
       </Section>

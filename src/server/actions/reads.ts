@@ -112,10 +112,9 @@ export async function fetchCalendarHolidays(input: unknown) {
 }
 export type CalendarHoliday = Awaited<ReturnType<typeof fetchCalendarHolidays>>[number];
 
-/** 달력: 지금 회사에서 내 연차 사용 내역 (취소한 것 제외). 날짜는 종일 일정처럼 [start, end). 개인 계정은 없음 */
+/** 달력: 지금 범위(소속 회사, 개인 계정이면 개인)의 내 연차 사용 내역 (취소한 것 제외). 날짜는 종일 일정처럼 [start, end) */
 export async function fetchMyLeaves(input: unknown) {
   const user = await requireUser();
-  if (!user.companyId) return [];
   const q = z.object({ start: z.coerce.date(), end: z.coerce.date() }).parse(input);
   if (q.end.getTime() - q.start.getTime() > 1000 * DAY_MS) throw new Error("범위가 너무 넓습니다.");
   const start = appToday(q.start);

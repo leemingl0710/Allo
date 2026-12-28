@@ -19,11 +19,11 @@ model User {
   name            String
   /// 이메일 인증 완료 시각 (가입·이메일 변경 시 인증번호 확인)
   emailVerifiedAt DateTime?
-  /// 소속 회사. 없으면 개인 계정 (연차 기능 없음). 한 사람은 한 회사에만 속한다
+  /// 소속 회사. 없으면 개인 계정 (연차는 본인이 직접 관리). 한 사람은 한 회사에만 속한다
   companyId       String?
   /// 소속 회사의 관리자: 연차 기준 · 회사 공유일 · 구성원 · 초대를 관리한다
   isCompanyAdmin  Boolean   @default(false)
-  /// 소속 회사 입사일 (연차 계산 기준). 관리자가 입력하고, 회사를 나가면 지운다
+  /// 입사일 (연차 계산 기준). 회사 소속이면 관리자가, 개인 계정이면 본인이 입력한다. 회사를 나가면 지운다
   hireDate        DateTime? @db.Date
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
@@ -42,6 +42,7 @@ model User {
   leaveGrants       LeaveGrant[]
   leaveUsages       LeaveUsage[]
   companyDays       CompanyDay[]
+  leavePolicy       LeavePolicy?
   company           Company?           @relation(fields: [companyId], references: [id], onDelete: SetNull)
 
   @@index([companyId])
@@ -307,7 +308,9 @@ enum LeaveBasis {
 /// 회사별 연차 기준 (없으면 기본값). 규칙은 src/lib/leave.ts
 model LeavePolicy {
   id                   String     @id @default(cuid())
-  companyId            String     @unique
+  /// 회사 기준. 개인 계정의 기준이면 비우고 userId를 채운다 (둘 중 하나만)
+  companyId            String?    @unique
+  userId               String?    @unique
   basis                LeaveBasis @default(HIRE_DATE)
   /// 회계연도 기준일 때 시작 월 (1~12)
   fiscalYearStartMonth Int        @default(1)
@@ -320,7 +323,8 @@ model LeavePolicy {
   firstYearMonthly     Boolean    @default(true)
   updatedAt            DateTime   @updatedAt
 
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 /// 연차 지급 종류: 1년 미만 월차 / 연차 / 회계연도 기준 첫해 비례 연차
@@ -334,8 +338,8 @@ enum LeaveGrantKind {
 model LeaveGrant {
   id         String         @id @default(cuid())
   userId     String
-  /// 지급한 회사. 회사를 옮기면 새 회사의 지급분만 센다
-  companyId  String
+  /// 지급한 회사. 비어 있으면 개인 계정의 지급분. 회사를 옮기면 새 회사의 지급분만 센다
+  companyId  String?
   /// 회사를 나간 때. 회사 기록으로 남기되, 다시 합류해도 새 재직 기간과 섞지 않는다
   archivedAt DateTime?
   kind       LeaveGrantKind
@@ -349,10 +353,11 @@ model LeaveGrant {
   createdAt  DateTime       @default(now())
   updatedAt  DateTime       @updatedAt
 
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, companyId, autoKey])
+  /// 보관하지 않은 지급분은 늘 지금 소속(회사 또는 개인) 하나의 것이고, 보관하면 키 앞에 archived:<id>: 를 붙인다
+  @@unique([userId, autoKey])
   @@index([userId, companyId, expiresOn])
 }
 
@@ -374,7 +379,8 @@ enum LeaveUnit {
 model LeaveUsage {
   id         String           @id @default(cuid())
   userId     String
-  companyId  String
+  /// 비어 있으면 개인 계정의 사용 내역
+  companyId  String?
   /// 회사를 나간 때 (LeaveGrant.archivedAt과 같다)
   archivedAt DateTime?
   /// 사용 기간 (둘 다 포함)
@@ -389,8 +395,8 @@ model LeaveUsage {
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
 
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company? @relation(fields: [companyId], references: [id], onDelete: Cascade)
 
   @@index([userId, companyId, startDate])
 }
