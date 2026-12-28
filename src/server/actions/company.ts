@@ -22,7 +22,7 @@ export async function updateLeavePolicy(input: unknown) {
     const companyId = await requireCompanyAdmin(user.id);
     const policy = leavePolicySchema.parse(input);
     await db.leavePolicy.upsert({ where: { companyId }, create: { companyId, ...policy }, update: policy });
-    await syncAllLeaveGrants(companyId, policy);
+    await syncAllLeaveGrants(companyId);
     revalidatePath("/", "layout");
   });
 }
