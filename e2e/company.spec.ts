@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { getKoreanHolidays } from "../src/lib/holidays";
+import { addMonths, addYears } from "../src/lib/leave";
 import { db } from "./db";
 import { createInvite, go, signup, uid } from "./helpers";
 
@@ -18,7 +20,30 @@ async function addCompanyDay(page: Page, title: string) {
 
 const leaveCard = (page: Page) => page.getByRole("button", { name: /^연차 현황/ });
 
-test("회사로 가입하면 회사 관리가 보이고, 개인으로 가입하면 회사 관리와 연차가 숨겨진다", async ({ browser }) => {
+const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+/** 오늘 이전의 가장 가까운 평일(주말 · 공휴일 제외). 쉬는 날은 연차를 다시 셀 때 0일이 된다 */
+function lastWorkday() {
+  let d = shift(today(), -1);
+  const off = (x: string) =>
+    [0, 6].includes(new Date(`${x}T00:00:00Z`).getUTCDay()) ||
+    getKoreanHolidays(Number(x.slice(0, 4))).some((h) => h.date === x);
+  while (off(d)) d = shift(d, -1);
+  return d;
+}
+
+/** 홈에서 연차 현황: 카드에는 사용·잔여만, 눌러서 연 상세 창에서 지급까지 확인한다 */
+async function expectLeave(page: Page, v: { granted: string; used: string; remaining: string }) {
+  await go(page, "/today");
+  await page.getByRole("button", { name: `연차 현황: 사용 ${v.used}, 잔여 ${v.remaining}. 자세히 보기` }).click();
+  const detail = page.getByRole("dialog").filter({ hasText: "지급 내역" });
+  await expect(detail.getByLabel(`연차 지급 ${v.granted}`)).toBeVisible();
+  await expect(detail.getByLabel(`연차 사용 ${v.used}`)).toBeVisible();
+  await expect(detail.getByLabel(`연차 잔여 ${v.remaining}`)).toBeVisible();
+  return detail;
+}
+
+test("회사로 가입하면 회사 관리가 보이고, 개인으로 가입하면 회사 관리는 숨겨지고 연차는 직접 관리한다", async ({ browser }) => {
   test.setTimeout(120_000);
   const id = uid();
 
@@ -37,16 +62,95 @@ test("회사로 가입하면 회사 관리가 보이고, 개인으로 가입하�
   await go(solo, "/settings");
   await expect(solo.getByRole("heading", { name: "회사 관리" })).toHaveCount(0);
   await expect(solo.getByText("개인 계정입니다.", { exact: false })).toBeVisible();
+  await expect(solo.getByRole("heading", { name: "내 연차" })).toBeVisible();
+  // 개인 계정도 홈에 연차 카드가 있고, 입사일은 스스로 설정에서 입력한다
   await go(solo, "/today");
-  await expect(leaveCard(solo)).toHaveCount(0);
-  await expect(solo.getByText("입사일이 등록되지 않아", { exact: false })).toHaveCount(0);
-  // 달력: 공휴일은 보이지만, 날짜를 골라도 연차 등록 대신 일정 등록 창이 열린다
+  await expect(solo.getByText("입사일이 등록되지 않아 연차가 지급되지 않았습니다.")).toBeVisible();
+  await expect(solo.getByRole("link", { name: "설정에서 입사일 입력하기" })).toHaveAttribute("href", "/settings#personal-leave");
+  // 달력: 회사 공유일 없이 공휴일만, 날짜를 고르면 연차 등록 창이 열린다
   await go(solo, "/calendar");
   await expect(solo.getByLabel("공휴일", { exact: true })).toBeChecked();
   const cell = (await solo.locator(`.fc-daygrid-day[data-date="${today()}"] .fc-daygrid-day-frame`).boundingBox())!;
   await solo.mouse.click(cell.x + cell.width / 2, cell.y + cell.height - 4);
-  await expect(solo.getByRole("dialog", { name: "연차 등록" })).toHaveCount(0);
-  await expect(solo.getByRole("dialog")).toBeVisible();
+  await expect(solo.getByRole("dialog", { name: "연차 등록" })).toBeVisible();
+});
+
+test("개인 계정 연차: 입사일 · 기준을 직접 정하고, 회사에 합류할 때 이어가기 · 새로 시작을 고른다", async ({ browser }) => {
+  test.setTimeout(180_000);
+  const id = uid();
+  const hire = addYears(addMonths(today(), -2), -3); // 근속 3년 → 기본 기준이면 16일
+  const workday = new Date(`${lastWorkday()}T00:00:00Z`);
+
+  const a = await newPage(browser);
+  await signup(a, `대표${id}`, `pa${id}@e2e.test`, undefined, { company: `합류사${id}` });
+
+  /** 개인 계정을 만들고 입사일 입력 + 최근 평일 하루 사용한 기록을 넣는다 */
+  async function personal(tag: string, mail: string) {
+    const p = await newPage(browser);
+    await signup(p, `${tag}${id}`, `${mail}${id}@e2e.test`);
+    await go(p, "/settings");
+    const form = p.locator("form").filter({ has: p.getByLabel("입사일", { exact: true }) });
+    await form.getByLabel("입사일", { exact: true }).fill(hire);
+    await form.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(p.getByText("입사일을 저장하고 연차를 다시 계산했습니다.")).toBeVisible();
+    await expectLeave(p, { granted: "16일", used: "0일", remaining: "16일" });
+    const user = await db.user.findUniqueOrThrow({ where: { email: `${mail}${id}@e2e.test` } });
+    expect(user.companyId).toBeNull();
+    const usage = await db.leaveUsage.create({
+      data: { userId: user.id, companyId: null, startDate: workday, endDate: workday, days: 1, unit: "FULL", status: "USED" },
+    });
+    await expectLeave(p, { granted: "16일", used: "1일", remaining: "15일" });
+    await p.keyboard.press("Escape");
+    return { p, user, usage };
+  }
+
+  async function join(p: Page, mode: "이어가기" | "새로 시작") {
+    await go(p, `/join/${await createInvite(a)}`);
+    await expect(p.getByRole("heading", { name: "개인 계정으로 관리하던 연차가 있습니다" })).toBeVisible();
+    const button = p.getByRole("button", { name: "이 회사에 합류" });
+    await expect(button).toBeDisabled(); // 고르기 전에는 합류할 수 없다
+    await p.getByRole("radio", { name: new RegExp(`^${mode}`) }).check();
+    await button.click();
+    await expect(p.getByText(`'합류사${id}'에 합류했습니다.`)).toBeVisible();
+    await expect(p).toHaveURL(/\/today/);
+  }
+
+  // 개인 기준을 바꾸면 내 연차가 다시 계산된다: 기본 20일 → 근속 3년 21일
+  const c = await personal("이어", "carry");
+  await go(c.p, "/settings");
+  await c.p.getByLabel("최대 일수").fill("30");
+  await c.p.getByLabel("기본 일수").fill("20");
+  await c.p.getByRole("button", { name: "연차 기준 저장" }).click();
+  await expect(c.p.getByText("연차 기준을 저장하고 내 연차를 다시 계산했습니다.")).toBeVisible();
+  await expectLeave(c.p, { granted: "21일", used: "1일", remaining: "20일" });
+  await c.p.keyboard.press("Escape");
+
+  // 이어가기: 입사일과 사용 기록이 회사로 옮겨지고, 연차는 회사 기준(기본 15일 → 16일)으로 다시 계산된다
+  await join(c.p, "이어가기");
+  await expectLeave(c.p, { granted: "16일", used: "1일", remaining: "15일" });
+  const carried = await db.user.findUniqueOrThrow({ where: { id: c.user.id } });
+  expect(carried.companyId).not.toBeNull();
+  expect(carried.hireDate?.toISOString().slice(0, 10)).toBe(hire);
+  const moved = await db.leaveUsage.findUniqueOrThrow({ where: { id: c.usage.id } });
+  expect(moved.companyId).toBe(carried.companyId);
+  expect(moved.archivedAt).toBeNull();
+  // 회사 구성원이 되면 내 연차 설정 대신 회사 관리자가 관리한다
+  await go(c.p, "/settings");
+  await expect(c.p.getByRole("heading", { name: "내 연차" })).toHaveCount(0);
+
+  // 새로 시작: 개인 기록은 보관되고 입사일이 비워진다
+  const f = await personal("새로", "fresh");
+  await join(f.p, "새로 시작");
+  await expect(f.p.getByText("입사일이 등록되지 않아 연차가 지급되지 않았습니다.")).toBeVisible();
+  await expect(f.p.getByText("회사 관리자에게 입사일 등록을 요청하세요.", { exact: false })).toBeVisible();
+  const fresh = await db.user.findUniqueOrThrow({ where: { id: f.user.id } });
+  expect(fresh.companyId).not.toBeNull();
+  expect(fresh.hireDate).toBeNull();
+  const archived = await db.leaveUsage.findUniqueOrThrow({ where: { id: f.usage.id } });
+  expect(archived.archivedAt).not.toBeNull();
+  expect(archived.companyId).toBeNull();
+  expect(await db.leaveGrant.count({ where: { userId: f.user.id, archivedAt: null } })).toBe(0);
+  await db.$disconnect();
 });
 
 test("초대 링크로 합류하면 연차와 회사 공유일이 보이고, 다른 회사의 공유일·구성원은 보이지 않는다", async ({ browser }) => {

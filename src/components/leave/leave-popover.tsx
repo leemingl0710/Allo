@@ -1,8 +1,9 @@
 "use client";
 
 import clsx from "clsx";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { cancelLeave, previewLeave, registerLeave } from "@/server/actions/leave";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { cancelLeave, registerLeave } from "@/server/actions/leave";
+import { previewLeaveUnits, type LeaveLedger } from "@/lib/leave-preview";
 import { Button, Modal } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { formatLeaveRange, LEAVE_UNIT_LABEL, type LeaveUnit } from "@/lib/leave";
@@ -10,26 +11,39 @@ import { formatLeaveRange, LEAVE_UNIT_LABEL, type LeaveUnit } from "@/lib/leave"
 const fmtDays = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}일`;
 
 export type LeaveSelection = { start: string; end: string; x: number; y: number };
-type Preview = { ok: true; days: number; remaining: number; after: number } | { ok: false; days: number; remaining: number; error: string };
 
 const UNITS: LeaveUnit[] = ["FULL", "AM_HALF", "PM_HALF"];
 
 /** 달력 월 보기에서 날짜를 고르면 그 근처에 뜨는 연차 등록 팝오버 */
 export function LeaveSelectPopover({
   sel,
+  ledger,
   onClose,
   onSchedule,
   onRegistered,
+  onRejected,
 }: {
   sel: LeaveSelection;
+  /** 달력이 받아 둔 지급 · 사용 내역. 받는 중이면 null, 받지 못했으면 오류 문구 */
+  ledger: LeaveLedger | string | null;
   onClose: () => void;
   /** '일정으로': 기존 일정 등록 창을 그 기간으로 연다 */
   onSchedule: () => void;
   onRegistered: () => void;
+  /** 서버가 등록을 거절했을 때: 받아 둔 내역이 낡았을 수 있으니 다시 받는다 */
+  onRejected?: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [unit, setUnit] = useState<LeaveUnit>("FULL");
-  const [preview, setPreview] = useState<Preview | null>(null);
+  // 받아 둔 내역으로 바로 계산한다 (서버에 묻지 않음). 등록할 때 서버가 다시 확인한다
+  const previews = useMemo(
+    () => (ledger && typeof ledger !== "string" ? previewLeaveUnits(ledger, sel.start, sel.end) : null),
+    [ledger, sel.start, sel.end],
+  );
+  const preview = useMemo(
+    () => (typeof ledger === "string" ? { ok: false as const, error: ledger } : (previews?.[unit] ?? null)),
+    [ledger, previews, unit],
+  );
   const [busy, setBusy] = useState(false);
   const [pos, setPos] = useState({ left: sel.x, top: sel.y });
   const single = sel.start === sel.end;
@@ -44,19 +58,6 @@ export function LeaveSelectPopover({
     const top = below + height > window.innerHeight - 8 ? Math.max(8, sel.y - height - 12) : below;
     setPos({ left, top });
   }, [sel.x, sel.y, preview]);
-
-  useEffect(() => {
-    let alive = true;
-    setPreview(null);
-    previewLeave({ startDate: sel.start, endDate: sel.end, unit }).then((res) => {
-      if (!alive) return;
-      if (res.ok && res.data) setPreview(res.data);
-      else setPreview({ ok: false, days: 0, remaining: 0, error: res.ok ? "미리보기를 불러오지 못했습니다." : res.error });
-    });
-    return () => {
-      alive = false;
-    };
-  }, [sel.start, sel.end, unit]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -79,6 +80,7 @@ export function LeaveSelectPopover({
     const res = await registerLeave({ startDate: sel.start, endDate: sel.end, unit });
     setBusy(false);
     if (handleResult(res, res.ok ? `${LEAVE_UNIT_LABEL[unit]} ${fmtDays(res.data?.days ?? 0)}을 등록했습니다.` : undefined)) onRegistered();
+    else onRejected?.();
   }
 
   return (

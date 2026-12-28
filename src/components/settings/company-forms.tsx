@@ -12,7 +12,9 @@ import {
   setCompanyAdmin,
   setHireDate,
   setInvite,
+  setMyHireDate,
   updateLeavePolicy,
+  updateMyLeavePolicy,
 } from "@/server/actions/company";
 import { Badge, Button, Field, Input, Select } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
@@ -26,7 +28,8 @@ export const COMPANY_DAY_KIND = {
 
 type Num = "fiscalYearStartMonth" | "baseDays" | "incrementEveryYears" | "incrementDays" | "maxDays";
 
-export function LeavePolicyForm({ policy }: { policy: LeavePolicyInput }) {
+/** personal: 개인 계정의 내 연차 기준. 아니면 회사 관리자가 정하는 회사 연차 기준 */
+export function LeavePolicyForm({ policy, personal = false }: { policy: LeavePolicyInput; personal?: boolean }) {
   const [p, setP] = useState(policy);
   // 숫자 칸은 입력 중 빈칸을 허용하려고 문자열로 들고 있는다
   const [nums, setNums] = useState<Record<Num, string>>({
@@ -58,7 +61,11 @@ export function LeavePolicyForm({ policy }: { policy: LeavePolicyInput }) {
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
-        handleResult(await updateLeavePolicy({ ...p, ...nums }), "연차 기준을 저장하고 구성원 연차를 다시 계산했습니다.");
+        const input = { ...p, ...nums };
+        handleResult(
+          personal ? await updateMyLeavePolicy(input) : await updateLeavePolicy(input),
+          personal ? "연차 기준을 저장하고 내 연차를 다시 계산했습니다." : "연차 기준을 저장하고 구성원 연차를 다시 계산했습니다.",
+        );
         setBusy(false);
       }}
     >
@@ -95,6 +102,31 @@ export function LeavePolicyForm({ policy }: { policy: LeavePolicyInput }) {
       </p>
       <Button type="submit" disabled={busy}>
         연차 기준 저장
+      </Button>
+    </form>
+  );
+}
+
+/** 개인 계정이 직접 입력하는 내 입사일 */
+export function MyHireDateForm({ hireDate }: { hireDate: string | null }) {
+  const [hire, setHire] = useState(hireDate ?? "");
+  const [busy, setBusy] = useState(false);
+  const changed = hire !== (hireDate ?? "");
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        handleResult(await setMyHireDate(hire || null), hire ? "입사일을 저장하고 연차를 다시 계산했습니다." : "입사일을 지웠습니다.");
+        setBusy(false);
+      }}
+    >
+      <Field label="입사일">
+        <Input type="date" value={hire} onChange={(e) => setHire(e.target.value)} className="w-44" />
+      </Field>
+      <Button type="submit" variant="secondary" disabled={busy || !changed}>
+        저장
       </Button>
     </form>
   );
@@ -367,7 +399,7 @@ export function LeaveCompanyButton({ companyName }: { companyName: string }) {
       variant="secondary"
       disabled={busy}
       onClick={async () => {
-        if (!confirm(`'${companyName}'에서 나갈까요?\n입사일이 지워지고 연차 기능을 쓸 수 없게 됩니다. 연차 내역은 회사 기록으로 남습니다.`)) return;
+        if (!confirm(`'${companyName}'에서 나갈까요?\n입사일이 지워지고 개인 계정으로 돌아갑니다. 회사 연차 내역은 회사 기록으로 남습니다.`)) return;
         setBusy(true);
         const ok = handleResult(await leaveCompany(), "회사에서 나왔습니다.");
         setBusy(false);

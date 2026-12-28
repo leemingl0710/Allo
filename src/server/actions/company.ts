@@ -10,7 +10,7 @@ import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import { demoteBlock, isInviteCode, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
 import { companyDaySchema, companyNameSchema, dateOnlySchema, leavePolicySchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
-import { archiveMembership, loadLeaveBalance, recountLeaveDays, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
+import { archiveMembership, hasPersonalLeave, loadLeaveBalance, recountLeaveDays, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
 import type { Prisma } from "@prisma/client";
 
 const id = z.string().min(1);
@@ -125,22 +125,82 @@ export async function setInvite(enabled: boolean) {
   });
 }
 
-/** 초대 링크로 합류. 한 사람은 한 회사에만 속한다 */
-export async function joinCompany(code: string) {
+const joinModeSchema = z.enum(["carry", "fresh"]);
+export type JoinMode = z.infer<typeof joinModeSchema>;
+
+/**
+ * 초대 링크로 합류. 한 사람은 한 회사에만 속한다.
+ * 개인 계정으로 관리하던 연차가 있으면 mode로 정한다:
+ * - carry: 입사일·지급·사용 내역을 그대로 회사로 옮기고, 회사 기준으로 다시 계산
+ * - fresh: 개인 기록은 보관하고 입사일을 비운다 (회사 관리자가 입력)
+ * mode 없이 부르면 합류하지 않고 needsChoice를 돌려준다.
+ */
+export async function joinCompany(code: string, mode?: JoinMode) {
   return run(async () => {
     const user = await requireUser();
     if (!isInviteCode(code)) throw new UserError("초대 링크가 올바르지 않습니다.");
+    const choice = mode === undefined ? undefined : joinModeSchema.parse(mode);
     const company = await db.company.findUnique({ where: { inviteCode: code }, select: { id: true, name: true } });
     if (!company) throw new UserError("초대 링크가 만료되었거나 꺼져 있습니다. 회사 관리자에게 새 링크를 받으세요.");
-    // 확인과 합류 사이에 다른 회사에 들어가지 않았을 때만
-    const { count } = await db.user.updateMany({ where: { id: user.id, companyId: null }, data: { companyId: company.id } });
-    if (count === 0) {
-      const me = await db.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true } });
-      if (me.companyId === company.id) return { name: company.name };
-      throw new UserError("이미 다른 회사에 속해 있습니다. 먼저 설정에서 회사를 나간 뒤 합류하세요.");
-    }
+    const result = await db.$transaction(
+      async (tx) => {
+        const me = await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true } });
+        if (me.companyId === company.id) return { joined: false as const };
+        if (me.companyId) throw new UserError("이미 다른 회사에 속해 있습니다. 먼저 설정에서 회사를 나간 뒤 합류하세요.");
+        const personal = await hasPersonalLeave(tx, user.id);
+        if (personal && !choice) return { needsChoice: true as const };
+        if (personal && choice === "carry") {
+          const range = await tx.leaveUsage.aggregate({
+            where: { userId: user.id, companyId: null, archivedAt: null },
+            _min: { startDate: true },
+            _max: { endDate: true },
+          });
+          await tx.leaveGrant.updateMany({ where: { userId: user.id, companyId: null, archivedAt: null }, data: { companyId: company.id } });
+          await tx.leaveUsage.updateMany({ where: { userId: user.id, companyId: null, archivedAt: null }, data: { companyId: company.id } });
+          await tx.user.update({ where: { id: user.id }, data: { companyId: company.id } });
+          // 회사 휴무일이 끼면 차감 일수가 달라진다
+          if (range._min.startDate && range._max.endDate) {
+            await recountLeaveDays(tx, company.id, toDateOnly(range._min.startDate), toDateOnly(range._max.endDate), user.id);
+          }
+        } else {
+          if (personal) await archiveMembership(tx, null, user.id);
+          await tx.user.update({ where: { id: user.id }, data: { companyId: company.id, hireDate: null } });
+        }
+        return { joined: true as const, carried: personal && choice === "carry" };
+      },
+      // 확인과 합류 사이에 다른 회사에 들어가거나 연차를 등록하지 않게 직렬화
+      { isolationLevel: "Serializable" },
+    );
+    if ("needsChoice" in result) return { name: company.name, needsChoice: true };
+    // 옮겨 온 지급분을 회사 연차 기준으로 맞춘다
+    if (result.joined && result.carried) await syncLeaveGrants(user.id);
     revalidatePath("/", "layout");
-    return { name: company.name };
+    return { name: company.name, needsChoice: false };
+  });
+}
+
+/** 개인 계정의 입사일 (회사 구성원은 관리자가 입력) → 지급 내역을 처음부터 다시 만든다 */
+export async function setMyHireDate(hireDate: string | null) {
+  return run(async () => {
+    const user = await requireUser();
+    const date = hireDate ? dateOnlySchema.parse(hireDate) : null;
+    const { count } = await db.user.updateMany({ where: { id: user.id, companyId: null }, data: { hireDate: date ? fromDateOnly(date) : null } });
+    if (count === 0) throw new UserError("회사 구성원의 입사일은 회사 관리자가 입력합니다.");
+    await syncLeaveGrants(user.id, { rebuild: true });
+    revalidatePath("/", "layout");
+  });
+}
+
+/** 개인 계정의 연차 기준 저장 → 유효한 지급분을 새 기준으로 다시 계산 */
+export async function updateMyLeavePolicy(input: unknown) {
+  return run(async () => {
+    const user = await requireUser();
+    const policy = leavePolicySchema.parse(input);
+    const me = await db.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true } });
+    if (me.companyId) throw new UserError("회사 구성원의 연차 기준은 회사 관리자가 정합니다.");
+    await db.leavePolicy.upsert({ where: { userId: user.id }, create: { userId: user.id, ...policy }, update: policy });
+    await syncLeaveGrants(user.id);
+    revalidatePath("/", "layout");
   });
 }
 

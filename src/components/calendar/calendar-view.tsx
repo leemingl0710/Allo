@@ -11,6 +11,8 @@ import { ChevronDown, Plus, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchCalendarEvents, fetchCalendarHolidays, fetchMyLeaves, type CalendarHoliday, type CalendarItem, type CalendarLeave } from "@/server/actions/reads";
 import { moveEvent } from "@/server/actions/events";
+import { getLeaveLedger } from "@/server/actions/leave";
+import type { LeaveLedger } from "@/lib/leave-preview";
 import { Button, ColorDot } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
 import { STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
@@ -34,13 +36,13 @@ const STORAGE = "allo:calendar-filters";
 export function CalendarView({
   projects,
   canCreate = true,
-  leave = false,
+  company = false,
   focusProjectId,
 }: {
   projects: ProjectOption[];
   canCreate?: boolean;
-  /** 회사 구성원만 연차를 쓴다 (개인 계정은 공휴일만 보인다) */
-  leave?: boolean;
+  /** 회사 구성원이면 회사 공유일도 함께 보인다 (연차는 개인 계정도 쓴다) */
+  company?: boolean;
   /** 주소의 ?project= 값. 처음 열 때 이 프로젝트만 보여 준다. 이때 바꾼 필터는 저장된 필터를 바꾸지 않는다(색상 기준 제외). */
   focusProjectId?: string;
 }) {
@@ -54,7 +56,22 @@ export function CalendarView({
   const [leaveDetail, setLeaveDetail] = useState<LeaveDetail | null>(null);
   /** 팝오버의 '일정으로': 고른 기간 그대로 일정 등록 창을 연다 */
   const openEventRef = useRef<(() => void) | null>(null);
-  const leaveEnabled = canCreate && leave;
+  const leaveEnabled = canCreate;
+  // 연차 미리보기용 지급 · 사용 내역: 미리 받아 두면 날짜를 고르자마자 차감 일수와 잔여를 보여 줄 수 있다
+  const [ledger, setLedger] = useState<LeaveLedger | string | null>(null);
+  const loadLedger = useCallback(async () => {
+    const res = await getLeaveLedger();
+    if (res.ok && res.data) setLedger(res.data);
+    else setLedger((prev) => (prev && typeof prev !== "string" ? prev : res.ok ? "연차 내역을 불러오지 못했습니다." : res.error));
+  }, []);
+  useEffect(() => {
+    if (!leaveEnabled) return;
+    loadLedger();
+    // 다른 탭·기기에서 연차를 바꿨을 수 있으니 이 탭으로 돌아오면 다시 받는다
+    const onVisible = () => document.visibilityState === "visible" && loadLedger();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [leaveEnabled, loadLedger]);
 
   // 작은 화면 여부 (640px 미만)
   useEffect(() => {
@@ -280,7 +297,7 @@ export function CalendarView({
           </label>
           <label className="flex items-center gap-1">
             <input type="checkbox" className="accent-brand-600" checked={filters.holidays} onChange={(e) => update({ holidays: e.target.checked })} />
-            {leave ? "공휴일·회사 공유일" : "공휴일"}
+            {company ? "공휴일·회사 공유일" : "공휴일"}
           </label>
           <select
             value={filters.colorBy}
@@ -379,6 +396,7 @@ export function CalendarView({
         <LeaveSelectPopover
           key={`${leaveSel.start}:${leaveSel.end}`}
           sel={leaveSel}
+          ledger={ledger}
           onClose={closeLeaveSel}
           onSchedule={() => {
             const open = openEventRef.current;
@@ -388,7 +406,9 @@ export function CalendarView({
           onRegistered={() => {
             closeLeaveSel();
             refetch();
+            loadLedger();
           }}
+          onRejected={loadLedger}
         />
       )}
       <LeaveDetailDialog
@@ -397,6 +417,7 @@ export function CalendarView({
         onCanceled={() => {
           setLeaveDetail(null);
           refetch();
+          loadLedger();
         }}
       />
       <EventDialog

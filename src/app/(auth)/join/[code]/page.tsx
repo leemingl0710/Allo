@@ -3,6 +3,8 @@ import { auth } from "@/auth";
 import { db } from "@/lib/db";
 import { isInviteCode } from "@/lib/company";
 import { AuthCard } from "../../auth-card";
+import { getLeaveSummary, hasPersonalLeave } from "@/server/leave";
+import { formatDays } from "@/lib/leave";
 import { JoinButton } from "./join-button";
 
 export const metadata = { title: "회사 초대 · Allo" };
@@ -17,6 +19,11 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
   const me = session?.user?.id
     ? await db.user.findUnique({ where: { id: session.user.id }, select: { companyId: true, company: { select: { name: true } } } })
     : null;
+  // 개인 계정으로 쓰던 연차가 있으면 합류할 때 이어갈지 새로 시작할지 고르게 한다
+  const personal =
+    me && !me.companyId && company && (await hasPersonalLeave(db, session!.user!.id!))
+      ? await getLeaveSummary(session!.user!.id!)
+      : null;
 
   return (
     <AuthCard>
@@ -62,7 +69,17 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
               이미 &apos;{me.company?.name}&apos;에 속해 있습니다. 한 사람은 한 회사에만 속할 수 있어, 설정에서 회사를 나간 뒤 다시 열어 주세요.
             </p>
           ) : (
-            <JoinButton code={code} />
+            <JoinButton
+              code={code}
+              personal={
+                personal && {
+                  hireDate: personal.hireDate,
+                  granted: formatDays(personal.granted),
+                  used: formatDays(personal.used),
+                  remaining: formatDays(personal.remaining),
+                }
+              }
+            />
           )}
         </div>
       )}

@@ -5,45 +5,59 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
-import { ForbiddenError, requireCompanyMember } from "@/lib/authz";
+import { ForbiddenError } from "@/lib/authz";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import { canCancelLeave, planLeaveUsage, type LeaveRequest } from "@/lib/leave";
+import type { LeaveLedger } from "@/lib/leave-preview";
 import { leaveRequestSchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
 import { getDayOffChecker, loadLeaveBalance, recountLeaveDays, syncLeaveGrants } from "../leave";
 
 type Client = Prisma.TransactionClient | typeof db;
 
-/** 내 연차 기준으로 등록 가능 여부 · 차감 일수 · 등록 후 잔여 */
-async function plan(client: Client, userId: string, companyId: string, req: LeaveRequest, today: string) {
+/** 내 연차 기준으로 등록 가능 여부 · 차감 일수 · 등록 후 잔여 (달력 미리보기 previewLeaveUnits와 같은 계산) */
+async function plan(client: Client, userId: string, companyId: string | null, req: LeaveRequest, today: string) {
   const [{ grants, usages, summary }, isDayOff] = await Promise.all([
     loadLeaveBalance(client, userId, companyId, today),
     getDayOffChecker(client, companyId, req.startDate, req.endDate),
   ]);
-  return {
-    remaining: summary.remaining,
-    result: planLeaveUsage(req, {
-      balance: summary,
-      existing: usages.filter((u) => u.endDate >= req.startDate && u.startDate <= req.endDate),
-      isDayOff,
-      today,
-      ledger: { grants, usages },
-    }),
-  };
+  return planLeaveUsage(req, {
+    balance: summary,
+    existing: usages.filter((u) => u.endDate >= req.startDate && u.startDate <= req.endDate),
+    isDayOff,
+    today,
+    ledger: { grants, usages },
+  });
 }
 
-/** 달력 팝오버 미리보기: 저장하지 않는다 */
-export async function previewLeave(input: unknown) {
-  return run(async () => {
+/**
+ * 달력 연차 미리보기용 내역: 지급 · 사용 내역과 오늘 이후 회사 휴무일.
+ * 달력이 받아 두고 날짜를 고를 때마다 바로 계산한다 (previewLeaveUnits). 저장하지 않는다.
+ * 지급 맞추기와 내역 읽기를 함께 하고, 맞추기가 지급 내역을 바꿨을 때만 다시 읽는다.
+ */
+export async function getLeaveLedger() {
+  return run(async (): Promise<LeaveLedger> => {
     const user = await requireUser();
-    const { companyId } = await requireCompanyMember(user.id);
-    const req = leaveRequestSchema.parse(input);
+    const companyId = user.companyId;
     const today = appToday();
-    await syncLeaveGrants(user.id, { today });
-    const { remaining, result } = await plan(db, user.id, companyId, req, today);
-    return result.ok
-      ? { ok: true as const, days: result.days, remaining, after: result.after }
-      : { ok: false as const, days: result.days, remaining, error: result.error };
+    const closedDays = companyId
+      ? db.companyDay.findMany({
+          where: { companyId, kind: "CLOSED", endDate: { gte: fromDateOnly(today) } },
+          select: { startDate: true, endDate: true },
+        })
+      : Promise.resolve([]);
+    const [synced, loaded, closed] = await Promise.all([
+      syncLeaveGrants(user.id, { today }),
+      loadLeaveBalance(db, user.id, companyId, today),
+      closedDays,
+    ]);
+    const { grants, usages } = synced ? await loadLeaveBalance(db, user.id, companyId, today) : loaded;
+    return {
+      today,
+      grants: grants.map((g) => ({ grantedOn: g.grantedOn, expiresOn: g.expiresOn, days: g.days })),
+      usages: usages.map((u) => ({ startDate: u.startDate, endDate: u.endDate, unit: u.unit, status: u.status, days: u.days })),
+      closed: closed.map((c) => ({ start: toDateOnly(c.startDate), end: toDateOnly(c.endDate) })),
+    };
   });
 }
 
@@ -51,7 +65,7 @@ export async function previewLeave(input: unknown) {
 export async function registerLeave(input: unknown) {
   return run(async () => {
     const user = await requireUser();
-    const { companyId } = await requireCompanyMember(user.id);
+    const companyId = user.companyId;
     const req = leaveRequestSchema.parse(input);
     const today = appToday();
     await syncLeaveGrants(user.id, { today });
@@ -59,10 +73,10 @@ export async function registerLeave(input: unknown) {
       const row = await db.$transaction(
         async (tx) => {
           // 잔여 확인과 등록을 한 번에: 두 창에서 동시에 등록해 잔여를 넘기지 않게 직렬화
-          // 확인한 뒤 회사를 나갔으면 등록하지 않는다
+          // 확인한 뒤 회사에 들어가거나 나갔으면 등록하지 않는다
           const me = await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true } });
           if (me.companyId !== companyId) throw new UserError("회사 소속이 바뀌었습니다. 새로고침한 뒤 다시 시도하세요.");
-          const { result } = await plan(tx, user.id, companyId, req, today);
+          const result = await plan(tx, user.id, companyId, req, today);
           if (!result.ok) throw new UserError(result.error);
           return tx.leaveUsage.create({
             data: {
@@ -94,11 +108,11 @@ export async function cancelLeave(id: string) {
     const usage = await db.leaveUsage.findUnique({ where: { id: z.string().parse(id) } });
     if (!usage) throw new UserError("연차를 찾을 수 없습니다.");
     if (usage.userId !== user.id) throw new ForbiddenError("본인 연차만 취소할 수 있습니다.");
-    // 떠난 회사의 연차는 그 회사 기록이므로 바꿀 수 없다
-    if (usage.companyId !== user.companyId || usage.archivedAt) throw new ForbiddenError("지금 회사의 연차만 취소할 수 있습니다.");
+    // 떠난 회사(또는 접어 둔 개인 기록)의 연차는 지난 기록이므로 바꿀 수 없다
+    const companyId = user.companyId;
+    if (usage.companyId !== companyId || usage.archivedAt) throw new ForbiddenError("지금 쓰는 연차 기록만 취소할 수 있습니다.");
     if (!canCancelLeave({ startDate: toDateOnly(usage.startDate), status: usage.status }, appToday()))
       throw new UserError(usage.status === "CANCELED" ? "이미 취소한 연차입니다." : "이미 지난 연차는 취소할 수 없습니다.");
-    const companyId = usage.companyId;
     await db.$transaction(
       async (tx) => {
         // 확인 뒤 다른 요청이 먼저 취소했으면 아무것도 바꾸지 않는다

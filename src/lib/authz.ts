@@ -50,13 +50,6 @@ export async function visibleScope(userId: string, ownerField: "ownerId" | "crea
   };
 }
 
-/** 회사 구성원이 아니면 UserError 대신 ForbiddenError. 소속 회사 id를 돌려준다 */
-export async function requireCompanyMember(userId: string) {
-  const u = await db.user.findUnique({ where: { id: userId }, select: { companyId: true, isCompanyAdmin: true } });
-  if (!u?.companyId) throw new ForbiddenError("회사에 속한 사용자만 쓸 수 있습니다.");
-  return { companyId: u.companyId, isAdmin: u.isCompanyAdmin };
-}
-
 /** 소속 회사의 관리자가 아니면 ForbiddenError. 그 회사 id를 돌려준다 (다른 회사 데이터는 이 id로 걸러 낸다) */
 export async function requireCompanyAdmin(userId: string) {
   const u = await db.user.findUnique({ where: { id: userId }, select: { companyId: true, isCompanyAdmin: true } });

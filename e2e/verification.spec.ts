@@ -70,5 +70,5 @@ test("이메일 변경은 새 주소 인증 필요", async ({ page }) => {
   await page.getByRole("button", { name: "저장" }).first().click();
   await expect(page.getByText("개인정보를 수정했습니다.")).toBeVisible();
   await page.reload();
-  await expect(page.getByText(next).first()).toBeVisible();
+  await expect(page.getByLabel("이메일 (로그인 ID)")).toHaveValue(next);
 });
