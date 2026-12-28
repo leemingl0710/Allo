@@ -6,6 +6,7 @@ import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import {
   canCancelLeave,
   computeLeaveGrants,
+  countLeaveDays,
   DEFAULT_LEAVE_POLICY,
   describePolicy,
   grantKey,
@@ -106,6 +107,23 @@ export async function getDayOffChecker(client: Client, companyId: string, start:
   for (const c of closed)
     for (let t = c.startDate.getTime(); t <= c.endDate.getTime(); t += 86_400_000) off.add(toDateOnly(new Date(t)));
   return (d: string) => off.has(d);
+}
+
+/**
+ * 회사 휴무일을 바꾼 뒤: [start, end]와 겹치는 그 회사의 사용 중인 연차의 차감 일수를 다시 센다.
+ * 차감 일수는 등록할 때 저장해 두므로, 휴무일이 생기거나 없어지면 맞춰 줘야 한다.
+ * 휴무일만 남아 0일이 되면 0일로 둔다 (기록은 남기고 차감만 없어짐).
+ */
+export async function recountLeaveDays(tx: Prisma.TransactionClient, companyId: string, start: string, end: string) {
+  const rows = await tx.leaveUsage.findMany({
+    where: { companyId, archivedAt: null, status: "USED", startDate: { lte: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
+  });
+  for (const r of rows) {
+    const s = toDateOnly(r.startDate);
+    const e = toDateOnly(r.endDate);
+    const days = countLeaveDays(s, e, r.unit, await getDayOffChecker(tx, companyId, s, e));
+    if (days !== r.days) await tx.leaveUsage.update({ where: { id: r.id }, data: { days } });
+  }
 }
 
 /** 홈 대시보드: 오늘 기준 연차 지급 · 사용 · 잔여. 회사가 없으면(개인 계정) null */

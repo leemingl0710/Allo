@@ -53,7 +53,13 @@ export const LEAVE_KIND_LABEL: Record<LeaveGrantKind, string> = {
 
 const DAY = 86_400_000;
 const toTime = (d: string) => Date.parse(`${d}T00:00:00Z`);
-const fromParts = (y: number, m: number, d: number) => new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10);
+/** Date.UTC는 0~99년을 1900년대로 바꾸므로 연도를 따로 넣는다 */
+const utcDate = (y: number, m: number, d: number) => {
+  const t = new Date(0);
+  t.setUTCFullYear(y, m - 1, d);
+  return t;
+};
+const fromParts = (y: number, m: number, d: number) => utcDate(y, m, d).toISOString().slice(0, 10);
 
 /** n개월 뒤 (말일 보정: 1/31 + 1개월 = 2/28) */
 export function addMonths(date: string, n: number) {
@@ -61,7 +67,7 @@ export function addMonths(date: string, n: number) {
   const total = y * 12 + (m - 1) + n;
   const ty = Math.floor(total / 12);
   const tm = (total % 12) + 1;
-  const last = new Date(Date.UTC(ty, tm, 0)).getUTCDate();
+  const last = utcDate(ty, tm + 1, 0).getUTCDate();
   return fromParts(ty, tm, Math.min(d, last));
 }
 export const addYears = (date: string, n: number) => addMonths(date, n * 12);
@@ -310,7 +316,7 @@ export const canCancelLeave = (u: { startDate: string; status: LeaveUsageStatus 
 const WD = ["일", "월", "화", "수", "목", "금", "토"];
 const dateParts = (d: string) => {
   const [y, m, day] = d.split("-").map(Number);
-  return { y, m, day, wd: WD[new Date(Date.UTC(y, m - 1, day)).getUTCDay()] };
+  return { y, m, day, wd: WD[utcDate(y, m, day).getUTCDay()] };
 };
 
 /** "1월 13일(수) – 15일(금)". 달이 다르면 뒤에도 월을 붙인다 */

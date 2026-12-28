@@ -6,11 +6,11 @@ import { z } from "zod";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { ForbiddenError, requireCompanyAdmin, requireSameCompanyMember } from "@/lib/authz";
-import { fromDateOnly } from "@/lib/dates";
+import { fromDateOnly, toDateOnly } from "@/lib/dates";
 import { demoteBlock, isInviteCode, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
 import { companyDaySchema, companyNameSchema, dateOnlySchema, leavePolicySchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
-import { archiveMembership, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
+import { archiveMembership, recountLeaveDays, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
 import type { Prisma } from "@prisma/client";
 
 const id = z.string().min(1);
@@ -149,9 +149,17 @@ export async function createCompanyDay(input: unknown) {
     const user = await requireUser();
     const companyId = await requireCompanyAdmin(user.id);
     const d = companyDaySchema.parse(input);
-    const row = await db.companyDay.create({
-      data: { ...d, companyId, startDate: fromDateOnly(d.startDate), endDate: fromDateOnly(d.endDate), createdById: user.id },
-    });
+    // 휴무일이 생기면 그 기간에 이미 등록한 연차의 차감 일수가 줄어든다
+    const row = await db.$transaction(
+      async (tx) => {
+        const created = await tx.companyDay.create({
+          data: { ...d, companyId, startDate: fromDateOnly(d.startDate), endDate: fromDateOnly(d.endDate), createdById: user.id },
+        });
+        if (created.kind === "CLOSED") await recountLeaveDays(tx, companyId, d.startDate, d.endDate);
+        return created;
+      },
+      { isolationLevel: "Serializable" },
+    );
     revalidatePath("/", "layout");
     return { id: row.id };
   });
@@ -162,8 +170,16 @@ export async function deleteCompanyDay(dayId: string) {
     const user = await requireUser();
     const companyId = await requireCompanyAdmin(user.id);
     // 다른 회사의 공유일 id를 넘겨도 지워지지 않게 회사로 함께 거른다
-    const { count } = await db.companyDay.deleteMany({ where: { id: id.parse(dayId), companyId } });
-    if (count === 0) throw new ForbiddenError("이 회사의 공유일이 아니거나 이미 삭제되었습니다.");
+    // 휴무일이 없어지면 그 기간에 이미 등록한 연차의 차감 일수가 늘어난다
+    await db.$transaction(
+      async (tx) => {
+        const day = await tx.companyDay.findFirst({ where: { id: id.parse(dayId), companyId } });
+        const { count } = day ? await tx.companyDay.deleteMany({ where: { id: day.id, companyId } }) : { count: 0 };
+        if (!day || count === 0) throw new ForbiddenError("이 회사의 공유일이 아니거나 이미 삭제되었습니다.");
+        if (day.kind === "CLOSED") await recountLeaveDays(tx, companyId, toDateOnly(day.startDate), toDateOnly(day.endDate));
+      },
+      { isolationLevel: "Serializable" },
+    );
     revalidatePath("/", "layout");
   });
 }

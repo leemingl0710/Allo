@@ -18,6 +18,8 @@ describe("날짜 계산", () => {
     expect(addMonths("2026-01-31", 1)).toBe("2026-02-28");
     expect(addMonths("2024-01-31", 1)).toBe("2024-02-29");
     expect(addMonths("2026-11-15", 3)).toBe("2027-02-15");
+    // 0~99년도 1900년대로 바뀌지 않는다
+    expect(addMonths("0026-03-01", 12)).toBe("0027-03-01");
   });
   it("만 근속 연수", () => {
     expect(serviceYears("2020-03-01", "2026-02-28")).toBe(5);
