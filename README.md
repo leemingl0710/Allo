@@ -90,6 +90,8 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
    ```
 3. `npx prisma migrate deploy`를 실행합니다 (`pg_trgm` 확장도 마이그레이션이 만듭니다). 필요하면 `npm run db:seed`도 실행합니다.
 
+> **Vercel 운영 배포:** 운영(production) 빌드는 `vercel-build` 스크립트로 `prisma migrate deploy`를 먼저 돌린 뒤 빌드합니다. 새 마이그레이션은 main에 머지되면 운영 DB에 자동으로 적용되고, 미리보기 배포는 DB를 건드리지 않습니다.
+
 나중에 개인 서버로 옮길 때는 `pg_dump`로 덤프를 떠서 복원하고 연결 문자열만 바꾸면 됩니다.
 
 > **Supabase에서 스키마를 바꿀 때 주의:** Supabase에 기본으로 설치된 확장 기능(`pgcrypto` 등) 때문에 `prisma migrate dev`가 **DB 초기화(reset)를 제안합니다. 데이터가 모두 지워지니 동의하지 마세요.** 대신 변경분 SQL을 만들어 적용합니다.
