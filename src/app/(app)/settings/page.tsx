@@ -1,6 +1,6 @@
 import { requireUser } from "@/auth";
 import { getCompanyAdminData, getOwnedSharedProjects } from "@/server/queries";
-import { getLeavePolicy } from "@/server/leave";
+import { getLeavePolicy, policyOwnerOf } from "@/server/leave";
 import { db } from "@/lib/db";
 import { appToday, formatDateOnly, toDateOnly } from "@/lib/dates";
 import { describePolicy } from "@/lib/leave";
@@ -11,6 +11,7 @@ import {
   LeaveCompanyButton,
   LeavePolicyForm,
   MemberLeaveTable,
+  MyHireDateForm,
 } from "@/components/settings/company-forms";
 import { Card } from "@/components/ui";
 import { PasswordForm, ProfileForm, WithdrawForm } from "@/components/settings/settings-forms";
@@ -28,7 +29,8 @@ export default async function SettingsPage() {
       where: { id: user.id },
       select: { hireDate: true, company: { select: { name: true, inviteCode: true, _count: { select: { members: true } } } } },
     }),
-    companyId ? getLeavePolicy(companyId) : null,
+    // 회사 구성원이면 회사 기준, 개인 계정이면 본인 기준
+    getLeavePolicy(policyOwnerOf(user.id, companyId)),
     // 회사 관리 영역은 그 회사의 관리자에게만
     companyId && user.isCompanyAdmin ? getCompanyAdminData(companyId, today) : null,
   ]);
@@ -53,9 +55,9 @@ export default async function SettingsPage() {
       </Card>
       <Card className="p-5">
         <h2 className="mb-3 text-sm font-semibold">회사</h2>
-        {!company || !policy ? (
+        {!company ? (
           <p className="text-sm text-slate-500">
-            개인 계정입니다. 회사 관리자에게 받은 초대 링크를 열면 그 회사에 합류해 연차·회사 공유일을 쓸 수 있습니다.
+            개인 계정입니다. 연차는 아래 &lsquo;내 연차&rsquo;에서 직접 관리합니다. 회사 관리자에게 받은 초대 링크를 열면 그 회사에 합류해 회사 공유일을 함께 보고, 지금까지의 연차를 이어갈지 새로 시작할지 고를 수 있습니다.
           </p>
         ) : (
           <div className="space-y-3">
@@ -74,7 +76,22 @@ export default async function SettingsPage() {
         )}
       </Card>
 
-      {admin && company && policy && (
+      {!company && (
+        <Card className="p-5">
+          <h2 id="personal-leave" className="mb-1 scroll-mt-20 text-sm font-semibold">
+            내 연차
+          </h2>
+          <p className="mb-3 text-xs text-slate-400">
+            입사일을 입력하면 연차 기준에 따라 연차가 지급됩니다. 기준을 바꾸면 아직 유효한 연차가 다시 계산되고, 이미 소멸한 연차는 바뀌지 않습니다.
+          </p>
+          <div className="space-y-4">
+            <MyHireDateForm hireDate={me.hireDate ? toDateOnly(me.hireDate) : null} />
+            <LeavePolicyForm policy={policy} personal />
+          </div>
+        </Card>
+      )}
+
+      {admin && company && (
         <section aria-labelledby="company-admin" className="space-y-4">
           <h2 id="company-admin" className="pt-2 text-base font-bold">
             회사 관리

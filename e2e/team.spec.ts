@@ -58,10 +58,10 @@ test("개인정보 수정 · 회원 탈퇴", async ({ page }) => {
   await signup(page, `탈퇴${id}`, `w${id}@e2e.test`);
   await go(page, "/settings");
   await page.getByLabel("이름").fill(`새이름${id}`);
-  await page.getByRole("button", { name: "저장" }).click();
+  await page.getByRole("button", { name: "저장", exact: true }).first().click();
   await expect(page.getByText("개인정보를 수정했습니다.")).toBeVisible();
   await page.reload();
-  await expect(page.getByText(`새이름${id}`).first()).toBeVisible();
+  await expect(page.getByLabel("이름")).toHaveValue(`새이름${id}`);
 
   await page.getByLabel("현재 비밀번호").fill("password123!");
   await page.getByLabel("새 비밀번호 (8자 이상)").fill("newpassword1");

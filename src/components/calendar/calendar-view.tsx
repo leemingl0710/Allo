@@ -34,13 +34,13 @@ const STORAGE = "allo:calendar-filters";
 export function CalendarView({
   projects,
   canCreate = true,
-  leave = false,
+  company = false,
   focusProjectId,
 }: {
   projects: ProjectOption[];
   canCreate?: boolean;
-  /** 회사 구성원만 연차를 쓴다 (개인 계정은 공휴일만 보인다) */
-  leave?: boolean;
+  /** 회사 구성원이면 회사 공유일도 함께 보인다 (연차는 개인 계정도 쓴다) */
+  company?: boolean;
   /** 주소의 ?project= 값. 처음 열 때 이 프로젝트만 보여 준다. 이때 바꾼 필터는 저장된 필터를 바꾸지 않는다(색상 기준 제외). */
   focusProjectId?: string;
 }) {
@@ -54,7 +54,7 @@ export function CalendarView({
   const [leaveDetail, setLeaveDetail] = useState<LeaveDetail | null>(null);
   /** 팝오버의 '일정으로': 고른 기간 그대로 일정 등록 창을 연다 */
   const openEventRef = useRef<(() => void) | null>(null);
-  const leaveEnabled = canCreate && leave;
+  const leaveEnabled = canCreate;
 
   // 작은 화면 여부 (640px 미만)
   useEffect(() => {
@@ -280,7 +280,7 @@ export function CalendarView({
           </label>
           <label className="flex items-center gap-1">
             <input type="checkbox" className="accent-brand-600" checked={filters.holidays} onChange={(e) => update({ holidays: e.target.checked })} />
-            {leave ? "공휴일·회사 공유일" : "공휴일"}
+            {company ? "공휴일·회사 공유일" : "공휴일"}
           </label>
           <select
             value={filters.colorBy}
