@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { go, readCode, requestCode, signup, uid } from "./helpers";
+import { go, readCode, requestCode, signup, signupField, uid } from "./helpers";
 
 test("가입 이메일 인증: 틀린 번호 · 중복 이메일 · 인증 전 가입 불가", async ({ page }) => {
   const id = uid();
   const email = `v${id}@e2e.test`;
   await go(page, "/signup");
-  await page.getByLabel("아이디", { exact: true }).fill(`user_${id}`);
+  await signupField(page, "아이디").fill(`user_${id}`);
   await page.getByRole("button", { name: "중복 확인" }).click();
   await expect(page.getByText("사용할 수 있는 아이디입니다.")).toBeVisible();
-  await page.getByLabel("비밀번호", { exact: true }).fill("password123!");
+  await signupField(page, "비밀번호").fill("password123!");
   await page.getByLabel("비밀번호 확인").fill("password123!");
   await page.getByLabel("이름").fill(`인증${id}`);
 
@@ -20,14 +20,14 @@ test("가입 이메일 인증: 틀린 번호 · 중복 이메일 · 인증 전 �
   const wrong = real === "000000" ? "111111" : "000000";
 
   // 틀린 번호
-  await page.getByLabel("인증번호", { exact: true }).fill(wrong);
+  await signupField(page, "인증번호").fill(wrong);
   await page.getByRole("button", { name: "확인", exact: true }).click();
   await expect(page.getByText(/인증번호가 올바르지 않습니다. \(남은 시도 4회\)/)).toBeVisible();
   // 재발송 쿨다운
   await expect(page.getByRole("button", { name: /다시 받기 \(\d+초\)/ })).toBeDisabled();
 
   // 맞는 번호 → 가입
-  await page.getByLabel("인증번호", { exact: true }).fill(real);
+  await signupField(page, "인증번호").fill(real);
   await page.getByRole("button", { name: "확인", exact: true }).click();
   await expect(page.getByText("이메일 인증이 완료되었습니다.")).toBeVisible();
   await page.getByRole("button", { name: "가입완료" }).click();
@@ -37,7 +37,7 @@ test("가입 이메일 인증: 틀린 번호 · 중복 이메일 · 인증 전 �
   // 같은 아이디는 중복 확인에서 걸린다
   const other = await (await page.context().browser()!.newContext()).newPage();
   await go(other, "/signup");
-  await other.getByLabel("아이디", { exact: true }).fill(`user_${id}`);
+  await signupField(other, "아이디").fill(`user_${id}`);
   await other.getByRole("button", { name: "중복 확인" }).click();
   await expect(other.getByText("이미 사용 중인 아이디입니다.")).toBeVisible();
 

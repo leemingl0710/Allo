@@ -26,8 +26,15 @@ export const usernameSchema = z
 export const emailSchema = z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다.");
 export const codeSchema = z.string().trim().regex(/^\d{6}$/, "인증번호 6자리를 입력하세요.");
 
+export const companyNameSchema = z.string().trim().min(1, "회사 이름을 입력하세요.").max(80, "회사 이름은 80자까지 입력할 수 있습니다.");
+
 export const signupSchema = z
   .object({
+    /** 개인: 회사 없이 / 회사: 새 회사를 만들고 관리자가 된다 */
+    accountType: z.enum(["PERSONAL", "COMPANY"]).default("PERSONAL"),
+    companyName: z.string().trim().max(80).optional().default(""),
+    /** 초대 링크로 가입하면 그 회사 구성원이 된다 (개인으로 가입) */
+    invite: z.string().trim().optional().default(""),
     username: usernameSchema,
     password: signupPasswordSchema,
     passwordConfirm: z.string(),
@@ -38,7 +45,9 @@ export const signupSchema = z
   .refine((v) => v.password === v.passwordConfirm, {
     message: "비밀번호가 일치하지 않습니다.",
     path: ["passwordConfirm"],
-  });
+  })
+  .refine((v) => v.accountType !== "COMPANY" || v.companyName.length > 0, { message: "회사 이름을 입력하세요.", path: ["companyName"] })
+  .refine((v) => !(v.accountType === "COMPANY" && v.invite), { message: "초대 링크로 가입할 때는 새 회사를 만들 수 없습니다.", path: ["accountType"] });
 
 export const profileSchema = z.object({
   name: z.string().trim().min(1, "이름을 입력하세요.").max(50),
@@ -133,3 +142,53 @@ export const inviteSchema = z.object({
   email: z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다."),
   role: z.enum(["ADMIN", "EDITOR", "VIEWER"]).default("EDITOR"),
 });
+
+/** "YYYY-MM-DD" 날짜 (앱 시간대 기준 날짜) */
+export const dateOnlySchema = z
+  .string()
+  .trim()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "날짜 형식이 올바르지 않습니다.")
+  .refine((v) => !isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), "날짜 형식이 올바르지 않습니다.")
+  // 연도를 두 자리로 잘못 치면(0026년) 연차 지급 계산이 수천 년치를 만든다
+  .refine((v) => {
+    const y = Number(v.slice(0, 4));
+    return y >= 1900 && y <= 2100;
+  }, "연도는 1900~2100년 사이로 입력하세요.");
+
+const days = (label: string, min: number, max: number) =>
+  z.coerce
+    .number({ message: `${label}을(를) 숫자로 입력하세요.` })
+    .int(`${label}은(는) 정수로 입력하세요.`)
+    .min(min, `${label}은(는) ${min} 이상이어야 합니다.`)
+    .max(max, `${label}은(는) ${max} 이하여야 합니다.`);
+
+export const leavePolicySchema = z
+  .object({
+    basis: z.enum(["HIRE_DATE", "FISCAL_YEAR"]),
+    fiscalYearStartMonth: days("회계연도 시작 월", 1, 12),
+    baseDays: days("기본 일수", 1, 30),
+    incrementEveryYears: days("가산 주기", 0, 10),
+    incrementDays: days("가산 일수", 0, 5),
+    maxDays: days("최대 일수", 1, 50),
+    firstYearMonthly: z.boolean(),
+  })
+  .refine((p) => p.maxDays >= p.baseDays, { message: "최대 일수는 기본 일수보다 작을 수 없습니다.", path: ["maxDays"] });
+
+export const companyDaySchema = z
+  .object({
+    title: z.string().trim().min(1, "이름을 입력하세요.").max(100),
+    kind: z.enum(["CLOSED", "EVENT"]).default("CLOSED"),
+    startDate: dateOnlySchema,
+    endDate: dateOnlySchema,
+    description: z.string().trim().max(1000).default(""),
+  })
+  .refine((d) => d.endDate >= d.startDate, { message: "종료일이 시작일보다 빠를 수 없습니다.", path: ["endDate"] })
+  .refine((d) => Date.parse(d.endDate) - Date.parse(d.startDate) <= 366 * 86_400_000, { message: "기간은 1년을 넘을 수 없습니다.", path: ["endDate"] });
+
+export const leaveRequestSchema = z
+  .object({
+    startDate: dateOnlySchema,
+    endDate: dateOnlySchema,
+    unit: z.enum(["FULL", "AM_HALF", "PM_HALF"]).default("FULL"),
+  })
+  .refine((d) => Date.parse(d.endDate) - Date.parse(d.startDate) <= 92 * 86_400_000, { message: "연차는 한 번에 석 달까지 등록할 수 있습니다.", path: ["endDate"] });

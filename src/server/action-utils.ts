@@ -1,4 +1,5 @@
 import "server-only";
+import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import { ForbiddenError } from "@/lib/authz";
 import { VerificationError } from "@/lib/verification";
@@ -16,6 +17,9 @@ export async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
     if (e instanceof ZodError) return { ok: false, error: e.issues[0]?.message ?? "입력값을 확인하세요." };
     if (e instanceof ForbiddenError || e instanceof UserError || e instanceof VerificationError)
       return { ok: false, error: e.message };
+    // Serializable 트랜잭션이 동시 요청과 부딪힌 경우 (관리자 지정 · 회사 나가기 · 탈퇴 등)
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034")
+      return { ok: false, error: "다른 요청과 동시에 처리되어 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요." };
     // next/navigation redirect 등은 다시 던진다
     if (e && typeof e === "object" && "digest" in e) throw e;
     console.error(e);

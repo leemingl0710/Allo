@@ -49,7 +49,10 @@ function Msg({ tone, children }: { tone: "ok" | "err" | "info"; children: React.
   );
 }
 
-export function SignupFlow() {
+/** invite: 초대 링크로 들어온 경우 그 회사 (개인으로 가입하면서 합류) */
+export function SignupFlow({ invite }: { invite?: { code: string; companyName: string } }) {
+  const [accountType, setAccountType] = useState<"PERSONAL" | "COMPANY">("PERSONAL");
+  const [companyName, setCompanyName] = useState("");
 
   const [username, setUsername] = useState("");
   const [idStatus, setIdStatus] = useState<{ ok: boolean; text: string; value?: string } | null>(null);
@@ -161,7 +164,9 @@ export function SignupFlow() {
           ? "비밀번호가 일치하지 않습니다."
           : !verified
             ? "이메일 인증을 완료해 주세요."
-            : null;
+            : !invite && accountType === "COMPANY" && !companyName.trim()
+              ? "회사 이름을 입력하세요."
+              : null;
     if (err) return setFormError(err);
     const data = new FormData(e.currentTarget);
     startTransition(() => finish(data));
@@ -190,6 +195,61 @@ export function SignupFlow() {
           <h1 className="text-2xl font-bold">회원가입</h1>
           <p className="mt-1.5 text-[13px] text-[#4A535C]">회원이 되어 다양한 혜택을 경험해 보세요!</p>
         </div>
+
+        {invite ? (
+          <div className="rounded border border-brand-100 bg-brand-50 px-3 py-2.5 text-[13px] text-brand-700">
+            가입하면 <strong>{invite.companyName}</strong>에 구성원으로 합류합니다.
+            <input type="hidden" name="invite" value={invite.code} />
+            <input type="hidden" name="accountType" value="PERSONAL" />
+          </div>
+        ) : (
+          <fieldset className="space-y-1.5">
+            <legend className="text-[13px] font-bold text-[#1F2328]">가입 유형</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  ["PERSONAL", "개인", "혼자 쓰거나 나중에 초대로 회사에 합류"],
+                  ["COMPANY", "회사", "새 회사를 만들고 관리자가 됩니다"],
+                ] as const
+              ).map(([value, label, hint]) => (
+                <label
+                  key={value}
+                  className={clsx(
+                    "flex cursor-pointer flex-col rounded border px-3 py-2 text-[13px] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-200",
+                    accountType === value ? "border-brand-600 bg-brand-50" : "border-[#D5DBE1] hover:bg-slate-50",
+                  )}
+                >
+                  <span className="flex items-center gap-2 font-bold">
+                    <input
+                      type="radio"
+                      name="accountType"
+                      value={value}
+                      checked={accountType === value}
+                      onChange={() => setAccountType(value)}
+                      className="accent-brand-600"
+                    />
+                    {label}
+                  </span>
+                  <span className="mt-0.5 text-xs text-[#4A535C]">{hint}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+        {!invite && accountType === "COMPANY" && (
+          <Row label="회사 이름" htmlFor="su-company">
+            <Input
+              id="su-company"
+              name="companyName"
+              value={companyName}
+              onChange={(e) => setCompanyName(e.target.value)}
+              placeholder="예: 알로 주식회사"
+              maxLength={80}
+              required
+              className={inputCls}
+            />
+          </Row>
+        )}
 
         <Row label="아이디" htmlFor="su-id">
           <div className="flex gap-2">

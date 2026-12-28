@@ -53,3 +53,11 @@ export function formatRange(e: { start: Date | string; end: Date | string; allDa
   if (e.allDay) return sameDay ? `${formatDate(s)} 종일` : `${formatDate(s)} ~ ${formatDate(en)}`;
   return sameDay ? `${formatDate(s)} ${formatTime(s)}–${formatTime(en)}` : `${formatDateTime(s)} ~ ${formatDateTime(en)}`;
 }
+
+/** @db.Date 컬럼 값 <-> "YYYY-MM-DD" (DATE는 UTC 0시로 오간다) */
+export const toDateOnly = (d: Date) => d.toISOString().slice(0, 10);
+export const fromDateOnly = (s: string) => new Date(`${s}T00:00:00Z`);
+/** 앱 시간대 기준 오늘 "YYYY-MM-DD" */
+export const appToday = (now = new Date()) => toLocalInput(now, true);
+/** "YYYY-MM-DD" 표기 (예: 2027년 3월 1일 (월)) */
+export const formatDateOnly = (s: string) => formatFullDate(`${s}T00:00:00+09:00`);

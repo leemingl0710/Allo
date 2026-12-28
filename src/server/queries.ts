@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "@/lib/db";
 import { accessibleProjectIds, getRole } from "@/lib/authz";
 import { expandEvents } from "@/lib/recurrence";
-import { addDays, startOfAppDay } from "@/lib/dates";
+import { addDays, fromDateOnly, startOfAppDay, toDateOnly } from "@/lib/dates";
 import type { EventStatus, MemoKind, Prisma } from "@prisma/client";
 
 export async function getSidebarProjects(userId: string) {
@@ -258,4 +258,27 @@ export async function getOwnedSharedProjects(userId: string) {
       },
     },
   });
+}
+
+/** [start, end) 날짜 범위와 겹치는 그 회사의 공유일 ("YYYY-MM-DD") */
+export async function getCompanyDaysBetween(companyId: string, start: string, end: string) {
+  const rows = await db.companyDay.findMany({
+    where: { companyId, startDate: { lt: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
+    orderBy: [{ startDate: "asc" }, { createdAt: "asc" }],
+  });
+  return rows.map((r) => ({ ...r, startDate: toDateOnly(r.startDate), endDate: toDateOnly(r.endDate) }));
+}
+
+/** 설정 화면의 회사 관리 영역: 그 회사의 구성원 · 공유일 · 초대 (관리자만) */
+export async function getCompanyAdminData(companyId: string, today: string) {
+  const [members, days] = await Promise.all([
+    db.user.findMany({
+      where: { companyId },
+      select: { id: true, name: true, email: true, hireDate: true, isCompanyAdmin: true },
+      orderBy: [{ name: "asc" }, { createdAt: "asc" }],
+    }),
+    // 지난 공유일은 최근 90일 것만 보여 준다
+    getCompanyDaysBetween(companyId, toDateOnly(addDays(fromDateOnly(today), -90)), "9999-12-31"),
+  ]);
+  return { members: members.map((m) => ({ ...m, hireDate: m.hireDate ? toDateOnly(m.hireDate) : null })), days };
 }

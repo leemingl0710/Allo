@@ -4,13 +4,13 @@ import { CalendarView } from "@/components/calendar/calendar-view";
 
 export const metadata = { title: "달력 · Allo" };
 
-export default async function CalendarPage() {
-  const user = await requireUser();
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ project?: string }> }) {
+  const [user, sp] = await Promise.all([requireUser(), searchParams]);
   const projects = await getSidebarProjects(user.id);
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold">달력</h1>
-      <CalendarView projects={projects} />
+      <CalendarView projects={projects} focusProjectId={sp.project} leave={!!user.companyId} />
     </div>
   );
 }
