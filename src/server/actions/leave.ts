@@ -7,25 +7,20 @@ import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { ForbiddenError } from "@/lib/authz";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
-import { canCancelLeave, planLeaveUsage, type LeaveRequest, type LeaveUnit } from "@/lib/leave";
+import { canCancelLeave, planLeaveUsage, type LeaveRequest } from "@/lib/leave";
+import type { LeaveLedger } from "@/lib/leave-preview";
 import { leaveRequestSchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
 import { getDayOffChecker, loadLeaveBalance, recountLeaveDays, syncLeaveGrants } from "../leave";
 
 type Client = Prisma.TransactionClient | typeof db;
 
-/** 등록 판단에 쓰는 지급 · 사용 내역과 그 기간의 쉬는 날 */
-async function loadPlanContext(client: Client, userId: string, companyId: string | null, req: LeaveRequest, today: string) {
-  const [balance, isDayOff] = await Promise.all([
+/** 내 연차 기준으로 등록 가능 여부 · 차감 일수 · 등록 후 잔여 (달력 미리보기 previewLeaveUnits와 같은 계산) */
+async function plan(client: Client, userId: string, companyId: string | null, req: LeaveRequest, today: string) {
+  const [{ grants, usages, summary }, isDayOff] = await Promise.all([
     loadLeaveBalance(client, userId, companyId, today),
     getDayOffChecker(client, companyId, req.startDate, req.endDate),
   ]);
-  return { ...balance, isDayOff };
-}
-
-/** 내 연차 기준으로 등록 가능 여부 · 차감 일수 · 등록 후 잔여 */
-function planWith(ctx: Awaited<ReturnType<typeof loadPlanContext>>, req: LeaveRequest, today: string) {
-  const { grants, usages, summary, isDayOff } = ctx;
   return planLeaveUsage(req, {
     balance: summary,
     existing: usages.filter((u) => u.endDate >= req.startDate && u.startDate <= req.endDate),
@@ -35,41 +30,36 @@ function planWith(ctx: Awaited<ReturnType<typeof loadPlanContext>>, req: LeaveRe
   });
 }
 
-async function plan(client: Client, userId: string, companyId: string | null, req: LeaveRequest, today: string) {
-  return planWith(await loadPlanContext(client, userId, companyId, req, today), req, today);
-}
-
-const UNITS: LeaveUnit[] = ["FULL", "AM_HALF", "PM_HALF"];
-
 /**
- * 달력 팝오버 미리보기: 저장하지 않는다.
- * 단위를 바꿀 때 다시 묻지 않도록 종일 · 오전 반차 · 오후 반차를 한 번에 계산한다.
+ * 달력 연차 미리보기용 내역: 지급 · 사용 내역과 오늘 이후 회사 휴무일.
+ * 달력이 받아 두고 날짜를 고를 때마다 바로 계산한다 (previewLeaveUnits). 저장하지 않는다.
  * 지급 맞추기와 내역 읽기를 함께 하고, 맞추기가 지급 내역을 바꿨을 때만 다시 읽는다.
  */
-export async function previewLeave(input: unknown) {
-  return run(async () => {
+export async function getLeaveLedger() {
+  return run(async (): Promise<LeaveLedger> => {
     const user = await requireUser();
     const companyId = user.companyId;
-    const req = leaveRequestSchema.parse(input);
     const today = appToday();
-    const [synced, loaded] = await Promise.all([
+    const closedDays = companyId
+      ? db.companyDay.findMany({
+          where: { companyId, kind: "CLOSED", endDate: { gte: fromDateOnly(today) } },
+          select: { startDate: true, endDate: true },
+        })
+      : Promise.resolve([]);
+    const [synced, loaded, closed] = await Promise.all([
       syncLeaveGrants(user.id, { today }),
-      loadPlanContext(db, user.id, companyId, req, today),
+      loadLeaveBalance(db, user.id, companyId, today),
+      closedDays,
     ]);
-    const ctx = synced ? await loadPlanContext(db, user.id, companyId, req, today) : loaded;
-    const remaining = ctx.summary.remaining;
-    const previews = {} as Record<LeaveUnit, LeavePreview>;
-    for (const unit of UNITS) {
-      const result = planWith(ctx, { ...req, unit }, today);
-      previews[unit] = result.ok
-        ? { ok: true, days: result.days, remaining, after: result.after }
-        : { ok: false, days: result.days, remaining, error: result.error };
-    }
-    return previews;
+    const { grants, usages } = synced ? await loadLeaveBalance(db, user.id, companyId, today) : loaded;
+    return {
+      today,
+      grants: grants.map((g) => ({ grantedOn: g.grantedOn, expiresOn: g.expiresOn, days: g.days })),
+      usages: usages.map((u) => ({ startDate: u.startDate, endDate: u.endDate, unit: u.unit, status: u.status, days: u.days })),
+      closed: closed.map((c) => ({ start: toDateOnly(c.startDate), end: toDateOnly(c.endDate) })),
+    };
   });
 }
-
-export type LeavePreview = { ok: true; days: number; remaining: number; after: number } | { ok: false; days: number; remaining: number; error: string };
 
 /** 본인 연차 등록 (승인 없이 바로 차감) */
 export async function registerLeave(input: unknown) {

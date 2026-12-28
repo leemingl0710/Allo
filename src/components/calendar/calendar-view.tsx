@@ -11,6 +11,8 @@ import { ChevronDown, Plus, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchCalendarEvents, fetchCalendarHolidays, fetchMyLeaves, type CalendarHoliday, type CalendarItem, type CalendarLeave } from "@/server/actions/reads";
 import { moveEvent } from "@/server/actions/events";
+import { getLeaveLedger } from "@/server/actions/leave";
+import type { LeaveLedger } from "@/lib/leave-preview";
 import { Button, ColorDot } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
 import { STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
@@ -55,6 +57,21 @@ export function CalendarView({
   /** 팝오버의 '일정으로': 고른 기간 그대로 일정 등록 창을 연다 */
   const openEventRef = useRef<(() => void) | null>(null);
   const leaveEnabled = canCreate;
+  // 연차 미리보기용 지급 · 사용 내역: 미리 받아 두면 날짜를 고르자마자 차감 일수와 잔여를 보여 줄 수 있다
+  const [ledger, setLedger] = useState<LeaveLedger | string | null>(null);
+  const loadLedger = useCallback(async () => {
+    const res = await getLeaveLedger();
+    if (res.ok && res.data) setLedger(res.data);
+    else setLedger((prev) => (prev && typeof prev !== "string" ? prev : res.ok ? "연차 내역을 불러오지 못했습니다." : res.error));
+  }, []);
+  useEffect(() => {
+    if (!leaveEnabled) return;
+    loadLedger();
+    // 다른 탭·기기에서 연차를 바꿨을 수 있으니 이 탭으로 돌아오면 다시 받는다
+    const onVisible = () => document.visibilityState === "visible" && loadLedger();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [leaveEnabled, loadLedger]);
 
   // 작은 화면 여부 (640px 미만)
   useEffect(() => {
@@ -379,6 +396,7 @@ export function CalendarView({
         <LeaveSelectPopover
           key={`${leaveSel.start}:${leaveSel.end}`}
           sel={leaveSel}
+          ledger={ledger}
           onClose={closeLeaveSel}
           onSchedule={() => {
             const open = openEventRef.current;
@@ -388,7 +406,9 @@ export function CalendarView({
           onRegistered={() => {
             closeLeaveSel();
             refetch();
+            loadLedger();
           }}
+          onRejected={loadLedger}
         />
       )}
       <LeaveDetailDialog
@@ -397,6 +417,7 @@ export function CalendarView({
         onCanceled={() => {
           setLeaveDetail(null);
           refetch();
+          loadLedger();
         }}
       />
       <EventDialog
