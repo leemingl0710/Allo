@@ -254,7 +254,14 @@ export function CompanyDaysPanel({ days }: { days: Day[] }) {
                 aria-label={`${d.title} 삭제`}
                 onClick={async () => {
                   if (!confirm(`'${d.title}' 공유일을 삭제할까요?`)) return;
-                  handleResult(await deleteCompanyDay(d.id), "공유일을 삭제했습니다.");
+                  const res = await deleteCompanyDay(d.id);
+                  if (!handleResult(res, "공유일을 삭제했습니다.") || !res.ok) return;
+                  const over = res.data?.overdrawn ?? [];
+                  if (over.length)
+                    toast(
+                      `휴무일이 없어져 연차 차감이 늘어, 잔여를 넘은 구성원이 있습니다: ${over.map((o) => `${o.name}(${o.remaining}일)`).join(", ")}`,
+                      "error",
+                    );
                 }}
               >
                 <Trash2 size={15} />

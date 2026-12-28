@@ -102,6 +102,3 @@ ALTER TABLE "LeaveGrant" ADD CONSTRAINT "LeaveGrant_userId_fkey" FOREIGN KEY ("u
 ALTER TABLE "LeaveUsage" ADD CONSTRAINT "LeaveUsage_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 
--- 기존 설치: 가장 먼저 가입한 사용자를 회사 관리자로 지정 (관리자가 없으면 연차 기준을 바꿀 사람이 없음)
-UPDATE "User" SET "isCompanyAdmin" = true
-WHERE "id" = (SELECT "id" FROM "User" ORDER BY "createdAt" ASC, "id" ASC LIMIT 1);

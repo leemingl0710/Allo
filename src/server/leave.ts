@@ -1,10 +1,11 @@
 import "server-only";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getHolidaysBetween } from "@/lib/holidays";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import {
   canCancelLeave,
+  chargedLeaveDays,
   computeLeaveGrants,
   DEFAULT_LEAVE_POLICY,
   describePolicy,
@@ -15,39 +16,53 @@ import {
   type LeavePolicyInput,
 } from "@/lib/leave";
 
+type Client = Prisma.TransactionClient | typeof db;
+
 /** 회사의 연차 기준 (저장한 적 없으면 기본값) */
-export async function getLeavePolicy(companyId: string): Promise<LeavePolicyInput> {
-  const p = await db.leavePolicy.findUnique({ where: { companyId } });
+export async function getLeavePolicy(companyId: string, client: Client = db): Promise<LeavePolicyInput> {
+  const p = await client.leavePolicy.findUnique({ where: { companyId } });
   if (!p) return DEFAULT_LEAVE_POLICY;
   const { basis, fiscalYearStartMonth, baseDays, incrementEveryYears, incrementDays, maxDays, firstYearMonthly } = p;
   return { basis, fiscalYearStartMonth, baseDays, incrementEveryYears, incrementDays, maxDays, firstYearMonthly };
 }
 
+const isConflict = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034";
+
 /**
  * 연차 기준과 입사일에 맞춰 지금 회사의 지급 내역(LeaveGrant)을 맞춘다. 규칙은 planGrantSync.
  * 회사가 없으면(개인 계정) 아무것도 하지 않는다. 예전 회사의 지급 내역은 건드리지 않는다.
+ * 입사일 · 기준 읽기부터 쓰기까지 한 Serializable 트랜잭션이라, 동시에 바뀐 입사일로 계산한 옛 지급분이 섞이지 않는다.
+ * 충돌하면 몇 번 다시 시도하고, 그래도 겹치면 P2034를 던진다 (액션에서는 run()이 안내 문구로 바꾼다).
  */
-export async function syncLeaveGrants(userId: string, opts: { rebuild?: boolean; policy?: LeavePolicyInput; today?: string } = {}) {
+export async function syncLeaveGrants(userId: string, opts: { rebuild?: boolean; today?: string } = {}) {
   const today = opts.today ?? appToday();
-  const user = await db.user.findUnique({ where: { id: userId }, select: { hireDate: true, companyId: true } });
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await db.$transaction((tx) => syncLeaveGrantsIn(tx, userId, today, opts.rebuild), {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+      });
+    } catch (e) {
+      if (!isConflict(e) || attempt >= 3) throw e;
+    }
+  }
+}
+
+async function syncLeaveGrantsIn(tx: Prisma.TransactionClient, userId: string, today: string, rebuild?: boolean) {
+  const user = await tx.user.findUnique({ where: { id: userId }, select: { hireDate: true, companyId: true } });
   if (!user?.companyId) return;
   const companyId = user.companyId;
   const [policy, stored] = await Promise.all([
-    opts.policy ?? getLeavePolicy(companyId),
-    db.leaveGrant.findMany({ where: { userId, companyId, archivedAt: null } }),
+    getLeavePolicy(companyId, tx),
+    tx.leaveGrant.findMany({ where: { userId, companyId, archivedAt: null } }),
   ]);
   const expected = user.hireDate ? computeLeaveGrants(policy, toDateOnly(user.hireDate), today) : [];
   const existing = stored.map((e) => ({ ...e, grantedOn: toDateOnly(e.grantedOn), expiresOn: toDateOnly(e.expiresOn) }));
-  const { deletes, updates, creates } = planGrantSync(existing, expected, today, opts.rebuild);
-  if (!deletes.length && !updates.length && !creates.length) return;
-
-  await db.$transaction([
-    db.leaveGrant.deleteMany({ where: { id: { in: deletes } } }),
-    ...updates.map(({ id, grant: g }) =>
-      db.leaveGrant.update({ where: { id }, data: { days: g.days, expiresOn: fromDateOnly(g.expiresOn), note: g.note } }),
-    ),
-    // 화면 두 개가 동시에 맞추면 같은 지급분을 두 번 만들 수 있으므로 겹치는 것은 건너뛴다
-    db.leaveGrant.createMany({
+  const { deletes, updates, creates } = planGrantSync(existing, expected, today, rebuild);
+  if (deletes.length) await tx.leaveGrant.deleteMany({ where: { id: { in: deletes } } });
+  for (const { id, grant: g } of updates)
+    await tx.leaveGrant.updateMany({ where: { id }, data: { days: g.days, expiresOn: fromDateOnly(g.expiresOn), note: g.note } });
+  if (creates.length)
+    await tx.leaveGrant.createMany({
       data: creates.map((g) => ({
         userId,
         companyId,
@@ -59,17 +74,14 @@ export async function syncLeaveGrants(userId: string, opts: { rebuild?: boolean;
         autoKey: grantKey(g),
       })),
       skipDuplicates: true,
-    }),
-  ]);
+    });
 }
 
 /** 연차 기준이 바뀌었을 때 그 회사에서 입사일이 있는 구성원에게 다시 지급 */
-export async function syncAllLeaveGrants(companyId: string, policy: LeavePolicyInput) {
+export async function syncAllLeaveGrants(companyId: string) {
   const users = await db.user.findMany({ where: { companyId, hireDate: { not: null } }, select: { id: true } });
-  for (const u of users) await syncLeaveGrants(u.id, { policy });
+  for (const u of users) await syncLeaveGrants(u.id);
 }
-
-type Client = Prisma.TransactionClient | typeof db;
 
 /**
  * 회사를 떠날 때: 그 회사에서의 지급 · 사용 내역은 회사 기록으로 남기되 보관 처리한다.
@@ -81,10 +93,13 @@ export async function archiveMembership(tx: Prisma.TransactionClient, companyId:
   await tx.leaveUsage.updateMany({ where: { userId, companyId, archivedAt: null }, data: { archivedAt: new Date() } });
 }
 
-/** 오늘 유효한 지급분과 사용 내역으로 잔여를 계산한다 (트랜잭션 안에서도 쓴다) */
+/**
+ * 지급 · 사용 내역으로 잔여를 계산한다 (트랜잭션 안에서도 쓴다).
+ * 소멸한 지급분도 읽어야 지난 사용분을 그 지급분에 담고, 남은 지급분의 잔여를 맞게 셀 수 있다.
+ */
 export async function loadLeaveBalance(client: Client, userId: string, companyId: string, today: string) {
   const [grants, usages] = await Promise.all([
-    client.leaveGrant.findMany({ where: { userId, companyId, archivedAt: null, expiresOn: { gt: fromDateOnly(today) } }, orderBy: { grantedOn: "asc" } }),
+    client.leaveGrant.findMany({ where: { userId, companyId, archivedAt: null }, orderBy: { grantedOn: "asc" } }),
     client.leaveUsage.findMany({ where: { userId, companyId, archivedAt: null, status: "USED" }, orderBy: { startDate: "asc" } }),
   ]);
   const g = grants.map((x) => ({ ...x, grantedOn: toDateOnly(x.grantedOn), expiresOn: toDateOnly(x.expiresOn) }));
@@ -105,13 +120,54 @@ export async function getDayOffChecker(client: Client, companyId: string, start:
   return (d: string) => off.has(d);
 }
 
+/**
+ * 회사 휴무일을 바꾸거나 연차를 취소한 뒤: [start, end]와 겹치는 그 회사(userId를 주면 그 사람)의 사용 중인 연차의 차감 일수를 다시 센다.
+ * 차감 일수는 등록할 때 저장해 두므로, 휴무일이 생기거나 없어지면 맞춰 줘야 한다.
+ * 같은 사람의 연차 둘이 같은 날을 덮으면 그날은 먼저 등록한 연차에서만 센다 (chargedLeaveDays).
+ * 휴무일만 남아 0일이 되면 0일로 둔다 (기록은 남기고 차감만 없어짐). 일수가 바뀐 사람들의 id를 돌려준다.
+ */
+export async function recountLeaveDays(tx: Prisma.TransactionClient, companyId: string, start: string, end: string, userId?: string) {
+  const live = { companyId, archivedAt: null, status: "USED" as const, ...(userId ? { userId } : {}) };
+  const affected = await tx.leaveUsage.findMany({
+    where: { ...live, startDate: { lte: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
+    select: { id: true, userId: true, startDate: true, endDate: true },
+  });
+  if (affected.length === 0) return [];
+  const from = toDateOnly(new Date(Math.min(...affected.map((r) => r.startDate.getTime()))));
+  const to = toDateOnly(new Date(Math.max(...affected.map((r) => r.endDate.getTime()))));
+  // 다시 세는 연차와 같은 날을 덮을 수 있는 그 사람들의 다른 연차까지 읽는다
+  const rows = await tx.leaveUsage.findMany({
+    where: { ...live, userId: { in: [...new Set(affected.map((r) => r.userId))] }, startDate: { lte: fromDateOnly(to) }, endDate: { gte: fromDateOnly(from) } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  const isDayOff = await getDayOffChecker(tx, companyId, from, to);
+  const ids = new Set(affected.map((r) => r.id));
+  const changed = new Set<string>();
+  for (const userId of new Set(rows.map((r) => r.userId))) {
+    const mine = rows.filter((r) => r.userId === userId);
+    const days = chargedLeaveDays(mine.map((r) => ({ id: r.id, unit: r.unit, startDate: toDateOnly(r.startDate), endDate: toDateOnly(r.endDate) })), isDayOff);
+    for (const r of mine) {
+      const d = days.get(r.id)!;
+      if (!ids.has(r.id) || d === r.days) continue;
+      await tx.leaveUsage.update({ where: { id: r.id }, data: { days: d } });
+      changed.add(userId);
+    }
+  }
+  return [...changed];
+}
+
 /** 홈 대시보드: 오늘 기준 연차 지급 · 사용 · 잔여. 회사가 없으면(개인 계정) null */
 export async function getLeaveSummary(userId: string, today = appToday()) {
   const me = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { companyId: true } });
   if (!me.companyId) return null;
   const policy = await getLeavePolicy(me.companyId);
-  // 입사 기념일이 지나 새로 지급될 몫이 있으면 여기서 채운다
-  await syncLeaveGrants(userId, { policy, today });
+  // 입사 기념일이 지나 새로 지급될 몫이 있으면 여기서 채운다.
+  // 다른 연차 처리와 계속 겹치면 이번 화면에서는 건너뛴다 (다음에 열 때 다시 맞춘다)
+  try {
+    await syncLeaveGrants(userId, { today });
+  } catch (e) {
+    if (!isConflict(e)) throw e;
+  }
   const [user, { grants, usages, summary }] = await Promise.all([
     db.user.findUniqueOrThrow({ where: { id: userId }, select: { hireDate: true } }),
     loadLeaveBalance(db, userId, me.companyId, today),
@@ -126,7 +182,7 @@ export async function getLeaveSummary(userId: string, today = appToday()) {
     remaining: summary.remaining,
     expiresOn: summary.expiresOn,
     grants: grants
-      .filter((g) => g.grantedOn <= today)
+      .filter((g) => g.grantedOn <= today && today < g.expiresOn)
       .map((g) => ({ id: g.id, kind: g.kind, grantedOn: g.grantedOn, expiresOn: g.expiresOn, days: g.days, note: g.note })),
     usages: usages
       .filter((u) => inWindow(u.startDate))

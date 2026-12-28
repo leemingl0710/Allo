@@ -148,7 +148,12 @@ export const dateOnlySchema = z
   .string()
   .trim()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "날짜 형식이 올바르지 않습니다.")
-  .refine((v) => !isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), "날짜 형식이 올바르지 않습니다.");
+  .refine((v) => !isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v), "날짜 형식이 올바르지 않습니다.")
+  // 연도를 두 자리로 잘못 치면(0026년) 연차 지급 계산이 수천 년치를 만든다
+  .refine((v) => {
+    const y = Number(v.slice(0, 4));
+    return y >= 1900 && y <= 2100;
+  }, "연도는 1900~2100년 사이로 입력하세요.");
 
 const days = (label: string, min: number, max: number) =>
   z.coerce

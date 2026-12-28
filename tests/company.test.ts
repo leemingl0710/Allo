@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import { demoteBlock, INVITE_ALPHABET, INVITE_LENGTH, isInviteCode, isJoinPath, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
-import { signupSchema } from "@/lib/validators";
+import { dateOnlySchema, signupSchema } from "@/lib/validators";
 
 describe("초대 코드", () => {
   it("정해진 길이와 글자로 만든다", () => {
@@ -70,5 +70,14 @@ describe("가입 유형", () => {
   it("초대 링크로 가입하면서 새 회사를 만들 수는 없다", () => {
     expect(signupSchema.safeParse({ ...base, accountType: "COMPANY", companyName: "알로", invite: "abcDEF234567" }).success).toBe(false);
     expect(signupSchema.safeParse({ ...base, invite: "abcDEF234567" }).success).toBe(true);
+  });
+});
+
+describe("날짜 검증 (dateOnlySchema)", () => {
+  it("연도를 1900~2100년으로 제한한다", () => {
+    expect(dateOnlySchema.safeParse("2026-03-01").success).toBe(true);
+    expect(dateOnlySchema.safeParse("0026-03-01").success).toBe(false);
+    expect(dateOnlySchema.safeParse("2200-01-01").success).toBe(false);
+    expect(dateOnlySchema.safeParse("2026-02-30").success).toBe(false);
   });
 });
