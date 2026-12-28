@@ -81,10 +81,13 @@ export async function archiveMembership(tx: Prisma.TransactionClient, companyId:
   await tx.leaveUsage.updateMany({ where: { userId, companyId, archivedAt: null }, data: { archivedAt: new Date() } });
 }
 
-/** 오늘 유효한 지급분과 사용 내역으로 잔여를 계산한다 (트랜잭션 안에서도 쓴다) */
+/**
+ * 지급 · 사용 내역으로 잔여를 계산한다 (트랜잭션 안에서도 쓴다).
+ * 소멸한 지급분도 읽어야 지난 사용분을 그 지급분에 담고, 남은 지급분의 잔여를 맞게 셀 수 있다.
+ */
 export async function loadLeaveBalance(client: Client, userId: string, companyId: string, today: string) {
   const [grants, usages] = await Promise.all([
-    client.leaveGrant.findMany({ where: { userId, companyId, archivedAt: null, expiresOn: { gt: fromDateOnly(today) } }, orderBy: { grantedOn: "asc" } }),
+    client.leaveGrant.findMany({ where: { userId, companyId, archivedAt: null }, orderBy: { grantedOn: "asc" } }),
     client.leaveUsage.findMany({ where: { userId, companyId, archivedAt: null, status: "USED" }, orderBy: { startDate: "asc" } }),
   ]);
   const g = grants.map((x) => ({ ...x, grantedOn: toDateOnly(x.grantedOn), expiresOn: toDateOnly(x.expiresOn) }));
@@ -126,7 +129,7 @@ export async function getLeaveSummary(userId: string, today = appToday()) {
     remaining: summary.remaining,
     expiresOn: summary.expiresOn,
     grants: grants
-      .filter((g) => g.grantedOn <= today)
+      .filter((g) => g.grantedOn <= today && today < g.expiresOn)
       .map((g) => ({ id: g.id, kind: g.kind, grantedOn: g.grantedOn, expiresOn: g.expiresOn, days: g.days, note: g.note })),
     usages: usages
       .filter((u) => inWindow(u.startDate))

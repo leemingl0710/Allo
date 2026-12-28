@@ -135,21 +135,55 @@ export function nextLeaveGrant(policy: LeavePolicyInput, hireDate: string, today
 
 /** 연차 사용 내역: 본인이 바로 등록(USED), 취소하면 CANCELED로 남는다 */
 export type LeaveUsageStatus = "USED" | "CANCELED";
-export type LeaveUsageLike = { startDate: string; days: number; status: LeaveUsageStatus };
+/** endDate가 없으면 하루짜리로 본다 */
+export type LeaveUsageLike = { startDate: string; endDate?: string; days: number; status: LeaveUsageStatus };
 export type GrantLike = { grantedOn: string; expiresOn: string; days: number };
 
 /**
- * 오늘 쓸 수 있는 연차 현황.
+ * 사용 내역을 지급분에 나눠 담는다. 사용분은 기간 전체에 유효한(지급일 ≤ 시작일, 종료일 < 소멸일) 지급분에서만 쓸 수 있고,
+ * 날짜 순으로 가장 먼저 소멸하는 지급분부터 쓴다. 담지 못한 일수는 shortfalls로 돌려준다.
+ */
+export function allocateLeave(grants: GrantLike[], usages: LeaveUsageLike[]) {
+  const left = grants.map((g) => g.days);
+  const order = grants
+    .map((_, i) => i)
+    .sort((a, b) => grants[a].expiresOn.localeCompare(grants[b].expiresOn) || grants[a].grantedOn.localeCompare(grants[b].grantedOn));
+  const used = usages
+    .filter((u) => u.status === "USED")
+    .sort((a, b) => a.startDate.localeCompare(b.startDate) || (a.endDate ?? a.startDate).localeCompare(b.endDate ?? b.startDate));
+  const shortfalls: { usage: LeaveUsageLike; days: number }[] = [];
+  for (const u of used) {
+    const end = u.endDate ?? u.startDate;
+    let need = u.days;
+    for (const i of order) {
+      if (need <= 1e-9) break;
+      const g = grants[i];
+      if (g.grantedOn > u.startDate || end >= g.expiresOn || left[i] <= 1e-9) continue;
+      const take = Math.min(left[i], need);
+      left[i] -= take;
+      need -= take;
+    }
+    if (need > 1e-9) shortfalls.push({ usage: u, days: sum([need]) });
+  }
+  return { left: left.map((x) => sum([x])), shortfalls };
+}
+
+/**
+ * 오늘 쓸 수 있는 연차 현황. grants에는 소멸한 지급분도 넣어야 지난 사용분을 제 지급분에 담을 수 있다.
  * 지급 = 오늘 유효한(지급일 ≤ 오늘 < 소멸일) 지급분 합계,
- * 사용 = 그 유효 기간 안에 시작한 사용 내역(취소 제외) 합계, 잔여 = 지급 − 사용.
+ * 사용 = 그 지급분에서 쓴 일수 (+ 유효 기간 안에 시작했는데 담지 못한 일수), 잔여 = 지급 − 사용.
  */
 export function summarizeLeave(grants: GrantLike[], usages: LeaveUsageLike[], today: string) {
-  const active = grants.filter((g) => g.grantedOn <= today && today < g.expiresOn);
+  const isActive = (g: GrantLike) => g.grantedOn <= today && today < g.expiresOn;
+  const active = grants.filter(isActive);
   if (active.length === 0) return { granted: 0, used: 0, remaining: 0, windowStart: null, windowEnd: null, expiresOn: null, active };
   const windowStart = active.reduce((m, g) => (g.grantedOn < m ? g.grantedOn : m), active[0].grantedOn);
   const windowEnd = active.reduce((m, g) => (g.expiresOn > m ? g.expiresOn : m), active[0].expiresOn);
   const granted = sum(active.map((g) => g.days));
-  const used = sum(usages.filter((u) => u.status === "USED" && u.startDate >= windowStart && u.startDate < windowEnd).map((u) => u.days));
+  const { left, shortfalls } = allocateLeave(grants, usages);
+  const leftActive = sum(grants.map((g, i) => (isActive(g) ? left[i] : 0)));
+  const overdrawn = sum(shortfalls.filter((x) => x.usage.startDate >= windowStart && x.usage.startDate < windowEnd).map((x) => x.days));
+  const used = sum([granted, -leftActive, overdrawn]);
   // 가장 먼저 소멸하는 날 (월차와 연차가 섞여 있을 수 있음)
   const expiresOn = active.reduce((m, g) => (g.expiresOn < m ? g.expiresOn : m), active[0].expiresOn);
   return { granted, used, remaining: sum([granted, -used]), windowStart, windowEnd, expiresOn, active };
@@ -230,11 +264,20 @@ const md = (d: string) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}
  */
 export function planLeaveUsage(
   req: LeaveRequest,
-  ctx: { balance: Balance; existing: ExistingLeave[]; isDayOff: (d: string) => boolean },
+  ctx: {
+    balance: Balance;
+    existing: ExistingLeave[];
+    isDayOff: (d: string) => boolean;
+    today: string;
+    /** 지급(소멸분 포함) · 사용 내역 전체. 주면 소멸일 전에 써야 하는 지급분을 넘겨 쓰지 않는지도 확인한다 */
+    ledger?: { grants: GrantLike[]; usages: LeaveUsageLike[] };
+  },
 ): { ok: true; days: number; after: number; workdays: string[] } | { ok: false; error: string; days: number } {
   const { startDate: start, endDate: end, unit } = req;
   if (end < start) return { ok: false, error: "종료일이 시작일보다 빠를 수 없습니다.", days: 0 };
   if (isHalf(unit) && start !== end) return { ok: false, error: "반차는 하루만 고를 수 있습니다.", days: 0 };
+  // 지난 날은 취소할 수 없으므로 등록도 받지 않는다 (실수로 등록하면 되돌릴 수 없음)
+  if (start < ctx.today) return { ok: false, error: "오늘 이전 날짜에는 연차를 등록할 수 없습니다.", days: 0 };
   const workdays = leaveWorkdays(start, end, ctx.isDayOff);
   const days = isHalf(unit) ? workdays.length * 0.5 : workdays.length;
   if (days === 0) return { ok: false, error: "고른 기간이 모두 주말·공휴일·회사 휴무일이라 차감할 날이 없습니다.", days };
@@ -251,6 +294,12 @@ export function planLeaveUsage(
   if (start < windowStart) return { ok: false, error: `${md(windowStart)} 이전 날짜는 지난 연차 기간이라 등록할 수 없습니다.`, days };
   if (end >= windowEnd) return { ok: false, error: `${md(windowEnd)}부터는 아직 지급되지 않은 연차 기간이라 등록할 수 없습니다.`, days };
   if (days > remaining) return { ok: false, error: `잔여 연차 ${remaining}일보다 많이 쓸 수 없습니다. (필요 ${days}일)`, days };
+  if (ctx.ledger) {
+    const shortOf = (us: LeaveUsageLike[]) => sum(allocateLeave(ctx.ledger!.grants, us).shortfalls.map((x) => x.days));
+    const short = sum([shortOf([...ctx.ledger.usages, { startDate: start, endDate: end, days, status: "USED" }]), -shortOf(ctx.ledger.usages)]);
+    if (short > 0)
+      return { ok: false, error: `그 전에 소멸하는 연차가 있어 이 기간에는 ${Math.max(0, sum([days, -short]))}일만 쓸 수 있습니다. (필요 ${days}일)`, days };
+  }
   return { ok: true, days, after: sum([remaining, -days]), workdays };
 }
 

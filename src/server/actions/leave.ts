@@ -16,7 +16,7 @@ type Client = Prisma.TransactionClient | typeof db;
 
 /** 내 연차 기준으로 등록 가능 여부 · 차감 일수 · 등록 후 잔여 */
 async function plan(client: Client, userId: string, companyId: string, req: LeaveRequest, today: string) {
-  const [{ usages, summary }, isDayOff] = await Promise.all([
+  const [{ grants, usages, summary }, isDayOff] = await Promise.all([
     loadLeaveBalance(client, userId, companyId, today),
     getDayOffChecker(client, companyId, req.startDate, req.endDate),
   ]);
@@ -26,6 +26,8 @@ async function plan(client: Client, userId: string, companyId: string, req: Leav
       balance: summary,
       existing: usages.filter((u) => u.endDate >= req.startDate && u.startDate <= req.endDate),
       isDayOff,
+      today,
+      ledger: { grants, usages },
     }),
   };
 }
