@@ -89,11 +89,11 @@ export function EventList({
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{it.event.title}</span>
-                    <span className="flex items-center gap-1.5 text-xs text-slate-400">
+                    <span className="flex items-center gap-x-1.5 text-xs text-slate-400 max-sm:flex-wrap">
                       {it.project ? (
-                        <>
-                          <ColorDot color={it.project.color} className="size-2" /> {it.project.name}
-                        </>
+                        <span className="flex max-w-full items-center gap-1.5">
+                          <ColorDot color={it.project.color} className="size-2" /> <span className="max-sm:truncate">{it.project.name}</span>
+                        </span>
                       ) : (
                         "개인"
                       )}

@@ -13,7 +13,7 @@ import { fetchCalendarEvents, fetchCalendarHolidays, fetchMyLeaves, type Calenda
 import { moveEvent } from "@/server/actions/events";
 import { getLeaveLedger } from "@/server/actions/leave";
 import type { LeaveLedger } from "@/lib/leave-preview";
-import { Button, ColorDot } from "@/components/ui";
+import { Button, ColorDot, metaText } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
 import { STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
 import { EVENTS_CHANGED, EventDialog, type EventDialogState } from "@/components/event/event-dialog";
@@ -277,14 +277,14 @@ export function CalendarView({
           ))}
         </div>
         {filters.scope === "project" && (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="mr-1 text-xs font-medium text-slate-500">프로젝트 선택</span>
             {projects.length > 0 && (
               <Chip active={filters.projectIds.length === 0} onClick={() => update({ projectIds: [] })}>모든 프로젝트</Chip>
             )}
             {projects.map((p) => (
               <Chip key={p.id} active={filters.projectIds.includes(p.id)} onClick={() => update({ projectIds: toggle(filters.projectIds, p.id) })}>
-                <ColorDot color={p.color} /> {p.name}
+                <ColorDot color={p.color} /> <span className={metaText}>{p.name}</span>
               </Chip>
             ))}
             {projects.length === 0 && <span className="text-xs text-slate-400">없음</span>}
@@ -439,7 +439,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       onClick={onClick}
       aria-pressed={active}
       className={clsx(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs",
+        "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs",
         active ? "border-brand-500 bg-brand-50 text-brand-700" : "border-slate-200 text-slate-600 hover:bg-slate-50",
       )}
     >

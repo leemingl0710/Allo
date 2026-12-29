@@ -55,7 +55,7 @@ export default async function TodayPage() {
     <div className="space-y-5">
       <div>
         <p className="text-sm text-slate-500">{formatFullDate(new Date())}</p>
-        <h1 className="text-lg font-bold sm:text-xl">
+        <h1 className="break-words text-lg font-bold sm:text-xl">
           {user.name}님, 오늘 할 일 {total}건
           {data.todayEvents.length > 0 && ` · 일정 ${data.todayEvents.length}건`}
         </h1>
@@ -72,7 +72,7 @@ export default async function TodayPage() {
 
       <LeaveCard leave={leave} isAdmin={user.isCompanyAdmin} />
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="p-4 sm:p-5 lg:col-span-2">
           <EventList
             items={todayItems}

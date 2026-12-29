@@ -58,7 +58,7 @@ export default async function ProjectPage({
         <ColorDot color={project.color} className="mt-2 size-3.5" />
         <div className="min-w-0 flex-1">
           <h1 className="break-words text-lg font-bold sm:text-xl">{project.name}</h1>
-          {project.description && <p className="mt-1 whitespace-pre-wrap text-sm text-slate-500">{project.description}</p>}
+          {project.description && <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-500">{project.description}</p>}
         </div>
         <ProjectHeaderActions
           project={{ id: project.id, name: project.name, description: project.description, color: project.color }}
@@ -84,7 +84,7 @@ export default async function ProjectPage({
       </nav>
 
       {tab === "overview" && (
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Card className="p-4 sm:p-5 lg:col-span-2">
             <div className="mb-2 flex items-end justify-between">
               <h2 className="text-sm font-semibold">진행도</h2>
@@ -128,7 +128,7 @@ export default async function ProjectPage({
               <ul className="space-y-2">
                 {upcoming.map((e) => (
                   <li key={e.id} className="text-sm">
-                    <p className="font-medium">{e.title}</p>
+                    <p className="break-words font-medium">{e.title}</p>
                     <p className="text-xs text-slate-500">
                       {formatRange(e)} · 마감 {dday(displayEnd(e))} · {STATUS_META[e.status].label}
                     </p>

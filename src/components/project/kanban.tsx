@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { setEventStatus } from "@/server/actions/events";
-import { Badge, ColorDot } from "@/components/ui";
+import { Badge, ColorDot, metaText } from "@/components/ui";
 import { handleResult } from "@/components/toast";
 import { STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
 import { dday, displayEnd, formatRange } from "@/lib/dates";
@@ -71,7 +71,7 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
                     onClick={() => setDialog({ mode: "edit", event: e, readOnly: !canEdit })}
                     className="cursor-pointer rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-sm hover:border-slate-300"
                   >
-                    <p className="font-medium">{e.title}</p>
+                    <p className="break-words font-medium">{e.title}</p>
                     <p className="mt-1 text-xs text-slate-500">
                       {e.rrule ? `↻ ${describeRrule(e.rrule)}` : formatRange(e)}
                     </p>
@@ -81,7 +81,7 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
                           마감 {dday(displayEnd(e))}
                         </Badge>
                       )}
-                      {e.assignee && <span className="text-slate-500">@{e.assignee.name}</span>}
+                      {e.assignee && <span className={clsx("text-slate-500", metaText)}>@{e.assignee.name}</span>}
                     </div>
                     {canEdit && (
                       <select

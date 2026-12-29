@@ -5,7 +5,7 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createTodo, deleteTodo, toggleTodo, updateTodo } from "@/server/actions/todos";
 import { getProjectMembersForForm } from "@/server/actions/reads";
-import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, modalFooter } from "@/components/ui";
+import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, metaText, modalFooter } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
 import { PRIORITY_META } from "@/lib/constants";
 import { dday, formatDate, fromLocalInput, startOfAppDay, toLocalInput } from "@/lib/dates";
@@ -118,8 +118,8 @@ export function TodoRow({
         <p className={clsx("truncate text-sm", done && "text-slate-400 line-through")}>{t.title}</p>
         <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
           {showProject && t.project && (
-            <span className="flex items-center gap-1">
-              <ColorDot color={t.project.color} className="size-2" /> {t.project.name}
+            <span className="flex max-w-full items-center gap-1">
+              <ColorDot color={t.project.color} className="size-2" /> <span className={metaText}>{t.project.name}</span>
             </span>
           )}
           {t.dueDate && (
@@ -127,8 +127,8 @@ export function TodoRow({
               {formatDate(t.dueDate)} · {dday(t.dueDate)}
             </span>
           )}
-          {t.assignee && <span>@{t.assignee.name}</span>}
-          {t.event && <span>↳ {t.event.title}</span>}
+          {t.assignee && <span className={metaText}>@{t.assignee.name}</span>}
+          {t.event && <span className={metaText}>↳ {t.event.title}</span>}
         </div>
       </div>
       <span className={clsx("text-xs", PRIORITY_META[t.priority].cls)}>{PRIORITY_META[t.priority].label}</span>
