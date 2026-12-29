@@ -2,6 +2,7 @@ import "server-only";
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import nodemailer, { type Transporter } from "nodemailer";
+import type SMTPPool from "nodemailer/lib/smtp-pool";
 import { Resend } from "resend";
 
 export type Mail = { to: string; subject: string; html: string; text: string };
@@ -16,49 +17,95 @@ const OUTBOX_DIR = join(process.cwd(), ".mail-outbox");
  *    운영에서는 ALLOW_DEV_OUTBOX=true일 때만 허용한다.
  */
 export async function sendMail(mail: Mail) {
-  const gmailUser = process.env.GMAIL_USER?.trim();
-  // 앱 비밀번호는 "abcd efgh ijkl mnop"처럼 띄어 써서 보여 주므로 공백을 지운다
-  const gmailPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "");
-  if (gmailUser && gmailPass) return sendViaGmail(mail, gmailUser, gmailPass);
-
-  const key = process.env.RESEND_API_KEY?.trim();
-  if (key) return sendViaResend(mail, key);
-
-  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_OUTBOX !== "true")
+  const t = mailTransport();
+  if (t.kind === "gmail") return sendViaGmail(mail, t.user, t.pass);
+  if (t.kind === "resend") return sendViaResend(mail, t.key);
+  if (t.kind === "none")
     throw new Error("메일 발송 설정이 없습니다. GMAIL_USER/GMAIL_APP_PASSWORD 또는 RESEND_API_KEY를 설정하세요.");
   await mkdir(OUTBOX_DIR, { recursive: true });
   await appendFile(join(OUTBOX_DIR, "outbox.jsonl"), JSON.stringify({ ...mail, at: new Date().toISOString() }) + "\n");
   console.log(`\n[개발 메일함] → ${mail.to}\n제목: ${mail.subject}\n${mail.text}\n`);
 }
 
+type Transport =
+  | { kind: "gmail"; user: string; pass: string }
+  | { kind: "resend"; key: string }
+  | { kind: "outbox" }
+  | { kind: "none" };
+
+function mailTransport(): Transport {
+  const user = process.env.GMAIL_USER?.trim();
+  // 앱 비밀번호는 "abcd efgh ijkl mnop"처럼 띄어 써서 보여 주므로 공백을 지운다
+  const pass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "");
+  if (user && pass) return { kind: "gmail", user, pass };
+  const key = process.env.RESEND_API_KEY?.trim();
+  if (key) return { kind: "resend", key };
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_OUTBOX !== "true") return { kind: "none" };
+  return { kind: "outbox" };
+}
+
+/** 메일을 보낼 방법이 설정되어 있는지. 응답 뒤에 보내기 전에 미리 확인해서, 설정이 없으면 바로 오류를 알린다. */
+export function mailConfigured() {
+  return mailTransport().kind !== "none";
+}
+
+/** 연결이 끊기거나 응답이 없어서 난 오류인지 (인증 실패·수신 거부 같은 오류는 다시 보내도 같으므로 제외) */
+export function isConnectionError(e: unknown) {
+  const code = (e as { code?: unknown } | null)?.code;
+  return typeof code === "string" && ["ECONNECTION", "ESOCKET", "ETIMEDOUT", "ECONNRESET", "EPIPE"].includes(code);
+}
+
+const GMAIL_SMTP = {
+  host: "smtp.gmail.com",
+  port: 465,
+  secure: true,
+  // 응답이 없을 때 오래 붙잡혀 있지 않도록 짧게 끊는다. 다시 보내기까지 해도 재요청 쿨다운(60초) 안에 끝난다.
+  // (풀에서 쉬는 연결도 socketTimeout이 지나면 닫힌다)
+  connectionTimeout: 5_000,
+  greetingTimeout: 5_000,
+  socketTimeout: 10_000,
+};
+
+// maxRequeues는 nodemailer가 지원하지만 타입 정의(@types/nodemailer)에 빠져 있어 덧붙인다
+function poolOptions(user: string, pass: string): SMTPPool.Options & { maxRequeues: number } {
+  return { ...GMAIL_SMTP, auth: { user, pass }, pool: true, maxConnections: 3, maxRequeues: 1 };
+}
+
 let gmail: { key: string; transporter: Transporter } | undefined;
 
-async function sendViaGmail(mail: Mail, user: string, pass: string) {
+function gmailTransporter(user: string, pass: string) {
   const cacheKey = `${user}:${pass}`;
   if (gmail?.key !== cacheKey) {
+    gmail?.transporter.close();
     gmail = {
       key: cacheKey,
-      transporter: nodemailer.createTransport({
-        host: "smtp.gmail.com",
-        port: 465,
-        secure: true,
-        auth: { user, pass },
-        // 응답이 없을 때 버튼이 '보내는 중'에 오래 멈춰 있지 않도록 짧게 끊는다
-        connectionTimeout: 10_000,
-        greetingTimeout: 10_000,
-        socketTimeout: 15_000,
-      }),
+      // 맺은 연결을 다음 발송에 다시 써서 TLS 연결·인사·로그인 왕복을 줄인다.
+      // 동시에 몰린 메일이 한 줄로 오래 기다리지 않도록 연결은 몇 개까지 나란히 쓴다.
+      // 보내는 중 연결이 닫혔을 때 풀이 다시 줄 세우는 것은 한 번까지만 (기본값은 끝없이 반복한다).
+      transporter: nodemailer.createTransport(poolOptions(user, pass)),
     };
   }
+  return gmail.transporter;
+}
+
+async function sendViaGmail(mail: Mail, user: string, pass: string) {
+  // Gmail은 보낸 사람 주소를 로그인한 계정으로 바꾸므로 표시 이름만 Allo로 붙인다
+  const message = { from: { name: "Allo", address: user }, to: mail.to, subject: mail.subject, html: mail.html, text: mail.text };
   try {
-    // Gmail은 보낸 사람 주소를 로그인한 계정으로 바꾸므로 표시 이름만 Allo로 붙인다
-    await gmail.transporter.sendMail({
-      from: { name: "Allo", address: user },
-      to: mail.to,
-      subject: mail.subject,
-      html: mail.html,
-      text: mail.text,
-    });
+    try {
+      await gmailTransporter(user, pass).sendMail(message);
+    } catch (e) {
+      if (!isConnectionError(e)) throw e;
+      // 쉬는 동안(서버 일시 정지 등) 끊긴 연결을 다시 썼을 수 있다: 이 메일만 따로 새 연결로 한 번 다시 보낸다.
+      // 공유 풀은 닫지 않는다(다른 요청의 메일이 줄 서 있을 수 있고, 풀은 끊긴 연결을 스스로 버린다).
+      console.warn("Gmail SMTP 연결 오류, 새 연결로 다시 보냅니다", e);
+      const once = nodemailer.createTransport({ ...GMAIL_SMTP, auth: { user, pass } });
+      try {
+        await once.sendMail(message);
+      } finally {
+        once.close();
+      }
+    }
   } catch (e) {
     console.error("메일 발송 실패 (Gmail SMTP)", e);
     throw new Error(e instanceof Error ? e.message : "메일 발송 실패");

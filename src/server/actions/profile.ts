@@ -6,7 +6,7 @@ import { requireUser, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
-import { checkCode, consumeCode, issueCode } from "@/lib/verification";
+import { checkCode, consumeCode, issueCode, sendStatus } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 import { leaveCompanyBlock } from "@/lib/company";
 import { getOwnedSharedProjects } from "../queries";
@@ -19,7 +19,15 @@ export async function requestEmailChangeCode(rawEmail: string) {
     const email = emailSchema.parse(rawEmail);
     if (email === user.email) throw new UserError("현재 이메일과 같습니다.");
     if (await db.user.findUnique({ where: { email }, select: { id: true } })) throw new UserError("이미 사용 중인 이메일입니다.");
-    await issueCode(email, "CHANGE_EMAIL", user.id);
+    return issueCode(email, "CHANGE_EMAIL", user.id);
+  });
+}
+
+/** 응답 뒤에 보낸 이메일 변경 인증 메일의 발송 결과 (보내는 중 / 보냄 / 실패). id는 requestEmailChangeCode가 돌려준 값 */
+export async function emailChangeCodeStatus(id: string) {
+  return run(async () => {
+    const user = await requireUser();
+    return sendStatus(z.string().min(1).max(64).parse(id), "CHANGE_EMAIL", user.id);
   });
 }
 

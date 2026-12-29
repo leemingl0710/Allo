@@ -1,0 +1,51 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+const { isConnectionError, mailConfigured } = await import("@/lib/email");
+
+describe("isConnectionError", () => {
+  it("연결이 끊기거나 응답이 없는 오류만 다시 보낼 대상으로 본다", () => {
+    for (const code of ["ECONNECTION", "ESOCKET", "ETIMEDOUT", "ECONNRESET", "EPIPE"])
+      expect(isConnectionError(Object.assign(new Error("x"), { code }))).toBe(true);
+  });
+
+  it("인증 실패·수신 거부 같은 오류와 코드가 없는 값은 제외한다", () => {
+    expect(isConnectionError(Object.assign(new Error("x"), { code: "EAUTH" }))).toBe(false);
+    expect(isConnectionError(Object.assign(new Error("x"), { code: "EENVELOPE" }))).toBe(false);
+    expect(isConnectionError(new Error("x"))).toBe(false);
+    expect(isConnectionError(null)).toBe(false);
+    expect(isConnectionError("ECONNRESET")).toBe(false);
+  });
+});
+
+describe("mailConfigured", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const env = (v: Record<string, string>) => {
+    for (const k of ["GMAIL_USER", "GMAIL_APP_PASSWORD", "RESEND_API_KEY", "ALLOW_DEV_OUTBOX"]) vi.stubEnv(k, "");
+    for (const [k, val] of Object.entries(v)) vi.stubEnv(k, val);
+  };
+
+  it("운영에서 아무 설정이 없으면 보낼 수 없다", () => {
+    env({ NODE_ENV: "production" });
+    expect(mailConfigured()).toBe(false);
+  });
+
+  it("Gmail은 아이디와 앱 비밀번호가 둘 다 있어야 한다", () => {
+    env({ NODE_ENV: "production", GMAIL_USER: "a@gmail.com", GMAIL_APP_PASSWORD: "   " });
+    expect(mailConfigured()).toBe(false);
+    env({ NODE_ENV: "production", GMAIL_USER: "a@gmail.com", GMAIL_APP_PASSWORD: "abcd efgh" });
+    expect(mailConfigured()).toBe(true);
+  });
+
+  it("Resend 키나 개발 메일함 허용이 있으면 보낼 수 있다", () => {
+    env({ NODE_ENV: "production", RESEND_API_KEY: "re_x" });
+    expect(mailConfigured()).toBe(true);
+    env({ NODE_ENV: "production", ALLOW_DEV_OUTBOX: "true" });
+    expect(mailConfigured()).toBe(true);
+  });
+
+  it("개발 환경에서는 개발 메일함으로 보낸다", () => {
+    env({ NODE_ENV: "development" });
+    expect(mailConfigured()).toBe(true);
+  });
+});
