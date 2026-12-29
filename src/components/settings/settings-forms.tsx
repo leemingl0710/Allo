@@ -158,9 +158,9 @@ export function WithdrawForm({ shared }: { shared: Shared[] }) {
             <p className="text-sm font-medium">내가 소유한 공유 프로젝트 처리</p>
             {shared.map((p) => (
               <div key={p.id} className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="min-w-32 flex-1 font-medium">{p.name}</span>
+                <span className="min-w-32 flex-1 font-medium wrap-anywhere">{p.name}</span>
                 <Select
-                  className="w-auto"
+                  className="w-auto max-w-full"
                   value={decisions[p.id]}
                   onChange={(e) => setDecisions((d) => ({ ...d, [p.id]: e.target.value }))}
                   aria-label={`${p.name} 처리`}

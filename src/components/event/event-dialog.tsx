@@ -139,7 +139,7 @@ function EventForm({
 
   return (
     <form onSubmit={submit} className="space-y-4">
-      <fieldset disabled={readOnly} className="space-y-4">
+      <fieldset disabled={readOnly} className="min-w-0 space-y-4">
         <Field label="제목">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} autoFocus />
         </Field>

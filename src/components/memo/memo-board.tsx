@@ -5,7 +5,7 @@ import { Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createMemo, deleteMemo, getEditableMemo, toggleMemoPin, updateMemo } from "@/server/actions/memos";
-import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, Textarea, modalFooter } from "@/components/ui";
+import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, Textarea, metaText, modalFooter } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
 import { MEMO_KIND_META } from "@/lib/constants";
 import { formatDateTime } from "@/lib/dates";
@@ -241,7 +241,7 @@ export function MemoBoard({
       {visibleDrafts.length > 0 && (
         <section aria-labelledby="memo-drafts-heading">
           <h3 id="memo-drafts-heading" className="mb-2 text-xs font-semibold text-slate-500">임시 저장</h3>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {visibleDrafts.map(([key, draft]) => (
               <div key={key} className="flex items-start gap-2 rounded-xl border border-slate-200 bg-white p-3">
                 <button
@@ -306,7 +306,7 @@ export function MemoBoard({
 
 function Grid({ memos, onOpen }: { memos: MemoDTO[]; onOpen: (m: MemoDTO) => void }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {memos.map((m) => (
         <article
           key={m.id}
@@ -314,7 +314,7 @@ function Grid({ memos, onOpen }: { memos: MemoDTO[]; onOpen: (m: MemoDTO) => voi
           className="group cursor-pointer rounded-xl border border-slate-200 bg-white p-4 transition hover:border-slate-300 hover:shadow-sm"
         >
           <div className="mb-2 flex items-start gap-2">
-            <h4 className="line-clamp-2 flex-1 text-sm font-semibold">{m.title}</h4>
+            <h4 className="line-clamp-2 flex-1 text-sm font-semibold wrap-anywhere">{m.title}</h4>
             {m.canEdit && (
               <button
                 onClick={async (e) => {
@@ -329,16 +329,16 @@ function Grid({ memos, onOpen }: { memos: MemoDTO[]; onOpen: (m: MemoDTO) => voi
               </button>
             )}
           </div>
-          <p className="line-clamp-4 whitespace-pre-wrap text-sm text-slate-600">{m.content}</p>
+          <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm text-slate-600">{m.content}</p>
           <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
             <Badge className={MEMO_KIND_META[m.kind].cls}>{MEMO_KIND_META[m.kind].label}</Badge>
             {m.project && (
-              <span className="flex items-center gap-1">
+              <span className="flex max-w-full items-center gap-1">
                 <ColorDot color={m.project.color} className="size-2" />
-                {m.project.name}
+                <span className={metaText}>{m.project.name}</span>
               </span>
             )}
-            {m.event && <span>↳ {m.event.title}</span>}
+            {m.event && <span className={metaText}>↳ {m.event.title}</span>}
             <span className="ml-auto">{formatDateTime(m.updatedAt)}</span>
           </div>
         </article>
@@ -564,7 +564,7 @@ function MemoEditor({
           </div>
         )}
         {draftError && <p role="alert" className="text-sm text-red-600">{draftError}</p>}
-        <fieldset disabled={readOnly || busy} className="space-y-4">
+        <fieldset disabled={readOnly || busy} className="min-w-0 space-y-4">
           <Field label="제목">
             <Input value={title} onChange={(e) => edit({ title: e.target.value })} required maxLength={200} autoFocus />
           </Field>
@@ -637,7 +637,7 @@ function MemoEditor({
             상단에 고정
           </label>
         </fieldset>
-        {memo && <p className="text-xs text-slate-400">작성자 {memo.owner.name} · 수정 {formatDateTime(memo.updatedAt)}</p>}
+        {memo && <p className="break-words text-xs text-slate-400">작성자 {memo.owner.name} · 수정 {formatDateTime(memo.updatedAt)}</p>}
         <div className={modalFooter}>
           {memo && !readOnly ? (
             <Button

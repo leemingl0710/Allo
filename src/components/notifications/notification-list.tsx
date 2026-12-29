@@ -32,7 +32,7 @@ export function NotificationList({ items, invites }: { items: N[]; invites: Invi
             {invites.map((i) => (
               <li key={i.id} className="flex flex-wrap items-center gap-2 text-sm">
                 <ColorDot color={i.project.color} />
-                <span className="flex-1">
+                <span className="flex-1 wrap-anywhere">
                   <b>{i.inviter.name}</b>님이 <b>{i.project.name}</b>에 {ROLE_LABEL[i.role]}(으)로 초대했습니다.
                 </span>
                 <Button size="sm" onClick={() => respond(i.id, true)}>수락</Button>
@@ -61,7 +61,7 @@ export function NotificationList({ items, invites }: { items: N[]; invites: Invi
               const inner = (
                 <>
                   <span className={clsx("mt-1.5 size-2 shrink-0 rounded-full", n.readAt ? "bg-transparent" : "bg-brand-500")} />
-                  <span className="min-w-0 flex-1">
+                  <span className="min-w-0 flex-1 break-words">
                     <span className={clsx("block text-sm", !n.readAt && "font-medium")}>{n.title}</span>
                     {n.body && <span className="block text-xs text-slate-500">{n.body}</span>}
                     <span className="block text-xs text-slate-400">{formatDateTime(n.createdAt)}</span>
