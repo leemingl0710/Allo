@@ -53,12 +53,8 @@ export async function signup(
   await go(page, opts.invite ? `/signup?invite=${opts.invite}` : "/signup");
   if (opts.invite) await expect(page.getByText("에 구성원으로 합류합니다.", { exact: false })).toBeVisible();
   else {
-    // 기본은 개인
-    await expect(page.getByRole("radio", { name: /^개인/ })).toBeChecked();
-    if (opts.company) {
-      await page.getByRole("radio", { name: /^회사/ }).check();
-      await page.locator("#su-company").fill(opts.company);
-    }
+    await page.getByRole("button", { name: opts.company ? /^회사/ : /^개인/ }).click();
+    if (opts.company) await page.locator("#su-company").fill(opts.company);
   }
   await page.locator("#su-id").fill(`u${email.split("@")[0].replace(/[^a-z0-9_]/g, "")}`.slice(0, 20).padEnd(6, "0"));
   await page.getByRole("button", { name: "중복 확인" }).click();
