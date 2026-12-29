@@ -261,15 +261,19 @@ enum VerificationPurpose {
 
 /// 이메일 인증번호 (가입 전 / 이메일 변경 시)
 model EmailVerification {
-  id        String              @id @default(cuid())
-  email     String
-  purpose   VerificationPurpose
+  id           String              @id @default(cuid())
+  email        String
+  purpose      VerificationPurpose
   /// 이메일 변경일 때 요청한 사용자
-  userId    String?
-  codeHash  String
-  attempts  Int                 @default(0)
-  expiresAt DateTime
-  createdAt DateTime            @default(now())
+  userId       String?
+  codeHash     String
+  attempts     Int                 @default(0)
+  expiresAt    DateTime
+  createdAt    DateTime            @default(now())
+  /// 응답 뒤 메일 발송이 끝난 시각 (둘 다 없으면 보내는 중)
+  sentAt       DateTime?
+  /// 응답 뒤 메일 발송이 실패한 시각. 있으면 다시 요청하라고 알리고, 재요청 대기를 짧게 한다
+  sendFailedAt DateTime?
 
   @@index([email, purpose])
 }

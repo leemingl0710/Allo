@@ -3,8 +3,9 @@
 import clsx from "clsx";
 import { Check } from "lucide-react";
 import Link from "next/link";
-import { startTransition, useActionState, useEffect, useState } from "react";
-import { checkUsername, requestSignupCode, signupAction, verifySignupCode } from "@/server/actions/auth";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
+import { checkUsername, requestSignupCode, signupAction, signupCodeStatus, verifySignupCode } from "@/server/actions/auth";
+import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
 import { signupPasswordSchema } from "@/lib/validators";
 import { Button, Input, Select } from "@/components/ui";
 import { Logo } from "@/components/logo";
@@ -67,6 +68,10 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
   const email = `${local.trim()}@${domain.trim()}`.toLowerCase();
 
   const [sent, setSent] = useState(false);
+  // 메일은 서버가 응답한 뒤에 보내므로 결과를 따로 확인한다. sendSeq가 바뀌면 이전 확인은 버린다.
+  const [sending, setSending] = useState(false);
+  const sendSeq = useRef(0);
+  useEffect(() => () => void sendSeq.current++, []);
   const [code, setCode] = useState("");
   const [verified, setVerified] = useState(false);
   const [emailMsg, setEmailMsg] = useState<string | null>(null);
@@ -110,10 +115,23 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
     setLocal(nextLocal);
     setDomain(nextDomain);
     setSent(false);
+    setSending(false);
+    sendSeq.current++;
     setCode("");
     setRemaining(0);
     setCooldown(0);
     setEmailMsg(null);
+  }
+
+  /**
+   * 메일이 가지 않았으면 안내하고, 짧게 기다린 뒤 다시 받을 수 있게 한다.
+   * 응답만 늦어 실패로 남았는데 메일은 왔을 수도 있으니 번호 입력칸과 남은 시간은 그대로 둔다.
+   */
+  function sendFailed() {
+    sendSeq.current++;
+    setSending(false);
+    setCooldown(FAILED_RETRY_SEC);
+    setEmailMsg(SEND_FAILED_MESSAGE);
   }
 
   async function checkId() {
@@ -128,12 +146,20 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
     setBusy(true);
     setEmailMsg(null);
     const res = await requestSignupCode(email);
+    const id = res.ok ? res.data : undefined;
     setBusy(false);
     if (!res.ok) return setEmailMsg(res.error);
     setSent(true);
     setCode("");
     setCooldown(COOLDOWN);
     setRemaining(CODE_TTL);
+    const seq = ++sendSeq.current;
+    setSending(true);
+    const status = id ? await waitForSend(() => signupCodeStatus(id), () => sendSeq.current !== seq) : "unknown";
+    if (status === "stale") return;
+    if (status === "failed") return sendFailed();
+    setSending(false);
+    if (status === "unknown") setEmailMsg(SEND_UNKNOWN_MESSAGE);
   }
 
   async function confirmCode() {
@@ -143,7 +169,10 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
     setEmailMsg(null);
     const res = await verifySignupCode(email, code);
     setBusy(false);
-    if (!res.ok) return setEmailMsg(res.error);
+    if (!res.ok) return res.error === SEND_FAILED_MESSAGE ? sendFailed() : setEmailMsg(res.error);
+    // 인증이 끝났으니 아직 돌고 있는 발송 확인은 버린다 (늦게 온 실패·지연 안내가 완료 표시 아래 뜨지 않게)
+    sendSeq.current++;
+    setSending(false);
     setVerified(true);
     setRemaining(0);
   }
@@ -404,7 +433,13 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
                   {busy ? "확인 중…" : "확인"}
                 </Button>
               </div>
-              <Msg tone="info">{email}(으)로 인증번호를 보냈습니다. 10분 안에 입력해 주세요. 메일이 안 보이면 스팸함을 확인해 주세요.</Msg>
+              {sending ? (
+                <Msg tone="info">{email}(으)로 인증번호를 보내는 중입니다…</Msg>
+              ) : (
+                !emailMsg && (
+                  <Msg tone="info">{email}(으)로 인증번호를 보냈습니다. 10분 안에 입력해 주세요. 메일이 안 보이면 스팸함을 확인해 주세요.</Msg>
+                )
+              )}
             </>
           )}
           {emailMsg && <Msg tone="err">{emailMsg}</Msg>}

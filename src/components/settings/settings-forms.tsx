@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { changePassword, deleteAccount, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
+import { useEffect, useRef, useState } from "react";
+import { changePassword, deleteAccount, emailChangeCodeStatus, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
 import { Button, Card, Field, Input, Select } from "@/components/ui";
-import { handleResult } from "@/components/toast";
+import { handleResult, toast } from "@/components/toast";
+import { SEND_FAILED_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
 import { ROLE_LABEL, type Role } from "@/lib/permissions";
 
 export function ProfileForm({ user }: { user: { name: string; email: string } }) {
@@ -12,16 +13,27 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 메일은 서버가 응답한 뒤에 보내므로 결과를 따로 확인한다. sendSeq가 바뀌면 이전 확인은 버린다.
+  const sendSeq = useRef(0);
+  useEffect(() => () => void sendSeq.current++, []);
   const emailChanged = email.trim().toLowerCase() !== user.email;
   const codeSent = emailChanged && sentTo === email.trim().toLowerCase();
 
   async function sendCode() {
     setBusy(true);
-    if (handleResult(await requestEmailChangeCode(email), "새 이메일로 인증번호를 보냈습니다.")) {
-      setSentTo(email.trim().toLowerCase());
-      setCode("");
-    }
+    const to = email.trim().toLowerCase();
+    const res = await requestEmailChangeCode(email);
     setBusy(false);
+    if (!handleResult(res, "새 이메일로 인증번호를 보내는 중입니다…")) return;
+    setSentTo(to);
+    setCode("");
+    const id = res.ok ? res.data : undefined;
+    const seq = ++sendSeq.current;
+    const status = id ? await waitForSend(() => emailChangeCodeStatus(id), () => sendSeq.current !== seq) : "unknown";
+    // 실패로 남았어도 메일은 왔을 수 있으니 번호 입력칸은 그대로 둔다
+    if (status === "failed") toast(SEND_FAILED_MESSAGE, "error");
+    else if (status === "sent") toast("새 이메일로 인증번호를 보냈습니다.");
+    else if (status === "unknown") toast(SEND_UNKNOWN_MESSAGE);
   }
 
   return (
