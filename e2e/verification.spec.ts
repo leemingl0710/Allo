@@ -4,7 +4,7 @@ import { go, readCode, requestCode, signup, signupField, uid } from "./helpers";
 test("가입 이메일 인증: 틀린 번호 · 중복 이메일 · 인증 전 가입 불가", async ({ page }) => {
   const id = uid();
   const email = `v${id}@e2e.test`;
-  await go(page, "/signup");
+  await go(page, "/signup?type=personal");
   await signupField(page, "아이디").fill(`user_${id}`);
   await page.getByRole("button", { name: "중복 확인" }).click();
   await expect(page.getByText("사용할 수 있는 아이디입니다.")).toBeVisible();
@@ -36,7 +36,7 @@ test("가입 이메일 인증: 틀린 번호 · 중복 이메일 · 인증 전 �
 
   // 같은 아이디는 중복 확인에서 걸린다
   const other = await (await page.context().browser()!.newContext()).newPage();
-  await go(other, "/signup");
+  await go(other, "/signup?type=personal");
   await signupField(other, "아이디").fill(`user_${id}`);
   await other.getByRole("button", { name: "중복 확인" }).click();
   await expect(other.getByText("이미 사용 중인 아이디입니다.")).toBeVisible();
@@ -45,6 +45,40 @@ test("가입 이메일 인증: 틀린 번호 · 중복 이메일 · 인증 전 �
   await other.getByLabel("이메일 주소").fill(email);
   await other.getByRole("button", { name: "인증번호 받기" }).click();
   await expect(other.getByText("이미 가입된 이메일입니다.")).toBeVisible();
+});
+
+test("가입 유형 선택 → 정보 입력 → 뒤로 가기 → 다시 선택", async ({ page }) => {
+  const personal = page.getByRole("button", { name: /^개인/ });
+  const company = page.getByRole("button", { name: /^회사/ });
+  await go(page, "/signup");
+  await expect(personal).toBeVisible();
+  await expect(company).toBeVisible();
+  await expect(page.locator("#su-id")).toHaveCount(0);
+
+  // 키보드로 개인 선택 → 입력 화면 (회사 이름 칸 없음)
+  await personal.press("Enter");
+  await expect(page).toHaveURL(/\/signup\?type=personal$/);
+  await expect(page.getByText("가입 유형: 개인")).toBeVisible();
+  await expect(page.locator("#su-company")).toHaveCount(0);
+  await page.locator("#su-name").fill("홍길동");
+
+  // 뒤로 가기 → 유형 선택
+  await page.goBack();
+  await expect(company).toBeVisible();
+  await expect(page.locator("#su-id")).toHaveCount(0);
+
+  // 회사 선택 → 회사 이름 칸이 보이고, 적어 둔 값은 남아 있다
+  await company.press("Space");
+  await expect(page).toHaveURL(/\/signup\?type=company$/);
+  await expect(page.locator("#su-company")).toBeVisible();
+  await expect(page.locator("#su-name")).toHaveValue("홍길동");
+
+  // 새로고침해도 단계 유지, "가입 유형 변경"으로 다시 선택
+  await page.reload();
+  await expect(page.locator("#su-company")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "가입 유형 변경" }).click();
+  await expect(personal).toBeVisible();
 });
 
 test("아이디로 로그인", async ({ page }) => {
