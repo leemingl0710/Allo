@@ -283,6 +283,17 @@ model EmailVerification {
   @@index([email, purpose])
 }
 
+/// 요청 제한 기록: 인증 메일을 요청할 때마다 key별로 한 줄. 하루 지난 기록은 요청 때 지운다 (src/lib/rate-limit.ts)
+model RateLimitHit {
+  id        String   @id @default(cuid())
+  /// "ip:해시" / "user:해시" / "mail:total"
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+  @@index([createdAt])
+}
+
 /// 회사 공유일 종류: 휴무(창립기념일 등) / 행사(워크숍 등)
 enum CompanyDayKind {
   CLOSED

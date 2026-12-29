@@ -49,6 +49,11 @@ export function mailConfigured() {
   return mailTransport().kind !== "none";
 }
 
+/** 실제로 메일이 나가는 방법인지 (개발용 메일함이 아닌지). 발송 한도를 지킬 필요가 있는지 판단한다. */
+export function sendsRealMail() {
+  return mailTransport().kind !== "outbox";
+}
+
 /** 연결이 끊기거나 응답이 없어서 난 오류인지 (인증 실패·수신 거부 같은 오류는 다시 보내도 같으므로 제외) */
 export function isConnectionError(e: unknown) {
   const code = (e as { code?: unknown } | null)?.code;
