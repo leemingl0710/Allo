@@ -131,6 +131,10 @@ npm run build && npx playwright install chromium && npm run test:e2e   # E2E (DB
 npm run typecheck && npm run lint
 ```
 
+- E2E 서버는 Playwright가 3000 포트에 띄웁니다. 다른 포트를 쓰려면 `E2E_PORT=3100`처럼 지정합니다. 그 포트에 이미 떠 있는 서버가 있으면 그 서버를 그대로 씁니다.
+- Playwright가 띄우는 서버는 **`.env`의 값**(DB 주소 등)을 씁니다. `next start`가 먼저 읽는 `.env.production.local`·`.env.local`에 같은 이름의 값이 있어도 `.env`가 이깁니다. 실제 메일은 보내지 않습니다.
+- 서버를 직접 띄우고 `E2E_BASE_URL`로 지정할 때는 이 처리가 없습니다. 위 두 파일이 있으면 `DATABASE_URL`·`DIRECT_URL`을 명령 앞에 직접 넘기고 `ALLOW_DEV_OUTBOX=true`도 함께 지정하세요. 메일 설정이 있으면 `ALLOW_DEV_OUTBOX`보다 먼저 쓰여 실제 메일이 나가므로, `GMAIL_USER= GMAIL_APP_PASSWORD= RESEND_API_KEY=`처럼 빈 값도 같이 넘겨야 합니다.
+
 ## 구조
 
 ```

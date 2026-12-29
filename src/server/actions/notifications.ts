@@ -108,6 +108,7 @@ export async function sendTestPush() {
     const { sendPush } = await import("@/lib/push");
     const n = await db.pushSubscription.count({ where: { userId: user.id } });
     if (!n) throw new UserError("이 계정에 등록된 푸시 구독이 없습니다.");
-    await sendPush(user.id, { title: "Allo 테스트 알림", body: "푸시 알림이 정상적으로 동작합니다.", link: "/today" });
+    const sent = await sendPush(user.id, { title: "Allo 테스트 알림", body: "푸시 알림이 정상적으로 동작합니다.", link: "/today" });
+    if (!sent) throw new UserError("서버의 푸시 설정이 올바르지 않아 보내지 못했습니다.");
   });
 }

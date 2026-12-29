@@ -58,6 +58,21 @@ test("아이디로 로그인", async ({ page }) => {
   await expect(page).toHaveURL(/\/today/);
 });
 
+test("뒤에서 도는 요청은 세션 쿠키를 다시 심지 않는다 (로그아웃 뒤 되살아남 방지)", async ({ page }) => {
+  const id = uid();
+  await signup(page, `쿠키${id}`, `k${id}@e2e.test`);
+  const setsSession = async (headers: Record<string, string>) => {
+    const res = await page.request.get("/memos", { headers });
+    expect(res.status()).toBe(200);
+    expect(res.url()).toMatch(/\/memos$/); // 로그인 화면으로 넘어가지 않았는지
+    return res.headersArray().some((h) => h.name.toLowerCase() === "set-cookie" && /session-token[^=]*=[^;]/.test(h.value));
+  };
+  expect(await setsSession({ accept: "*/*", rsc: "1", "next-router-prefetch": "1" })).toBe(false);
+  expect(await setsSession({ accept: "*/*", rsc: "1" })).toBe(false);
+  // 화면을 열 때는 지금처럼 세션이 연장된다
+  expect(await setsSession({ accept: "text/html" })).toBe(true);
+});
+
 test("이메일 변경은 새 주소 인증 필요", async ({ page }) => {
   const id = uid();
   await signup(page, `변경${id}`, `c${id}@e2e.test`);
