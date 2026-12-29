@@ -38,7 +38,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
 
   return (
     <form
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -50,7 +50,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
         }
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="이름">
           <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} />
         </Field>
@@ -59,7 +59,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
         </Field>
       </div>
       {emailChanged && (
-        <div className="flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 p-3">
+        <div className="flex animate-fade-down flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-slate-50 p-4">
           <Button type="button" variant="secondary" onClick={sendCode} disabled={busy}>
             {codeSent ? "인증번호 다시 받기" : "인증번호 받기"}
           </Button>
@@ -91,7 +91,7 @@ export function PasswordForm() {
   const [confirmPw, setConfirmPw] = useState("");
   return (
     <form
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
         if (next !== confirmPw) return handleResult({ ok: false, error: "새 비밀번호가 서로 다릅니다." });
@@ -102,7 +102,7 @@ export function PasswordForm() {
         }
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-3">
         <Field label="현재 비밀번호">
           <Input type="password" value={cur} onChange={(e) => setCur(e.target.value)} required autoComplete="current-password" />
         </Field>
@@ -136,7 +136,7 @@ export function WithdrawForm({ shared }: { shared: Shared[] }) {
   const [busy, setBusy] = useState(false);
 
   return (
-    <Card className="border-red-200 p-5">
+    <Card className="border-red-200 p-4 sm:p-5">
       <h2 className="text-sm font-semibold text-red-700">회원 탈퇴</h2>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
         <li>개인 일정·할 일·메모와 혼자 쓰던 프로젝트는 즉시 삭제되며 복구할 수 없습니다.</li>
@@ -154,7 +154,7 @@ export function WithdrawForm({ shared }: { shared: Shared[] }) {
         }}
       >
         {shared.length > 0 && (
-          <div className="space-y-2 rounded-lg bg-red-50 p-3">
+          <div className="space-y-2 rounded-lg bg-red-50 p-4">
             <p className="text-sm font-medium">내가 소유한 공유 프로젝트 처리</p>
             {shared.map((p) => (
               <div key={p.id} className="flex flex-wrap items-center gap-2 text-sm">
@@ -179,8 +179,8 @@ export function WithdrawForm({ shared }: { shared: Shared[] }) {
         <Field label="비밀번호 확인">
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required className="max-w-xs" autoComplete="current-password" />
         </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="size-4 accent-red-600" />
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="[--check:var(--color-red-600)]" />
           위 내용을 확인했으며 탈퇴에 동의합니다.
         </label>
         <Button type="submit" variant="danger" disabled={!agree || busy}>

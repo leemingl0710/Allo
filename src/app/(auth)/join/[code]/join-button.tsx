@@ -69,7 +69,7 @@ export function JoinButton({ code, personal, companyLeaveOff }: { code: string; 
         {CHOICES.map((c) => (
           <label
             key={c.mode}
-            className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${
+            className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm transition-colors ${
               mode === c.mode ? "border-brand-500 bg-brand-50" : "border-slate-200 hover:bg-slate-50"
             }`}
           >
@@ -79,7 +79,7 @@ export function JoinButton({ code, personal, companyLeaveOff }: { code: string; 
               value={c.mode}
               checked={mode === c.mode}
               onChange={() => setMode(c.mode)}
-              className="mt-0.5 accent-brand-600"
+              className="mt-[3px]"
             />
             <span>
               <span className="block font-medium">{c.title}</span>

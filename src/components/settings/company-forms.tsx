@@ -24,8 +24,8 @@ import { annualDays, describePolicy, type LeavePolicyInput } from "@/lib/leave";
 import { formatDateOnly } from "@/lib/dates";
 
 export const COMPANY_DAY_KIND = {
-  CLOSED: { label: "휴무", cls: "bg-orange-100 text-orange-700" },
-  EVENT: { label: "행사", cls: "bg-teal-100 text-teal-700" },
+  CLOSED: { label: "휴무", cls: "bg-orange-50 text-orange-700" },
+  EVENT: { label: "행사", cls: "bg-teal-50 text-teal-700" },
 } as const;
 
 type Num = "fiscalYearStartMonth" | "baseDays" | "incrementEveryYears" | "incrementDays" | "maxDays";
@@ -99,7 +99,7 @@ export function LeavePolicyForm({ policy, personal = false }: { policy: LeavePol
 
   return (
     <form
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -111,7 +111,7 @@ export function LeavePolicyForm({ policy, personal = false }: { policy: LeavePol
         setBusy(false);
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="연차 기준">
           <Select value={p.basis} onChange={(e) => setP({ ...p, basis: e.target.value as LeavePolicyInput["basis"] })}>
             <option value="HIRE_DATE">입사일 기준</option>
@@ -121,7 +121,7 @@ export function LeavePolicyForm({ policy, personal = false }: { policy: LeavePol
         {p.basis === "FISCAL_YEAR" &&
           num("fiscalYearStartMonth", "회계연도 시작 월", { min: 1, max: 12, hint: "입사 첫 회계연도에는 근무 일수 비율만큼 지급합니다." })}
       </div>
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-4">
         {num("baseDays", "기본 일수", { min: 1, max: 30, hint: "근속 1년에 지급" })}
         {num("incrementEveryYears", "가산 주기(년)", { min: 0, max: 10, hint: "0이면 가산 없음" })}
         {num("incrementDays", "가산 일수", { min: 0, max: 5 })}
@@ -130,13 +130,12 @@ export function LeavePolicyForm({ policy, personal = false }: { policy: LeavePol
       <label className="flex items-center gap-2 text-sm text-slate-700">
         <input
           type="checkbox"
-          className="accent-brand-600"
           checked={p.firstYearMonthly}
           onChange={(e) => setP({ ...p, firstYearMonthly: e.target.checked })}
         />
         입사 1년 미만은 한 달마다 1일 지급 (최대 11일)
       </label>
-      <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600" aria-live="polite">
+      <p className="rounded-lg bg-slate-50 px-3 py-2.5 text-xs text-slate-600 tabular-nums" aria-live="polite">
         {describePolicy(draft)}
         <br />
         근속 1년 {annualDays(draft, 1)}일 · 3년 {annualDays(draft, 3)}일 · 5년 {annualDays(draft, 5)}일 · 10년 {annualDays(draft, 10)}일 · 21년{" "}
@@ -204,7 +203,7 @@ function MemberRow({ member: m, isMe, showHireDate }: { member: Member; isMe: bo
   const [busy, setBusy] = useState(false);
   const changed = hire !== (m.hireDate ?? "");
   return (
-    <tr className="border-b border-slate-50 last:border-0">
+    <tr className="border-b border-slate-100 last:border-0">
       <td className="py-2 pr-3">
         <p className="font-medium">
           {m.name} {isMe && <span className="text-xs font-normal text-slate-400">(나)</span>}
@@ -232,7 +231,6 @@ function MemberRow({ member: m, isMe, showHireDate }: { member: Member; isMe: bo
       <td className="py-2 text-center">
         <input
           type="checkbox"
-          className="accent-brand-600"
           checked={m.isCompanyAdmin}
           aria-label={`${m.name} 회사 관리자`}
           onChange={async (e) => {
@@ -271,7 +269,7 @@ export function CompanyDaysPanel({ days }: { days: Day[] }) {
   return (
     <div className="space-y-4">
       <form
-        className="space-y-3 rounded-lg bg-slate-50 p-3"
+        className="space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4"
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
@@ -283,7 +281,7 @@ export function CompanyDaysPanel({ days }: { days: Day[] }) {
           if (ok) setForm({ title: "", kind: form.kind, startDate: "", endDate: "", description: "" });
         }}
       >
-        <div className="grid gap-3 sm:grid-cols-[1fr_7rem]">
+        <div className="grid gap-4 sm:grid-cols-[1fr_7rem]">
           <Field label="공유일 이름">
             <Input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} maxLength={100} required placeholder="예: 창립기념일" />
           </Field>
@@ -294,7 +292,7 @@ export function CompanyDaysPanel({ days }: { days: Day[] }) {
             </Select>
           </Field>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="시작일">
             <Input type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} required />
           </Field>
@@ -327,7 +325,7 @@ export function CompanyDaysPanel({ days }: { days: Day[] }) {
               </div>
               <button
                 type="button"
-                className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                className="rounded-md p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600 active:scale-90"
                 aria-label={`${d.title} 삭제`}
                 onClick={async () => {
                   if (!confirm(`'${d.title}' 공유일을 삭제할까요?`)) return;
@@ -391,7 +389,7 @@ export function InvitePanel({ inviteCode }: { inviteCode: string | null }) {
 
   return (
     <div className="space-y-2">
-      <p className="text-xs font-medium text-slate-600">초대 링크</p>
+      <p className="text-label font-medium text-slate-700">초대 링크</p>
       {inviteCode ? (
         <>
           <div className="flex gap-2">

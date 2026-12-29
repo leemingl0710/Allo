@@ -1,20 +1,342 @@
 @import "tailwindcss";
 
+/*
+ * 디자인 토큰. 색 · 글자 · 모서리 · 그림자 · 움직임은 모두 여기서 정하고 화면에서는 이름으로만 쓴다.
+ * 여백은 4px 격자(Tailwind 기본 간격)를 따른다: 카드 안쪽 16/20, 카드 사이 16, 구역 사이 24.
+ */
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", "Segoe UI", sans-serif;
-  --color-brand-50: #eef2ff;
-  --color-brand-100: #e0e7ff;
-  --color-brand-500: #6366f1;
-  --color-brand-600: #4f46e5;
-  --color-brand-700: #4338ca;
+  --font-sans: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif;
+
+  /* 브랜드: 차분한 짙은 파랑 */
+  --color-brand-50: #eff4fa;
+  --color-brand-100: #dce8f6;
+  --color-brand-200: #bdd4ee;
+  --color-brand-300: #8fb6e2;
+  --color-brand-400: #5a91d0;
+  --color-brand-500: #3573c2;
+  --color-brand-600: #1f5aa8;
+  --color-brand-700: #194a8c;
+  --color-brand-800: #173d72;
+  --color-brand-900: #14315a;
+
+  /* 회색: 기본 slate보다 푸른 기를 덜고, 보조 글자(400·500)는 흰 바탕에서 잘 읽히게 진하게 */
+  --color-slate-50: #f7f8f9;
+  --color-slate-100: #eff1f3;
+  --color-slate-200: #e3e6ea;
+  --color-slate-300: #c8cdd4;
+  --color-slate-400: #7b8390;
+  --color-slate-500: #5d6572;
+  --color-slate-600: #454c58;
+  --color-slate-700: #333944;
+  --color-slate-800: #20252d;
+  --color-slate-900: #14181e;
+  --color-slate-950: #0b0d11;
+  --color-canvas: #fbfbfc;
+
+  /* 글자: 12 도움말 · 13 라벨 · 14 본문 · 16 창 제목 · 20 화면 제목 · 24 숫자 */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-label: 0.8125rem;
+  --text-label--line-height: 1.25rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl: 1.5rem;
+  --text-2xl--line-height: 2rem;
+
+  /* 모서리: md 작은 조각 · lg 버튼과 입력칸 · xl 카드 · 2xl 창 */
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.875rem;
+
+  /* 그림자: control 버튼 · card 카드 · raised 카드에 올렸을 때 · pop 메뉴와 토스트 · modal 창 */
+  --shadow-control: 0 1px 2px rgb(20 24 30 / 0.05);
+  --shadow-card: 0 1px 2px rgb(20 24 30 / 0.03);
+  --shadow-raised: 0 1px 2px rgb(20 24 30 / 0.04), 0 4px 12px -2px rgb(20 24 30 / 0.07);
+  --shadow-pop: 0 2px 4px rgb(20 24 30 / 0.04), 0 12px 28px -6px rgb(20 24 30 / 0.16);
+  --shadow-modal: 0 4px 8px rgb(20 24 30 / 0.04), 0 24px 56px -12px rgb(20 24 30 / 0.26);
+
+  /* 움직임: 150 누름·색 · 200 메뉴·창 · 300 화면 진입 */
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.5, 0.64, 1);
+  --default-transition-duration: 150ms;
+  --default-transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /*
+   * 시작 모습만 적고 fill은 backwards로 둔다. 끝난 뒤 transform이 남으면
+   * 안쪽의 fixed 요소(떠 있는 버튼 · 팝오버) 위치가 화면이 아니라 그 상자 기준이 되기 때문이다.
+   */
+  --animate-fade-in: fade-in var(--duration-base) var(--ease-soft) backwards;
+  --animate-fade-up: fade-up var(--duration-slow) var(--ease-soft) backwards;
+  --animate-fade-down: fade-down var(--duration-base) var(--ease-soft) backwards;
+  --animate-pop: pop var(--duration-slow) var(--ease-spring) backwards;
+  --animate-toast-in: toast-in var(--duration-slow) var(--ease-soft) backwards;
+  --animate-toast-out: toast-out var(--duration-base) ease-in forwards;
+  --animate-grow-x: grow-x 700ms var(--ease-soft) backwards;
+  --animate-fill-bar: fill-bar 700ms var(--ease-soft) backwards;
+  --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes fade-up {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+  @keyframes fade-down {
+    from {
+      opacity: 0;
+      transform: translateY(-6px);
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: scale(0.4);
+    }
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(16px) scale(0.97);
+    }
+  }
+  @keyframes toast-out {
+    to {
+      opacity: 0;
+      transform: translateX(24px);
+    }
+  }
+  @keyframes grow-x {
+    from {
+      transform: scaleX(0);
+    }
+  }
+  @keyframes fill-bar {
+    from {
+      transform: translateX(-100%);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(100%);
+    }
+  }
 }
 
-html,
-body {
-  height: 100%;
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+  body {
+    @apply bg-canvas text-sm text-slate-900 antialiased;
+    letter-spacing: -0.006em;
+  }
+  h1,
+  h2,
+  h3,
+  h4 {
+    letter-spacing: -0.014em;
+  }
+  ::selection {
+    background: var(--color-brand-100);
+  }
+  button,
+  a,
+  summary,
+  [role="button"] {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-brand-500);
+    outline-offset: 2px;
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-slate-300) transparent;
+  }
+
+  /* 체크박스 · 라디오: 켜면 배경이 차고 표시가 튀어나온다. 색은 --check로 바꾼다 */
+  input:is([type="checkbox"], [type="radio"]) {
+    appearance: none;
+    display: inline-grid;
+    place-content: center;
+    flex-shrink: 0;
+    width: 1rem;
+    height: 1rem;
+    border: 1.5px solid var(--color-slate-300);
+    border-radius: 0.3125rem;
+    background: #fff;
+    cursor: pointer;
+    transition:
+      background-color var(--duration-fast) var(--ease-soft),
+      border-color var(--duration-fast) var(--ease-soft),
+      transform var(--duration-fast) var(--ease-soft);
+  }
+  input[type="radio"] {
+    border-radius: 9999px;
+  }
+  input:is([type="checkbox"], [type="radio"])::before {
+    content: "";
+    width: 0.625rem;
+    height: 0.625rem;
+    background: #fff;
+    transform: scale(0);
+    opacity: 0;
+    transition:
+      transform var(--duration-base) var(--ease-spring),
+      opacity var(--duration-fast) var(--ease-soft);
+  }
+  input[type="checkbox"]::before {
+    clip-path: polygon(13% 47%, 0 60%, 39% 97%, 100% 21%, 86% 9%, 38% 70%);
+  }
+  input[type="radio"]::before {
+    width: 0.375rem;
+    height: 0.375rem;
+    border-radius: 9999px;
+  }
+  input:is([type="checkbox"], [type="radio"]):hover:not(:disabled) {
+    border-color: var(--check, var(--color-brand-500));
+  }
+  input:is([type="checkbox"], [type="radio"]):active:not(:disabled) {
+    transform: scale(0.88);
+  }
+  input:is([type="checkbox"], [type="radio"]):checked {
+    border-color: var(--check, var(--color-brand-600));
+    background: var(--check, var(--color-brand-600));
+  }
+  input:is([type="checkbox"], [type="radio"]):checked::before {
+    transform: scale(1);
+    opacity: 1;
+  }
+  input:is([type="checkbox"], [type="radio"]):disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+  /* 고대비 모드에서는 배경색이 지워져 켜짐 표시가 사라지므로 브라우저 기본 모양을 쓴다 */
+  @media (forced-colors: active) {
+    input:is([type="checkbox"], [type="radio"]) {
+      appearance: auto;
+    }
+  }
 }
-body {
-  @apply bg-slate-50 text-slate-900 antialiased;
+
+/* 자식이 차례로 떠오른다. 늦어도 0.3초 안에 모두 시작한다 */
+@utility stagger {
+  & > * {
+    animation: var(--animate-fade-up);
+  }
+  & > :nth-child(2) {
+    animation-delay: 40ms;
+  }
+  & > :nth-child(3) {
+    animation-delay: 80ms;
+  }
+  & > :nth-child(4) {
+    animation-delay: 120ms;
+  }
+  & > :nth-child(5) {
+    animation-delay: 160ms;
+  }
+  & > :nth-child(6) {
+    animation-delay: 200ms;
+  }
+  & > :nth-child(7) {
+    animation-delay: 240ms;
+  }
+  & > :nth-child(n + 8) {
+    animation-delay: 280ms;
+  }
+}
+
+/* select 화살표를 모든 브라우저에서 같은 모양으로 */
+@utility select-chevron {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%235d6572' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  background-position: right 0.5rem center;
+  background-repeat: no-repeat;
+}
+
+/* 색 막대가 달린 옅은 일정 조각. 색은 --chip으로 넘긴다 */
+@utility chip-tint {
+  background: color-mix(in srgb, var(--chip) 16%, #fff);
+  box-shadow: inset 3px 0 0 var(--chip);
+  color: var(--color-slate-800);
+}
+
+/*
+ * 창(Modal): 열 때와 닫을 때 모두 부드럽게. 모바일은 아래에서 올라온다.
+ * 닫힌 뒤에도 display · overlay를 잠깐 유지해야 닫히는 모습이 보인다. overlay를 모르는 브라우저에서 display만
+ * 유지하면 창이 맨 위 층에서 내려와 엉뚱한 자리에 보이므로, 그런 브라우저에서는 바로 닫는다.
+ */
+.allo-dialog {
+  --from: translateY(8px) scale(0.97);
+  opacity: 0;
+  transform: var(--from);
+  transition:
+    opacity var(--duration-base) var(--ease-soft),
+    transform var(--duration-base) var(--ease-soft);
+}
+.allo-dialog::backdrop {
+  background: rgb(20 24 30 / 0.4);
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-soft);
+}
+@supports (overlay: auto) {
+  .allo-dialog {
+    transition:
+      opacity var(--duration-base) var(--ease-soft),
+      transform var(--duration-base) var(--ease-soft),
+      overlay var(--duration-base) allow-discrete,
+      display var(--duration-base) allow-discrete;
+  }
+  .allo-dialog::backdrop {
+    transition:
+      opacity var(--duration-base) var(--ease-soft),
+      overlay var(--duration-base) allow-discrete,
+      display var(--duration-base) allow-discrete;
+  }
+}
+.allo-dialog[open] {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--duration-slow);
+}
+.allo-dialog[open]::backdrop {
+  opacity: 1;
+}
+@starting-style {
+  .allo-dialog[open] {
+    opacity: 0;
+    transform: var(--from);
+  }
+  .allo-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+@media (max-width: 639px) {
+  .allo-dialog {
+    --from: translateY(100%);
+  }
 }
 
 /* 가입 완료 알림 (WelcomeNotice) */
@@ -25,88 +347,167 @@ body {
   }
 }
 @keyframes welcome-bar {
-  from {
-    width: 100%;
-  }
   to {
-    width: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  [class*="animate-[welcome-in"] {
-    animation: none;
+    transform: scaleX(0);
   }
 }
 
-/* FullCalendar 톤 맞추기 */
+/* ───────── FullCalendar ───────── */
 .fc {
-  --fc-border-color: #e2e8f0;
-  --fc-today-bg-color: #eef2ff;
+  --fc-border-color: var(--color-slate-200);
+  --fc-today-bg-color: color-mix(in srgb, var(--color-brand-50) 60%, transparent);
+  --fc-now-indicator-color: #dc2626;
+  --fc-event-text-color: var(--color-slate-800);
+  --fc-list-event-hover-bg-color: var(--color-slate-50);
+  --fc-neutral-bg-color: var(--color-slate-50);
+  --fc-highlight-color: color-mix(in srgb, var(--color-brand-200) 45%, transparent);
   --fc-button-bg-color: #fff;
-  --fc-button-text-color: #334155;
-  --fc-button-border-color: #e2e8f0;
-  --fc-button-hover-bg-color: #f1f5f9;
-  --fc-button-hover-border-color: #cbd5e1;
-  --fc-button-active-bg-color: #e0e7ff;
-  --fc-button-active-border-color: #c7d2fe;
-  font-size: 0.85rem;
+  --fc-button-text-color: var(--color-slate-700);
+  --fc-button-border-color: var(--color-slate-200);
+  --fc-button-hover-bg-color: var(--color-slate-50);
+  --fc-button-hover-border-color: var(--color-slate-300);
+  --fc-button-active-bg-color: var(--color-brand-50);
+  --fc-button-active-border-color: var(--color-brand-200);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.fc .fc-toolbar.fc-header-toolbar {
+  margin-bottom: 1rem;
+}
+.fc .fc-toolbar-title {
+  @apply text-base font-semibold;
+  letter-spacing: -0.014em;
 }
 .fc .fc-button {
-  @apply text-sm font-medium shadow-none;
+  @apply shadow-control inline-flex h-8 items-center whitespace-nowrap px-3 text-label font-medium;
+  border-radius: var(--radius-lg);
+  transition:
+    background-color var(--duration-fast) var(--ease-soft),
+    border-color var(--duration-fast) var(--ease-soft),
+    color var(--duration-fast) var(--ease-soft),
+    transform var(--duration-fast) var(--ease-soft);
+}
+.fc .fc-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.fc .fc-button:disabled {
+  opacity: 0.5;
+}
+.fc .fc-button .fc-icon {
+  font-size: 1.125rem;
+}
+.fc .fc-button-primary:focus,
+.fc .fc-button-primary:not(:disabled).fc-button-active:focus {
+  box-shadow: var(--shadow-control);
+}
+.fc .fc-button-primary:focus-visible,
+.fc .fc-button-primary:not(:disabled).fc-button-active:focus-visible {
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--color-brand-500);
 }
 .fc .fc-button-primary:not(:disabled).fc-button-active,
 .fc .fc-button-primary:not(:disabled):active {
-  color: #4338ca;
-}
-.fc .fc-toolbar-title {
-  @apply text-lg font-semibold;
-}
-.fc-event {
-  cursor: pointer;
+  color: var(--color-brand-700);
 }
 
-/* 모바일 달력 */
-@media (max-width: 639px) {
-  .fc {
-    font-size: 0.72rem;
-  }
-  .fc .fc-toolbar.fc-header-toolbar {
-    margin-bottom: 0.5rem;
-  }
-  .fc .fc-toolbar.fc-footer-toolbar {
-    margin-top: 0.5rem;
-  }
-  .fc .fc-toolbar-title {
-    font-size: 1rem;
-  }
-  .fc .fc-button {
-    padding: 0.3rem 0.55rem;
-  }
-  .fc .fc-daygrid-day-number {
-    padding: 2px 4px;
-  }
-  .fc .fc-daygrid-event {
-    margin-top: 1px;
-  }
-  .fc .fc-daygrid-dot-event .fc-event-title {
-    font-weight: 500;
-  }
-  .fc .fc-daygrid-day-frame {
-    min-height: 4.2rem;
-  }
-  /* 목록 보기: 띄어쓰기 없는 긴 제목이 표를 화면 밖으로 늘리지 않게 */
-  .fc .fc-list-event-title {
-    overflow-wrap: anywhere;
-  }
+/* 바깥 테두리는 카드가 맡고, 안쪽 줄만 남긴다 */
+.fc .fc-scrollgrid {
+  border-radius: var(--radius-lg);
+  /* hidden이면 표가 스크롤 상자가 되어, 스크롤할 때 위에 붙어 있어야 할 요일 줄이 함께 올라가 버린다 */
+  overflow: clip;
 }
-@media (max-width: 639px) {
-  /* 좁은 칸에서 제목이 더 보이도록 점 숨김 */
-  .fc .fc-daygrid-event-dot {
-    display: none;
-  }
-  .fc .fc-daygrid-dot-event {
-    padding: 0 1px;
-  }
+.fc .fc-col-header-cell-cushion {
+  @apply py-2 text-xs font-medium text-slate-500;
+}
+.fc .fc-daygrid-day-frame {
+  animation: var(--animate-fade-in);
+}
+/* 주 · 일 보기의 종일 줄은 낮게 두고, 월 보기 칸만 높인다 */
+.fc .fc-dayGridMonth-view .fc-daygrid-day-frame {
+  min-height: 4.5rem;
+}
+.fc .fc-daygrid-day {
+  transition: background-color var(--duration-fast) var(--ease-soft);
+}
+.fc .fc-daygrid-day:not(.fc-day-today):hover {
+  background: var(--color-slate-50);
+}
+.fc .fc-daygrid-day-number {
+  @apply m-1 rounded-md px-1.5 py-0.5 text-xs font-medium text-slate-700;
+}
+.fc .fc-day-other .fc-daygrid-day-top {
+  opacity: 0.45;
+}
+
+/*
+ * 일정 조각: 일정 색을 옅게 깔고 왼쪽에 색 막대를 둔다.
+ * FullCalendar가 색을 inline style로 넣으므로 그 위에 흰색을 덮어 옅게 만든다 (테두리 색은 그대로 막대가 된다).
+ */
+.fc .fc-event {
+  cursor: pointer;
+}
+.fc .fc-h-event,
+.fc .fc-v-event {
+  border-width: 0 0 0 3px;
+  border-radius: 0.25rem;
+  background-image: linear-gradient(rgb(255 255 255 / 0.84), rgb(255 255 255 / 0.84));
+  background-clip: padding-box;
+  transition: box-shadow var(--duration-fast) var(--ease-soft);
+}
+.fc .fc-h-event:not(.fc-event-start) {
+  border-left-width: 0;
+}
+.fc .fc-h-event:hover,
+.fc .fc-v-event:hover {
+  box-shadow: var(--shadow-raised);
+}
+.fc .fc-daygrid-event {
+  @apply text-xs;
+}
+.fc .fc-daygrid-block-event .fc-event-time,
+.fc .fc-daygrid-block-event .fc-event-title {
+  padding: 1px 4px;
+}
+.fc .fc-event-time {
+  font-weight: 400;
+  color: var(--color-slate-500);
+}
+.fc .fc-event-title {
+  font-weight: 500;
+}
+.fc .fc-daygrid-dot-event {
+  border-radius: 0.25rem;
+  color: var(--color-slate-700);
+  transition: background-color var(--duration-fast) var(--ease-soft);
+}
+.fc .fc-daygrid-dot-event:hover {
+  background: var(--color-slate-100);
+}
+.fc .fc-daygrid-more-link {
+  @apply rounded px-1 text-xs font-medium text-slate-500;
+}
+.fc .fc-timegrid-slot-label-cushion,
+.fc .fc-timegrid-axis-cushion {
+  @apply text-xs text-slate-500;
+}
+.fc .fc-more-popover {
+  @apply shadow-pop overflow-hidden rounded-xl border-slate-200;
+  animation: var(--animate-fade-down);
+}
+.fc .fc-more-popover .fc-popover-header {
+  @apply bg-slate-50 px-3 py-2 text-xs font-semibold;
+}
+.fc .fc-list {
+  @apply overflow-clip rounded-lg;
+}
+.fc .fc-list-day-cushion {
+  @apply px-4 py-2 text-xs font-semibold text-slate-600;
+}
+.fc .fc-list-event td {
+  @apply px-4 py-2.5;
+  transition: background-color var(--duration-fast) var(--ease-soft);
+}
+.fc .fc-list-empty {
+  @apply bg-white text-sm text-slate-400;
 }
 
 /* 공휴일 · 회사 휴무일: 날짜 숫자를 빨갛게 */
@@ -116,4 +517,69 @@ body {
 }
 .fc .allo-holiday {
   cursor: default;
+}
+/* 오늘: 날짜 숫자를 브랜드 색으로 채운다 (쉬는 날이어도) */
+.fc .fc-daygrid-day.fc-day-today .fc-daygrid-day-number {
+  background: var(--color-brand-600);
+  color: #fff;
+}
+
+/* 모바일 달력 */
+@media (max-width: 639px) {
+  .fc {
+    font-size: 0.75rem;
+  }
+  .fc .fc-toolbar.fc-header-toolbar {
+    margin-bottom: 0.75rem;
+    padding-inline: 0.5rem;
+  }
+  .fc .fc-toolbar.fc-footer-toolbar {
+    margin-top: 0.75rem;
+  }
+  .fc .fc-button {
+    height: 2.25rem;
+  }
+  .fc .fc-daygrid-day-number {
+    margin: 2px;
+    padding: 0 4px;
+  }
+  .fc .fc-daygrid-event {
+    margin-top: 1px;
+    font-size: 0.6875rem;
+  }
+  .fc .fc-daygrid-block-event .fc-event-title {
+    padding-inline: 2px;
+  }
+  .fc .fc-daygrid-day-top {
+    min-height: 1.5rem;
+  }
+  /* 좁은 칸에서 제목이 더 보이도록 점 숨김 */
+  .fc .fc-daygrid-event-dot {
+    display: none;
+  }
+  .fc .fc-daygrid-dot-event {
+    padding: 0 1px;
+  }
+}
+
+/* 움직임 줄이기를 켠 사용자: 모든 움직임을 끈다 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* 목록 보기: 띄어쓰기 없는 긴 제목이 표를 화면 밖으로 늘리지 않게 */
+@media (max-width: 639px) {
+  .fc .fc-list-event-title {
+    overflow-wrap: anywhere;
+  }
 }

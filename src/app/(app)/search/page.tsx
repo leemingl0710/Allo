@@ -2,7 +2,7 @@ import clsx from "clsx";
 import Link from "next/link";
 import { requireUser } from "@/auth";
 import { searchAll } from "@/server/search";
-import { Badge, Card, ColorDot } from "@/components/ui";
+import { Badge, Card, ColorDot, PageHeader } from "@/components/ui";
 import { MEMO_KIND_META, STATUS_META } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/dates";
 
@@ -15,7 +15,7 @@ function Highlight({ text, q }: { text: string; q: string }) {
   return (
     <>
       {text.slice(0, i)}
-      <mark className="rounded bg-yellow-100 px-0.5">{text.slice(i, i + q.length)}</mark>
+      <mark className="rounded-sm bg-brand-100 px-0.5 text-brand-800">{text.slice(i, i + q.length)}</mark>
       {text.slice(i + q.length)}
     </>
   );
@@ -36,8 +36,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   const total = r.projects.length + r.events.length + r.todos.length + r.memos.length;
 
   return (
-    <div className="space-y-4">
-      <h1 className="break-words text-xl font-bold">{q ? `'${q}' 검색 결과 ${total}건` : "검색어를 입력하세요"}</h1>
+    <div className="stagger space-y-4">
+      <PageHeader title={q ? `'${q}' 검색 결과 ${total}건` : "검색어를 입력하세요"} />
       {q && total === 0 && <p className="text-sm text-slate-500">일치하는 프로젝트, 일정, 할 일, 메모가 없습니다.</p>}
 
       {r.projects.length > 0 && (
@@ -106,9 +106,9 @@ function ProjectTag({ project }: { project: { name: string; color: string } | nu
 
 function Group({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
   return (
-    <Card>
-      <h2 className="border-b border-slate-100 px-4 py-2.5 text-sm font-semibold">
-        {title} <span className="text-xs font-normal text-slate-400">{count}</span>
+    <Card className="overflow-hidden">
+      <h2 className="border-b border-slate-100 px-4 py-3 text-sm font-semibold sm:px-5">
+        {title} <span className="ml-0.5 text-xs font-normal text-slate-400 tabular-nums">{count}</span>
       </h2>
       <ul className="divide-y divide-slate-100">{children}</ul>
     </Card>
@@ -118,7 +118,7 @@ function Group({ title, count, children }: { title: string; count: number; child
 function Row({ href, children }: { href: string; children: React.ReactNode }) {
   return (
     <li>
-      <Link href={href} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm hover:bg-slate-50 sm:flex-nowrap sm:py-2.5">
+      <Link href={href} prefetch={false} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm transition-colors hover:bg-slate-50 focus-visible:-outline-offset-2 sm:flex-nowrap sm:px-5">
         {children}
       </Link>
     </li>

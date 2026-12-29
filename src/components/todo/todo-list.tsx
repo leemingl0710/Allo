@@ -61,7 +61,7 @@ export function TodoList({
           <button
             key={f}
             onClick={() => setFilter(f)}
-            className={clsx("rounded-full px-2.5 py-1", filter === f ? "bg-slate-900 text-white" : "text-slate-500 hover:bg-slate-100")}
+            className={clsx("h-7 rounded-md px-2.5 font-medium tabular-nums transition active:scale-95", filter === f ? "bg-slate-100 text-slate-900" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800")}
           >
             {f === "open" ? `진행 ${todos.filter((t) => !t.done).length}` : f === "done" ? `완료 ${todos.filter((t) => t.done).length}` : "전체"}
           </button>
@@ -70,7 +70,7 @@ export function TodoList({
       {shown.length === 0 ? (
         <Empty>할 일이 없습니다.</Empty>
       ) : (
-        <ul className={clsx("divide-y divide-slate-100", scroll && "max-h-96 overflow-y-auto overscroll-contain pr-1")}>
+        <ul className={clsx("stagger divide-y divide-slate-100", scroll && "max-h-96 overflow-y-auto overscroll-contain pr-1")}>
           {shown.map((t) => (
             <TodoRow key={t.id} todo={t} canEdit={canEdit && t.canEdit !== false} showProject={showProject} onEdit={() => setEditing(t)} />
           ))}
@@ -101,7 +101,7 @@ export function TodoRow({
   useEffect(() => setDone(t.done), [t.done]);
   const overdue = !done && t.dueDate && new Date(t.dueDate) < startOfAppDay();
   return (
-    <li className="group flex items-center gap-3 py-2">
+    <li className="group relative flex items-center gap-3 py-2.5">
       <input
         type="checkbox"
         checked={done}
@@ -111,12 +111,12 @@ export function TodoRow({
           setDone(next);
           if (!handleResult(await toggleTodo(t.id, next))) setDone(!next);
         }}
-        className="size-5 shrink-0 accent-brand-600 sm:size-4"
+        className="size-5 sm:size-[1.125rem]"
         aria-label={`${t.title} 완료`}
       />
       <div className="min-w-0 flex-1">
-        <p className={clsx("truncate text-sm", done && "text-slate-400 line-through")}>{t.title}</p>
-        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+        <p className={clsx("truncate text-sm transition-colors duration-300", done && "text-slate-400 line-through")}>{t.title}</p>
+        <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 tabular-nums">
           {showProject && t.project && (
             <span className="flex max-w-full items-center gap-1">
               <ColorDot color={t.project.color} className="size-2" /> <span className={metaText}>{t.project.name}</span>
@@ -131,15 +131,15 @@ export function TodoRow({
           {t.event && <span className={metaText}>↳ {t.event.title}</span>}
         </div>
       </div>
-      <span className={clsx("text-xs", PRIORITY_META[t.priority].cls)}>{PRIORITY_META[t.priority].label}</span>
+      <span className={clsx("shrink-0 text-xs font-medium", PRIORITY_META[t.priority].cls)}>{PRIORITY_META[t.priority].label}</span>
       {canEdit && onEdit && (
-        <div className="flex transition focus-within:opacity-100 md:opacity-0 md:group-hover:opacity-100">
-          <button onClick={onEdit} className="rounded p-1.5 text-slate-400 hover:bg-slate-100" aria-label="수정">
+        <div className="flex shrink-0 items-center bg-white transition-opacity [@media(hover:hover)]:md:absolute [@media(hover:hover)]:md:inset-y-px [@media(hover:hover)]:md:right-0 [@media(hover:hover)]:md:pl-2 [@media(hover:hover)]:md:not-group-hover:not-focus-within:pointer-events-none [@media(hover:hover)]:md:not-group-hover:not-focus-within:opacity-0">
+          <button onClick={onEdit} className="rounded-md p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-90" aria-label="수정">
             <Pencil size={14} />
           </button>
           <button
             onClick={async () => confirm("삭제할까요?") && handleResult(await deleteTodo(t.id), "삭제했습니다.")}
-            className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+            className="rounded-md p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600 active:scale-90"
             aria-label="삭제"
           >
             <Trash2 size={14} />
@@ -191,9 +191,9 @@ export function QuickAdd({ projectId }: { projectId: string | null }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="flex w-full items-center gap-3 rounded-md py-2 text-sm text-slate-400 hover:bg-slate-50 hover:text-slate-600"
+        className="flex w-full items-center gap-3 rounded-md py-2 text-sm text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-800"
       >
-        <Plus size={16} className="size-5 shrink-0 sm:size-4" /> 새 작업
+        <Plus size={16} className="size-5 shrink-0 sm:size-[1.125rem]" /> 새 작업
       </button>
     );
   }
@@ -206,9 +206,9 @@ export function QuickAdd({ projectId }: { projectId: string | null }) {
         // 아무것도 적지 않고 다른 곳을 누르면 닫는다 (적은 내용은 Enter 전까지 남겨 둔다)
         if (!e.currentTarget.contains(e.relatedTarget as Node | null) && !title.trim() && !due) close();
       }}
-      className="flex items-center gap-3 rounded-md bg-slate-50 py-1.5 pr-1.5"
+      className="flex animate-fade-in items-center gap-3 rounded-md bg-slate-50 py-1.5 pr-1.5"
     >
-      <span className="size-5 shrink-0 rounded border border-slate-300 bg-white sm:size-4" aria-hidden />
+      <span className="size-5 shrink-0 rounded-[0.3125rem] border-[1.5px] border-slate-300 bg-white sm:size-[1.125rem]" aria-hidden />
       <input
         autoFocus
         value={title}
@@ -301,7 +301,7 @@ function TodoEditForm({ todo, events, onDone }: { todo: TodoDTO; events: EventOp
           </Field>
         )}
       </div>
-      {todo.done && <Badge className="bg-green-100 text-green-700">완료됨</Badge>}
+      {todo.done && <Badge className="bg-green-50 text-green-700">완료됨</Badge>}
       <div className={clsx(modalFooter, "justify-end")}>
         <Button type="button" variant="secondary" onClick={onDone}>취소</Button>
         <Button type="submit">저장</Button>
