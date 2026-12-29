@@ -1,6 +1,7 @@
 import "server-only";
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import nodemailer, { type Transporter } from "nodemailer";
 import { Resend } from "resend";
 
 export type Mail = { to: string; subject: string; html: string; text: string };
@@ -8,19 +9,63 @@ export type Mail = { to: string; subject: string; html: string; text: string };
 const OUTBOX_DIR = join(process.cwd(), ".mail-outbox");
 
 /**
- * 메일 발송. RESEND_API_KEY가 없으면 실제로 보내지 않고
- * 개발용 메일함(.mail-outbox/outbox.jsonl)과 서버 콘솔에 남긴다.
+ * 메일 발송. 아래 순서로 처음 설정된 방법을 쓴다.
+ * 1. Gmail SMTP: GMAIL_USER + GMAIL_APP_PASSWORD (Google 앱 비밀번호)
+ * 2. Resend: RESEND_API_KEY (+ EMAIL_FROM)
+ * 3. 개발용 메일함: 실제로 보내지 않고 .mail-outbox/outbox.jsonl과 서버 콘솔에 남긴다.
+ *    운영에서는 ALLOW_DEV_OUTBOX=true일 때만 허용한다.
  */
 export async function sendMail(mail: Mail) {
-  const key = process.env.RESEND_API_KEY;
-  if (!key) {
-    if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_OUTBOX !== "true")
-      throw new Error("RESEND_API_KEY가 설정되지 않았습니다.");
-    await mkdir(OUTBOX_DIR, { recursive: true });
-    await appendFile(join(OUTBOX_DIR, "outbox.jsonl"), JSON.stringify({ ...mail, at: new Date().toISOString() }) + "\n");
-    console.log(`\n[개발 메일함] → ${mail.to}\n제목: ${mail.subject}\n${mail.text}\n`);
-    return;
+  const gmailUser = process.env.GMAIL_USER?.trim();
+  // 앱 비밀번호는 "abcd efgh ijkl mnop"처럼 띄어 써서 보여 주므로 공백을 지운다
+  const gmailPass = process.env.GMAIL_APP_PASSWORD?.replace(/\s+/g, "");
+  if (gmailUser && gmailPass) return sendViaGmail(mail, gmailUser, gmailPass);
+
+  const key = process.env.RESEND_API_KEY?.trim();
+  if (key) return sendViaResend(mail, key);
+
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_OUTBOX !== "true")
+    throw new Error("메일 발송 설정이 없습니다. GMAIL_USER/GMAIL_APP_PASSWORD 또는 RESEND_API_KEY를 설정하세요.");
+  await mkdir(OUTBOX_DIR, { recursive: true });
+  await appendFile(join(OUTBOX_DIR, "outbox.jsonl"), JSON.stringify({ ...mail, at: new Date().toISOString() }) + "\n");
+  console.log(`\n[개발 메일함] → ${mail.to}\n제목: ${mail.subject}\n${mail.text}\n`);
+}
+
+let gmail: { key: string; transporter: Transporter } | undefined;
+
+async function sendViaGmail(mail: Mail, user: string, pass: string) {
+  const cacheKey = `${user}:${pass}`;
+  if (gmail?.key !== cacheKey) {
+    gmail = {
+      key: cacheKey,
+      transporter: nodemailer.createTransport({
+        host: "smtp.gmail.com",
+        port: 465,
+        secure: true,
+        auth: { user, pass },
+        // 응답이 없을 때 버튼이 '보내는 중'에 오래 멈춰 있지 않도록 짧게 끊는다
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 15_000,
+      }),
+    };
   }
+  try {
+    // Gmail은 보낸 사람 주소를 로그인한 계정으로 바꾸므로 표시 이름만 Allo로 붙인다
+    await gmail.transporter.sendMail({
+      from: { name: "Allo", address: user },
+      to: mail.to,
+      subject: mail.subject,
+      html: mail.html,
+      text: mail.text,
+    });
+  } catch (e) {
+    console.error("메일 발송 실패 (Gmail SMTP)", e);
+    throw new Error(e instanceof Error ? e.message : "메일 발송 실패");
+  }
+}
+
+async function sendViaResend(mail: Mail, key: string) {
   const resend = new Resend(key);
   const { error } = await resend.emails.send({
     from: process.env.EMAIL_FROM || "Allo <onboarding@resend.dev>",
@@ -30,7 +75,7 @@ export async function sendMail(mail: Mail) {
     text: mail.text,
   });
   if (error) {
-    console.error("메일 발송 실패", error);
+    console.error("메일 발송 실패 (Resend)", error);
     throw new Error(error.message);
   }
 }
