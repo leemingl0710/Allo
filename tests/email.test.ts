@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-const { isConnectionError, mailConfigured } = await import("@/lib/email");
+const { definitelyNotAccepted, isConnectionError, mailConfigured } = await import("@/lib/email");
 
 describe("isConnectionError", () => {
   it("연결이 끊기거나 응답이 없는 오류만 다시 보낼 대상으로 본다", () => {
@@ -15,6 +15,27 @@ describe("isConnectionError", () => {
     expect(isConnectionError(new Error("x"))).toBe(false);
     expect(isConnectionError(null)).toBe(false);
     expect(isConnectionError("ECONNRESET")).toBe(false);
+  });
+});
+
+describe("definitelyNotAccepted", () => {
+  const err = (props: object) => Object.assign(new Error("x"), props);
+  // nodemailer는 어느 단계에서 끊겨도 command를 "CONN"으로 남긴다
+  const timeout = err({ code: "ETIMEDOUT", command: "CONN" });
+
+  it("같은 시간 초과라도 본문을 보내기 전이면 확실히 안 갔고, 보낸 뒤면 알 수 없다", () => {
+    expect(definitelyNotAccepted(timeout, false)).toBe(true);
+    expect(definitelyNotAccepted(timeout, true)).toBe(false);
+  });
+
+  it("본문 뒤라도 서버가 거절했으면 확실히 안 갔다", () => {
+    expect(definitelyNotAccepted(err({ code: "EMESSAGE", command: "DATA", responseCode: 552 }), true)).toBe(true);
+    expect(definitelyNotAccepted(err({ code: "EENVELOPE", command: "API" }), true)).toBe(true);
+  });
+
+  it("본문 뒤의 그 밖의 오류는 알 수 없다", () => {
+    expect(definitelyNotAccepted(err({ code: "ECONNECTION", responseCode: 250 }), true)).toBe(false);
+    expect(definitelyNotAccepted(null, true)).toBe(false);
   });
 });
 

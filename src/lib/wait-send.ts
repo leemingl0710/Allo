@@ -4,8 +4,8 @@ import type { SendStatus } from "@/lib/verification";
 export const FAILED_RETRY_SEC = 10;
 /** 응답 뒤 발송이 실패했을 때 보여 주는 문구 (서버의 번호 확인도 같은 문구를 쓴다) */
 export const SEND_FAILED_MESSAGE = "인증 메일을 보내지 못했습니다. 인증번호를 다시 요청해 주세요.";
-/** 기다려도 발송 결과가 나오지 않았을 때 */
-export const SEND_UNKNOWN_MESSAGE = "발송 확인이 늦어지고 있습니다. 메일이 오지 않으면 잠시 후 다시 요청해 주세요.";
+/** 메일이 갔는지 알 수 없을 때 (본문을 보낸 뒤 응답이 없었거나, 기다려도 발송 결과가 나오지 않음) */
+export const SEND_UNKNOWN_MESSAGE = "메일이 보내졌는지 확인하지 못했습니다. 메일이 오지 않았다면 잠시 후 다시 요청해 주세요.";
 
 type StatusResult = { ok: true; data?: SendStatus } | { ok: false; error: string };
 
@@ -18,7 +18,7 @@ export async function waitForSend(
   check: () => Promise<StatusResult>,
   isStale: () => boolean,
   timeoutMs = 50_000,
-): Promise<SendStatus | "stale" | "unknown"> {
+): Promise<SendStatus | "stale"> {
   const until = Date.now() + timeoutMs;
   let delay = 600;
   while (Date.now() < until) {
