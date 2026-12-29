@@ -8,7 +8,7 @@ const randomIp = () => `2001:db8:${[0, 0].map(() => Math.floor(Math.random() * 0
 test("주소를 바꿔 가며 가입 인증번호를 요청하면 IP 제한에 걸린다", async ({ browser }) => {
   const id = uid();
   const page = await (await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": randomIp() } })).newPage();
-  await go(page, "/signup");
+  await go(page, "/signup?type=personal");
   const limited = page.getByText(/요청이 너무 많습니다\. \d+분 후에 다시 시도해 주세요\./);
   for (let i = 1; i <= 11; i++) {
     await page.getByLabel("이메일 주소").fill(`r${i}${id}@e2e.test`);
@@ -21,7 +21,7 @@ test("주소를 바꿔 가며 가입 인증번호를 요청하면 IP 제한에 �
 
   // 다른 IP에서는 바로 요청할 수 있다
   const other = await (await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": randomIp() } })).newPage();
-  await go(other, "/signup");
+  await go(other, "/signup?type=personal");
   await other.getByLabel("이메일 주소").fill(`other${id}@e2e.test`);
   await other.getByRole("button", { name: "인증번호 받기" }).click();
   await expect(other.getByRole("button", { name: /다시 받기/ })).toBeVisible();

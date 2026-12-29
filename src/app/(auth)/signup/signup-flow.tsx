@@ -1,8 +1,9 @@
 "use client";
 
 import clsx from "clsx";
-import { Check } from "lucide-react";
+import { Building2, Check, ChevronRight, User } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { checkUsername, requestSignupCode, signupAction, signupCodeStatus, verifySignupCode } from "@/server/actions/auth";
 import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
@@ -19,6 +20,18 @@ const inputCls = "h-11 rounded border-[#D5DBE1] placeholder:text-[#8A939C] sm:h-
 const btnCls = "h-11 shrink-0 sm:h-11";
 /** 입력칸 옆 버튼(중복 확인, 확인)과 도메인 선택 칸은 같은 폭으로 맞춰 오른쪽 끝선을 정렬한다 */
 const sideW = "w-[120px]";
+
+const cardCls =
+  "my-6 w-full max-w-[520px] space-y-5 rounded-lg bg-white px-5 py-8 text-[#1F2328] shadow-[0_2px_10px_rgba(16,60,80,0.12)] sm:px-10 sm:py-11";
+
+/** 가입 유형. param은 주소의 ?type= 값이다 (없거나 모르는 값이면 유형 선택 화면) */
+const TYPES = [
+  { value: "PERSONAL", param: "personal", label: "개인", hint: "혼자 쓰거나 나중에 초대로 회사에 합류", Icon: User },
+  { value: "COMPANY", param: "company", label: "회사", hint: "새 회사를 만들고 관리자가 됩니다", Icon: Building2 },
+] as const;
+
+/** 단계 이동은 주소만 바꾼다. 서버를 다시 부르지 않고, 뒤로 가기와 새로고침에도 단계가 유지된다. */
+const goToStep = (param?: string) => window.history.pushState(null, "", param ? `/signup?type=${param}` : "/signup");
 
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
@@ -50,9 +63,31 @@ function Msg({ tone, children }: { tone: "ok" | "err" | "info"; children: React.
   );
 }
 
+function Header() {
+  return (
+    <div className="border-b border-slate-100 pb-5">
+      <Logo size={40} className="mb-4" />
+      <h1 className="text-2xl font-bold">회원가입</h1>
+      <p className="mt-1.5 text-[13px] text-[#4A535C]">회원이 되어 다양한 혜택을 경험해 보세요!</p>
+    </div>
+  );
+}
+
+function LoginLink() {
+  return (
+    <p className="text-center text-sm text-slate-500">
+      이미 계정이 있나요?{" "}
+      <Link href="/login" className="font-medium text-brand-600">
+        로그인
+      </Link>
+    </p>
+  );
+}
+
 /** invite: 초대 링크로 들어온 경우 그 회사 (개인으로 가입하면서 합류) */
 export function SignupFlow({ invite }: { invite?: { code: string; companyName: string } }) {
-  const [accountType, setAccountType] = useState<"PERSONAL" | "COMPANY">("PERSONAL");
+  const typeParam = useSearchParams().get("type");
+  const type = invite ? undefined : TYPES.find((t) => t.param === typeParam);
   const [companyName, setCompanyName] = useState("");
 
   const [username, setUsername] = useState("");
@@ -85,6 +120,16 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
   const idChecked = !!idStatus?.ok && idStatus.value === username.trim().toLowerCase();
   const passwordInvalid = password.length > 0 && !signupPasswordSchema.safeParse(password).success;
   const passwordMismatch = passwordConfirm.length > 0 && password !== passwordConfirm;
+
+  // 단계가 바뀌면 새 화면의 첫머리로 초점을 옮겨 화면 낭독기와 키보드 사용자가 이어 가게 한다 (첫 진입은 제외)
+  const stepRef = useRef<HTMLDivElement>(null);
+  const shownParam = useRef(type?.param);
+  useEffect(() => {
+    if (shownParam.current === type?.param) return;
+    shownParam.current = type?.param;
+    setFormError(null);
+    stepRef.current?.focus();
+  }, [type?.param]);
 
   // 재발송 대기 시간, 인증번호 남은 시간
   useEffect(() => {
@@ -193,7 +238,7 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
           ? "비밀번호가 일치하지 않습니다."
           : !verified
             ? "이메일 인증을 완료해 주세요."
-            : !invite && accountType === "COMPANY" && !companyName.trim()
+            : type?.value === "COMPANY" && !companyName.trim()
               ? "회사 이름을 입력하세요."
               : null;
     if (err) return setFormError(err);
@@ -211,61 +256,85 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
           : "인증번호 다시 받기"
         : "인증번호 받기";
 
+  // 가입 처리 중에 뒤로 가면 결과가 유형 선택 화면에서 도착할 수 있어 두 화면 모두에 보여 준다
+  // (인증번호 오류는 입력 화면에서는 이메일 칸 아래에 뜨므로 유형 선택 화면에서만 여기에 보인다)
+  const choosing = !invite && !type;
+  const boxError = formError ?? (choosing && emailMsg === state?.error ? emailMsg : null);
+  const errorBox = boxError && (
+    <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+      {boxError}
+    </p>
+  );
+
+  if (choosing) {
+    return (
+      <>
+        <div aria-hidden="true" className="fixed inset-0 -z-10 bg-white" />
+        <div className={cardCls}>
+          <Header />
+          <div ref={stepRef} tabIndex={-1} role="group" aria-labelledby="su-type-title" className="space-y-3 outline-none">
+            <h2 id="su-type-title" className="text-[15px] font-bold">
+              가입 유형을 선택해 주세요
+            </h2>
+            {TYPES.map(({ value, param, label, hint, Icon }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => goToStep(param)}
+                className="flex w-full cursor-pointer items-center gap-4 rounded border border-[#D5DBE1] px-4 py-5 text-left outline-none hover:border-brand-600 hover:bg-brand-50 focus-visible:border-brand-600 focus-visible:ring-2 focus-visible:ring-brand-200"
+              >
+                <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+                  <Icon className="size-5" aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-base font-bold">{label}</span>
+                  <span className="mt-0.5 block break-keep text-[13px] text-[#4A535C]">{hint}</span>
+                </span>
+                <ChevronRight className="size-5 shrink-0 text-[#8A939C]" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+          {errorBox}
+          <LoginLink />
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <div aria-hidden="true" className="fixed inset-0 -z-10 bg-white" />
-      <form
-        onSubmit={submit}
-        noValidate
-        className="my-6 w-full max-w-[520px] space-y-5 rounded-lg bg-white px-5 py-8 text-[#1F2328] shadow-[0_2px_10px_rgba(16,60,80,0.12)] sm:px-10 sm:py-11"
-      >
-        <div className="border-b border-slate-100 pb-5">
-          <Logo size={40} className="mb-4" />
-          <h1 className="text-2xl font-bold">회원가입</h1>
-          <p className="mt-1.5 text-[13px] text-[#4A535C]">회원이 되어 다양한 혜택을 경험해 보세요!</p>
-        </div>
+      <form onSubmit={submit} noValidate className={cardCls}>
+        <Header />
 
-        {invite ? (
+        {invite && (
           <div className="rounded border border-brand-100 bg-brand-50 px-3 py-2.5 text-[13px] text-brand-700">
             가입하면 <strong>{invite.companyName}</strong>에 구성원으로 합류합니다.
             <input type="hidden" name="invite" value={invite.code} />
             <input type="hidden" name="accountType" value="PERSONAL" />
           </div>
-        ) : (
-          <fieldset className="space-y-1.5">
-            <legend className="text-[13px] font-bold text-[#1F2328]">가입 유형</legend>
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  ["PERSONAL", "개인", "혼자 쓰거나 나중에 초대로 회사에 합류"],
-                  ["COMPANY", "회사", "새 회사를 만들고 관리자가 됩니다"],
-                ] as const
-              ).map(([value, label, hint]) => (
-                <label
-                  key={value}
-                  className={clsx(
-                    "flex cursor-pointer flex-col rounded border px-3 py-2 text-[13px] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-brand-200",
-                    accountType === value ? "border-brand-600 bg-brand-50" : "border-[#D5DBE1] hover:bg-slate-50",
-                  )}
-                >
-                  <span className="flex items-center gap-2 font-bold">
-                    <input
-                      type="radio"
-                      name="accountType"
-                      value={value}
-                      checked={accountType === value}
-                      onChange={() => setAccountType(value)}
-                      className="accent-brand-600"
-                    />
-                    {label}
-                  </span>
-                  <span className="mt-0.5 text-xs text-[#4A535C]">{hint}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
         )}
-        {!invite && accountType === "COMPANY" && (
+        {type && (
+          <div
+            ref={stepRef}
+            tabIndex={-1}
+            className="flex items-center justify-between gap-3 rounded border border-brand-100 bg-brand-50 px-3 py-2.5 text-[13px] outline-none"
+          >
+            <p>
+              가입 유형: <strong className="text-brand-700">{type.label}</strong>
+            </p>
+            <button
+              type="button"
+              className="shrink-0 text-xs text-[#4A535C] underline hover:text-[#1F2328] disabled:opacity-50"
+              disabled={finishing}
+              onClick={() => goToStep()}
+            >
+              가입 유형 변경
+            </button>
+            <input type="hidden" name="accountType" value={type.value} />
+          </div>
+        )}
+        {type?.value === "COMPANY" && (
           <Row label="회사 이름" htmlFor="su-company">
             <Input
               id="su-company"
@@ -453,23 +522,14 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
           )}
         </Row>
 
-        {formError && (
-          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-            {formError}
-          </p>
-        )}
+        {errorBox}
 
         <div className="flex justify-center border-t border-slate-100 pt-6">
           <Button type="submit" className={clsx(btnCls, "w-[160px]")} disabled={!verified || finishing}>
             {finishing ? "처리 중…" : "가입완료"}
           </Button>
         </div>
-        <p className="text-center text-sm text-slate-500">
-          이미 계정이 있나요?{" "}
-          <Link href="/login" className="font-medium text-brand-600">
-            로그인
-          </Link>
-        </p>
+        <LoginLink />
       </form>
     </>
   );

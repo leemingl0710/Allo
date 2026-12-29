@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { after } from "next/server";
 import type { Prisma, VerificationPurpose } from "@prisma/client";
 import { db } from "@/lib/db";
-import { mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
+import { MailUncertainError, mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
 import { clientIp, mailRules, pruneRateLimit, takeRateLimit } from "@/lib/rate-limit";
 // 발송 실패 뒤 재요청 대기(초)와 실패 문구는 화면과 함께 쓴다. 대기는 짧게 두되 0이면 실패하는 주소로 요청을 쏟아부을 수 있다.
 import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE } from "@/lib/wait-send";
@@ -51,14 +51,15 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
     // 쿨다운은 주소 단위: 여러 계정이 같은 주소로 메일을 쏟아붓지 못하게 한다 (번호 자체는 사용자별로 보관)
     // 발송에 실패한 기록은 메일이 가지 않았으므로 실패한 때부터 FAILED_RETRY_SEC만 기다리게 한다
+    // (둘 다 찍힌 기록은 메일이 갔을 수 있으므로 원래 쿨다운을 지킨다)
     const recent = await tx.emailVerification.findFirst({
       where: { email, purpose },
       orderBy: { createdAt: "desc" },
-      select: { createdAt: true, sendFailedAt: true },
+      select: { createdAt: true, sentAt: true, sendFailedAt: true },
     });
     if (recent) {
       const since = (d: Date) => Math.floor((Date.now() - d.getTime()) / 1000);
-      const wait = recent.sendFailedAt
+      const wait = recent.sendFailedAt && !recent.sentAt
         ? FAILED_RETRY_SEC - since(recent.sendFailedAt)
         : RESEND_COOLDOWN_SEC - since(recent.createdAt);
       if (wait > 0) throw new VerificationError(`${wait}초 후에 다시 요청할 수 있습니다.`);
@@ -85,8 +86,11 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
     } catch (e) {
       console.error("인증 메일 발송 실패", e);
       // 실패를 남겨 두면 화면과 번호 확인에서 다시 요청하라고 알리고, 재요청 대기도 짧아진다
+      // 메일이 갔는지 알 수 없으면 두 시각을 모두 남긴다 (sendStatus의 unknown)
+      const now = new Date();
+      const data = e instanceof MailUncertainError ? { sentAt: now, sendFailedAt: now } : { sendFailedAt: now };
       await db.emailVerification
-        .updateMany({ where: { id: created.id }, data: { sendFailedAt: new Date() } })
+        .updateMany({ where: { id: created.id }, data })
         .catch((err) => console.error("인증 메일 발송 실패 기록 저장 실패", err));
       return;
     }
@@ -97,7 +101,7 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
   return created.id;
 }
 
-export type SendStatus = "pending" | "sent" | "failed" | "none";
+export type SendStatus = "pending" | "sent" | "failed" | "unknown" | "none";
 
 /**
  * issueCode가 돌려준 인증 기록의 메일 발송 결과. 응답 뒤에 보내므로 화면이 이것으로 성공·실패를 확인한다.
@@ -109,6 +113,7 @@ export async function sendStatus(id: string, purpose: VerificationPurpose, userI
     select: { sentAt: true, sendFailedAt: true },
   });
   if (!v) return "none";
+  if (v.sentAt && v.sendFailedAt) return "unknown";
   return v.sendFailedAt ? "failed" : v.sentAt ? "sent" : "pending";
 }
 
@@ -129,8 +134,8 @@ export async function checkCode(email: string, purpose: VerificationPurpose, cod
   });
   if (bumped.count === 0) throw new VerificationError("시도 횟수를 초과했습니다. 인증번호를 다시 요청해 주세요.");
   if (!/^\d{6}$/.test(code) || hashCode(email, code) !== v.codeHash) {
-    // 발송 실패로 기록됐어도 번호가 맞으면 받아 준다: 메일은 갔는데 응답만 늦어 실패로 남았을 수 있다
-    if (v.sendFailedAt) throw new VerificationError(SEND_FAILED_MESSAGE);
+    // 발송 실패로 기록됐어도 번호가 맞으면 받아 준다. 메일이 갔을 수도 있는 기록이면 번호가 틀렸다고만 알린다
+    if (v.sendFailedAt && !v.sentAt) throw new VerificationError(SEND_FAILED_MESSAGE);
     const left = MAX_ATTEMPTS - (v.attempts + 1);
     throw new VerificationError(left > 0 ? `인증번호가 올바르지 않습니다. (남은 시도 ${left}회)` : "시도 횟수를 초과했습니다. 인증번호를 다시 요청해 주세요.");
   }

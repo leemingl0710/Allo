@@ -60,6 +60,24 @@ export function isConnectionError(e: unknown) {
   return typeof code === "string" && ["ECONNECTION", "ESOCKET", "ETIMEDOUT", "ECONNRESET", "EPIPE"].includes(code);
 }
 
+/** 메일이 도착했는지 알 수 없는 발송 오류. 다시 보내면 두 통이 갈 수 있어 실패로 단정하지 않는다. */
+export class MailUncertainError extends Error {}
+
+/**
+ * 서버가 메일을 받지 않은 것이 확실한 오류인지.
+ * nodemailer(8.0.11)는 시간 초과·끊김 오류의 command를 연결 때든 본문을 다 보낸 뒤든 똑같이 "CONN"으로 남긴다.
+ * 그래서 오류만으로는 단계를 알 수 없고, 본문을 보내기 시작했는지(bodyStarted)를 함께 봐야 한다.
+ * - 본문 전(연결·인사·로그인·MAIL/RCPT/DATA 명령): 받지 않았다
+ * - EENVELOPE: 본문 전 단계의 거절. nodemailer가 거절 직후 본문 스트림을 버리려고 읽어서 bodyStarted가 참일 수 있다
+ * - 본문 뒤라도 4xx·5xx 응답: 서버가 거절했다
+ * - 그 밖(본문 뒤 시간 초과·끊김 등): 받았을 수 있다
+ */
+export function definitelyNotAccepted(e: unknown, bodyStarted: boolean) {
+  if (!bodyStarted) return true;
+  const { code, responseCode } = (e ?? {}) as { code?: unknown; responseCode?: unknown };
+  return code === "EENVELOPE" || (typeof responseCode === "number" && responseCode >= 400 && responseCode < 600);
+}
+
 const GMAIL_SMTP = {
   host: "smtp.gmail.com",
   port: 465,
@@ -76,6 +94,29 @@ function poolOptions(user: string, pass: string): SMTPPool.Options & { maxRequeu
   return { ...GMAIL_SMTP, auth: { user, pass }, pool: true, maxConnections: 3, maxRequeues: 1 };
 }
 
+/**
+ * 본문을 서버로 보내기 시작할 때 메일에 넣어 둔 onBodyStart를 부르게 한다.
+ * nodemailer는 서버가 DATA 명령을 받아들인 뒤에야 본문 스트림을 pipe로 연결하므로 그 순간을 잡는다.
+ * (스트림을 읽는 시점은 연결 전에 미리 채워질 수 있어 기준이 되지 못한다)
+ */
+function trackBody<T extends Transporter>(transporter: T): T {
+  transporter.use("stream", (mail, done) => {
+    const { onBodyStart } = mail.data as { onBodyStart?: () => void };
+    const createReadStream = mail.message.createReadStream.bind(mail.message);
+    mail.message.createReadStream = (options) => {
+      const stream = createReadStream(options);
+      const pipe = stream.pipe.bind(stream);
+      stream.pipe = (destination, pipeOptions) => {
+        onBodyStart?.();
+        return pipe(destination, pipeOptions);
+      };
+      return stream;
+    };
+    done();
+  });
+  return transporter;
+}
+
 let gmail: { key: string; transporter: Transporter } | undefined;
 
 function gmailTransporter(user: string, pass: string) {
@@ -87,7 +128,7 @@ function gmailTransporter(user: string, pass: string) {
       // 맺은 연결을 다음 발송에 다시 써서 TLS 연결·인사·로그인 왕복을 줄인다.
       // 동시에 몰린 메일이 한 줄로 오래 기다리지 않도록 연결은 몇 개까지 나란히 쓴다.
       // 보내는 중 연결이 닫혔을 때 풀이 다시 줄 세우는 것은 한 번까지만 (기본값은 끝없이 반복한다).
-      transporter: nodemailer.createTransport(poolOptions(user, pass)),
+      transporter: trackBody(nodemailer.createTransport(poolOptions(user, pass))),
     };
   }
   return gmail.transporter;
@@ -95,16 +136,27 @@ function gmailTransporter(user: string, pass: string) {
 
 async function sendViaGmail(mail: Mail, user: string, pass: string) {
   // Gmail은 보낸 사람 주소를 로그인한 계정으로 바꾸므로 표시 이름만 Allo로 붙인다
-  const message = { from: { name: "Allo", address: user }, to: mail.to, subject: mail.subject, html: mail.html, text: mail.text };
+  let bodyStarted = false;
+  const message = {
+    from: { name: "Allo", address: user },
+    to: mail.to,
+    subject: mail.subject,
+    html: mail.html,
+    text: mail.text,
+    onBodyStart: () => {
+      bodyStarted = true;
+    },
+  };
   try {
     try {
       await gmailTransporter(user, pass).sendMail(message);
     } catch (e) {
-      if (!isConnectionError(e)) throw e;
+      // 본문을 보내기 시작한 뒤라면 Gmail이 이미 받았을 수 있으므로 다시 보내지 않는다 (같은 메일이 두 통 간다)
+      if (bodyStarted || !isConnectionError(e)) throw e;
       // 쉬는 동안(서버 일시 정지 등) 끊긴 연결을 다시 썼을 수 있다: 이 메일만 따로 새 연결로 한 번 다시 보낸다.
       // 공유 풀은 닫지 않는다(다른 요청의 메일이 줄 서 있을 수 있고, 풀은 끊긴 연결을 스스로 버린다).
       console.warn("Gmail SMTP 연결 오류, 새 연결로 다시 보냅니다", e);
-      const once = nodemailer.createTransport({ ...GMAIL_SMTP, auth: { user, pass } });
+      const once = trackBody(nodemailer.createTransport({ ...GMAIL_SMTP, auth: { user, pass } }));
       try {
         await once.sendMail(message);
       } finally {
@@ -112,6 +164,10 @@ async function sendViaGmail(mail: Mail, user: string, pass: string) {
       }
     }
   } catch (e) {
+    if (!definitelyNotAccepted(e, bodyStarted)) {
+      console.error("메일 발송 결과를 알 수 없음 (Gmail SMTP)", e);
+      throw new MailUncertainError(e instanceof Error ? e.message : "메일 발송 결과를 알 수 없음");
+    }
     console.error("메일 발송 실패 (Gmail SMTP)", e);
     throw new Error(e instanceof Error ? e.message : "메일 발송 실패");
   }
