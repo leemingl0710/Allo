@@ -11,7 +11,7 @@ import { canCancelLeave, planLeaveUsage, type LeaveRequest } from "@/lib/leave";
 import type { LeaveLedger } from "@/lib/leave-preview";
 import { leaveRequestSchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
-import { getDayOffChecker, loadLeaveBalance, recountLeaveDays, syncLeaveGrants } from "../leave";
+import { getDayOffChecker, loadLeaveBalance, recountLeaveDays, requireLeaveEnabled, syncLeaveGrants } from "../leave";
 
 type Client = Prisma.TransactionClient | typeof db;
 
@@ -38,6 +38,7 @@ async function plan(client: Client, userId: string, companyId: string | null, re
 export async function getLeaveLedger() {
   return run(async (): Promise<LeaveLedger> => {
     const user = await requireUser();
+    await requireLeaveEnabled(user.id);
     const companyId = user.companyId;
     const today = appToday();
     const closedDays = companyId
@@ -68,6 +69,7 @@ export async function registerLeave(input: unknown) {
     const companyId = user.companyId;
     const req = leaveRequestSchema.parse(input);
     const today = appToday();
+    await requireLeaveEnabled(user.id);
     await syncLeaveGrants(user.id, { today });
     try {
       const row = await db.$transaction(
@@ -76,6 +78,7 @@ export async function registerLeave(input: unknown) {
           // 확인한 뒤 회사에 들어가거나 나갔으면 등록하지 않는다
           const me = await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true } });
           if (me.companyId !== companyId) throw new UserError("회사 소속이 바뀌었습니다. 새로고침한 뒤 다시 시도하세요.");
+          await requireLeaveEnabled(user.id, tx);
           const result = await plan(tx, user.id, companyId, req, today);
           if (!result.ok) throw new UserError(result.error);
           return tx.leaveUsage.create({
@@ -105,6 +108,7 @@ export async function registerLeave(input: unknown) {
 export async function cancelLeave(id: string) {
   return run(async () => {
     const user = await requireUser();
+    await requireLeaveEnabled(user.id);
     const usage = await db.leaveUsage.findUnique({ where: { id: z.string().parse(id) } });
     if (!usage) throw new UserError("연차를 찾을 수 없습니다.");
     if (usage.userId !== user.id) throw new ForbiddenError("본인 연차만 취소할 수 있습니다.");

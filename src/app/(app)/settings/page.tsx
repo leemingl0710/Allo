@@ -1,8 +1,9 @@
 import { requireUser } from "@/auth";
 import { getCompanyAdminData, getOwnedSharedProjects } from "@/server/queries";
-import { getLeavePolicy, policyOwnerOf } from "@/server/leave";
+import { getLeavePolicy, leaveEnabledSelect, policyOwnerOf } from "@/server/leave";
 import { db } from "@/lib/db";
 import { appToday, formatDateOnly, toDateOnly } from "@/lib/dates";
+import { isLeaveEnabled } from "@/lib/company";
 import { describePolicy } from "@/lib/leave";
 import {
   CompanyDaysPanel,
@@ -10,6 +11,7 @@ import {
   InvitePanel,
   LeaveCompanyButton,
   LeavePolicyForm,
+  LeaveToggle,
   MemberLeaveTable,
   MyHireDateForm,
 } from "@/components/settings/company-forms";
@@ -27,7 +29,11 @@ export default async function SettingsPage() {
     getOwnedSharedProjects(user.id),
     db.user.findUniqueOrThrow({
       where: { id: user.id },
-      select: { hireDate: true, company: { select: { name: true, inviteCode: true, _count: { select: { members: true } } } } },
+      select: {
+        ...leaveEnabledSelect,
+        hireDate: true,
+        company: { select: { name: true, inviteCode: true, leaveEnabled: true, _count: { select: { members: true } } } },
+      },
     }),
     // 회사 구성원이면 회사 기준, 개인 계정이면 본인 기준
     getLeavePolicy(policyOwnerOf(user.id, companyId)),
@@ -35,6 +41,7 @@ export default async function SettingsPage() {
     companyId && user.isCompanyAdmin ? getCompanyAdminData(companyId, today) : null,
   ]);
   const company = me.company;
+  const leaveOn = isLeaveEnabled(me);
   return (
     <div className="max-w-3xl space-y-4">
       <h1 className="text-xl font-bold">설정</h1>
@@ -66,11 +73,16 @@ export default async function SettingsPage() {
               <dd>
                 {company.name} <span className="text-xs text-slate-400">· {user.isCompanyAdmin ? "회사 관리자" : "구성원"} · {company._count.members}명</span>
               </dd>
-              <dt className="text-slate-500">입사일</dt>
-              <dd>{me.hireDate ? formatDateOnly(toDateOnly(me.hireDate)) : <span className="text-slate-400">미등록 (회사 관리자가 입력합니다)</span>}</dd>
-              <dt className="text-slate-500">연차 기준</dt>
-              <dd>{describePolicy(policy)}</dd>
+              {leaveOn && (
+                <>
+                  <dt className="text-slate-500">입사일</dt>
+                  <dd>{me.hireDate ? formatDateOnly(toDateOnly(me.hireDate)) : <span className="text-slate-400">미등록 (회사 관리자가 입력합니다)</span>}</dd>
+                  <dt className="text-slate-500">연차 기준</dt>
+                  <dd>{describePolicy(policy)}</dd>
+                </>
+              )}
             </dl>
+            {!user.isCompanyAdmin && <p className="text-xs text-slate-400">회사 관리자가 연차 사용 여부를 정합니다.</p>}
             <LeaveCompanyButton companyName={company.name} />
           </div>
         )}
@@ -81,12 +93,17 @@ export default async function SettingsPage() {
           <h2 id="personal-leave" className="mb-1 scroll-mt-20 text-sm font-semibold">
             내 연차
           </h2>
-          <p className="mb-3 text-xs text-slate-400">
-            입사일을 입력하면 연차 기준에 따라 연차가 지급됩니다. 기준을 바꾸면 아직 유효한 연차가 다시 계산되고, 이미 소멸한 연차는 바뀌지 않습니다.
-          </p>
-          <div className="space-y-4">
-            <MyHireDateForm hireDate={me.hireDate ? toDateOnly(me.hireDate) : null} />
-            <LeavePolicyForm policy={policy} personal />
+          <div className="mt-3 space-y-4">
+            <LeaveToggle enabled={leaveOn} personal />
+            {leaveOn && (
+              <>
+                <p className="text-xs text-slate-400">
+                  입사일을 입력하면 연차 기준에 따라 연차가 지급됩니다. 기준을 바꾸면 아직 유효한 연차가 다시 계산되고, 이미 소멸한 연차는 바뀌지 않습니다.
+                </p>
+                <MyHireDateForm hireDate={me.hireDate ? toDateOnly(me.hireDate) : null} />
+                <LeavePolicyForm policy={policy} personal />
+              </>
+            )}
           </div>
         </Card>
       )}
@@ -104,14 +121,21 @@ export default async function SettingsPage() {
             </div>
           </Card>
           <Card className="p-5">
-            <h3 className="mb-1 text-sm font-semibold">연차 기준</h3>
-            <p className="mb-3 text-xs text-slate-400">저장하면 이 회사 구성원의 아직 유효한 연차가 새 기준으로 다시 계산됩니다. 이미 소멸한 연차는 바뀌지 않습니다.</p>
-            <LeavePolicyForm policy={policy} />
+            <h3 className="mb-3 text-sm font-semibold">연차</h3>
+            <div className="space-y-4">
+              <LeaveToggle enabled={leaveOn} />
+              {leaveOn && (
+                <>
+                  <p className="text-xs text-slate-400">연차 기준을 저장하면 이 회사 구성원의 아직 유효한 연차가 새 기준으로 다시 계산됩니다. 이미 소멸한 연차는 바뀌지 않습니다.</p>
+                  <LeavePolicyForm policy={policy} />
+                </>
+              )}
+            </div>
           </Card>
           <Card className="p-5">
-            <h3 className="mb-1 text-sm font-semibold">구성원 입사일 · 관리자</h3>
-            <p className="mb-3 text-xs text-slate-400">입사일을 입력하면 연차 기준에 따라 연차가 지급됩니다.</p>
-            <MemberLeaveTable members={admin.members} meId={user.id} />
+            <h3 className="mb-1 text-sm font-semibold">{leaveOn ? "구성원 입사일 · 관리자" : "구성원 · 관리자"}</h3>
+            {leaveOn && <p className="mb-3 text-xs text-slate-400">입사일을 입력하면 연차 기준에 따라 연차가 지급됩니다.</p>}
+            <MemberLeaveTable members={admin.members} meId={user.id} showHireDate={leaveOn} />
           </Card>
           <Card className="p-5">
             <h3 className="mb-1 text-sm font-semibold">회사 공유일</h3>

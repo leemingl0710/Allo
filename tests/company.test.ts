@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
-import { demoteBlock, INVITE_ALPHABET, INVITE_LENGTH, isInviteCode, isJoinPath, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
+import { demoteBlock, INVITE_ALPHABET, INVITE_LENGTH, isInviteCode, isJoinPath, isLeaveEnabled, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
 import { dateOnlySchema, signupSchema } from "@/lib/validators";
+
+describe("연차 기능 사용 여부", () => {
+  it("개인 계정은 본인 설정을 따른다", () => {
+    expect(isLeaveEnabled({ companyId: null, company: null, leaveEnabled: true })).toBe(true);
+    expect(isLeaveEnabled({ companyId: null, company: null, leaveEnabled: false })).toBe(false);
+  });
+  it("회사 구성원은 본인 설정과 상관없이 회사 설정을 따른다", () => {
+    for (const leaveEnabled of [true, false]) {
+      expect(isLeaveEnabled({ companyId: "c", company: { leaveEnabled: true }, leaveEnabled })).toBe(true);
+      expect(isLeaveEnabled({ companyId: "c", company: { leaveEnabled: false }, leaveEnabled })).toBe(false);
+    }
+  });
+});
 
 describe("초대 코드", () => {
   it("정해진 길이와 글자로 만든다", () => {

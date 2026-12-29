@@ -37,12 +37,15 @@ export function CalendarView({
   projects,
   canCreate = true,
   company = false,
+  leave = true,
   focusProjectId,
 }: {
   projects: ProjectOption[];
   canCreate?: boolean;
   /** 회사 구성원이면 회사 공유일도 함께 보인다 (연차는 개인 계정도 쓴다) */
   company?: boolean;
+  /** 연차 기능 사용 여부. 꺼져 있으면 내 연차와 연차 등록 창을 숨기고, 날짜를 고르면 바로 일정 등록 */
+  leave?: boolean;
   /** 주소의 ?project= 값. 처음 열 때 이 프로젝트만 보여 준다. 이때 바꾼 필터는 저장된 필터를 바꾸지 않는다(색상 기준 제외). */
   focusProjectId?: string;
 }) {
@@ -56,7 +59,7 @@ export function CalendarView({
   const [leaveDetail, setLeaveDetail] = useState<LeaveDetail | null>(null);
   /** 팝오버의 '일정으로': 고른 기간 그대로 일정 등록 창을 연다 */
   const openEventRef = useRef<(() => void) | null>(null);
-  const leaveEnabled = canCreate;
+  const leaveEnabled = canCreate && leave;
   // 연차 미리보기용 지급 · 사용 내역: 미리 받아 두면 날짜를 고르자마자 차감 일수와 잔여를 보여 줄 수 있다
   const [ledger, setLedger] = useState<LeaveLedger | string | null>(null);
   const loadLedger = useCallback(async () => {

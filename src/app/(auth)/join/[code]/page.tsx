@@ -14,7 +14,7 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
   const { code } = await params;
   const [session, company] = await Promise.all([
     auth(),
-    isInviteCode(code) ? db.company.findUnique({ where: { inviteCode: code }, select: { id: true, name: true } }) : null,
+    isInviteCode(code) ? db.company.findUnique({ where: { inviteCode: code }, select: { id: true, name: true, leaveEnabled: true } }) : null,
   ]);
   const me = session?.user?.id
     ? await db.user.findUnique({ where: { id: session.user.id }, select: { companyId: true, company: { select: { name: true } } } })
@@ -71,6 +71,7 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
           ) : (
             <JoinButton
               code={code}
+              companyLeaveOff={!company.leaveEnabled}
               personal={
                 personal && {
                   hireDate: personal.hireDate,

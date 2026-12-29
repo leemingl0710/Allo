@@ -29,6 +29,7 @@ export async function getEventMemos(eventId: string) {
 }
 
 import { getCalendarEvents, getCompanyDaysBetween } from "@/server/queries";
+import { getLeaveEnabled } from "@/server/leave";
 import { getHolidaysBetween } from "@/lib/holidays";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import { canCancelLeave } from "@/lib/leave";
@@ -112,13 +113,14 @@ export async function fetchCalendarHolidays(input: unknown) {
 }
 export type CalendarHoliday = Awaited<ReturnType<typeof fetchCalendarHolidays>>[number];
 
-/** 달력: 지금 범위(소속 회사, 개인 계정이면 개인)의 내 연차 사용 내역 (취소한 것 제외). 날짜는 종일 일정처럼 [start, end) */
+/** 달력: 지금 범위(소속 회사, 개인 계정이면 개인)의 내 연차 사용 내역 (취소한 것 제외). 연차 기능이 꺼져 있으면 빈 목록. 날짜는 종일 일정처럼 [start, end) */
 export async function fetchMyLeaves(input: unknown) {
   const user = await requireUser();
   const q = z.object({ start: z.coerce.date(), end: z.coerce.date() }).parse(input);
   if (q.end.getTime() - q.start.getTime() > 1000 * DAY_MS) throw new Error("범위가 너무 넓습니다.");
   const start = appToday(q.start);
   const end = nextDay(appToday(new Date(q.end.getTime() - 1)));
+  if (!(await getLeaveEnabled(user.id))) return [];
   const today = appToday();
   const rows = await db.leaveUsage.findMany({
     where: { userId: user.id, companyId: user.companyId, archivedAt: null, status: "USED", startDate: { lt: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
