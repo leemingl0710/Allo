@@ -1,9 +1,11 @@
 import "server-only";
 import { createHash, randomInt } from "node:crypto";
+import { headers } from "next/headers";
 import { after } from "next/server";
 import type { Prisma, VerificationPurpose } from "@prisma/client";
 import { db } from "@/lib/db";
-import { mailConfigured, sendMail, verificationMail } from "@/lib/email";
+import { mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
+import { clientIp, mailRules, pruneRateLimit, takeRateLimit } from "@/lib/rate-limit";
 // 발송 실패 뒤 재요청 대기(초)와 실패 문구는 화면과 함께 쓴다. 대기는 짧게 두되 0이면 실패하는 주소로 요청을 쏟아부을 수 있다.
 import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE } from "@/lib/wait-send";
 
@@ -29,6 +31,7 @@ function scopeOf(email: string, purpose: VerificationPurpose, userId?: string) {
 
 /**
  * 인증번호를 만들어 메일로 보낸다. 같은 범위의 이전 번호는 무효가 된다.
+ * 주소별 쿨다운에 더해 요청자(IP·사용자)별 횟수와 전체 발송량도 제한한다 (src/lib/rate-limit.ts).
  * 메일은 응답 뒤에 보낸다. 발송 설정이 없으면 바로 오류를 내고, 응답 뒤 발송 결과는 기록에 남겨
  * 화면이 sendStatus로 확인한다(실패면 번호 확인 때도 다시 요청하라고 알린다).
  * 돌려주는 id는 발송 결과를 물어볼 때 쓴다 (주소만으로는 남의 가입 진행 여부를 알 수 없게).
@@ -40,6 +43,7 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
     throw new VerificationError("인증 메일을 보낼 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의해 주세요.");
   }
   const scope = scopeOf(email, purpose, userId);
+  const rules = mailRules({ ip: clientIp(await headers()), userId: scope.userId ?? undefined, realMail: sendsRealMail() });
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const created = await db.$transaction(async (tx) => {
     // 같은 주소의 동시 요청을 줄 세워 쿨다운 확인과 발급을 원자적으로 만든다
@@ -59,6 +63,9 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
         : RESEND_COOLDOWN_SEC - since(recent.createdAt);
       if (wait > 0) throw new VerificationError(`${wait}초 후에 다시 요청할 수 있습니다.`);
     }
+    // 이전 번호를 지우기 전에 확인한다: 제한에 걸려도 이미 받은 번호는 계속 쓸 수 있다
+    const limited = await takeRateLimit(tx, rules);
+    if (limited) throw new VerificationError(limited);
     await tx.emailVerification.deleteMany({ where: scope });
     return tx.emailVerification.create({
       data: {
@@ -68,7 +75,9 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
       },
       select: { id: true },
     });
-  });
+    // 전체 발송량 잠금에서 여러 요청이 줄을 설 수 있어 기본값(대기 2초 · 실행 5초)보다 길게 둔다
+  }, { maxWait: 10_000, timeout: 15_000 });
+  after(() => pruneRateLimit(db).catch((err) => console.error("요청 제한 기록 정리 실패", err)));
   // SMTP 왕복(2~4초)을 기다리지 않고 바로 응답한다. 실제 발송은 응답을 보낸 뒤에 이어서 한다.
   after(async () => {
     try {
