@@ -25,6 +25,8 @@ model User {
   isCompanyAdmin  Boolean   @default(false)
   /// 입사일 (연차 계산 기준). 회사 소속이면 관리자가, 개인 계정이면 본인이 입력한다. 회사를 나가면 지운다
   hireDate        DateTime? @db.Date
+  /// 연차 기능 사용 여부 (개인 계정일 때만 쓴다. 회사 소속이면 Company.leaveEnabled를 따른다)
+  leaveEnabled    Boolean   @default(true)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -50,12 +52,14 @@ model User {
 
 /// 회사(조직). 회사로 가입하면 만들어지고 가입한 사람이 관리자가 된다. 구성원은 초대 링크로 합류
 model Company {
-  id         String   @id @default(cuid())
-  name       String
+  id           String   @id @default(cuid())
+  name         String
   /// 초대 링크 코드 (/join/<코드>). null이면 초대가 꺼져 있다
-  inviteCode String?  @unique
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  inviteCode   String?  @unique
+  /// 연차 기능 사용 여부 (모든 구성원에게 적용, 관리자가 정한다). 꺼도 연차 기록은 지우지 않는다
+  leaveEnabled Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   members     User[]
   leavePolicy LeavePolicy?

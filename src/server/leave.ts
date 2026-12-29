@@ -1,6 +1,7 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
+import { isLeaveEnabled } from "@/lib/company";
 import { getHolidaysBetween } from "@/lib/holidays";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import {
@@ -15,11 +16,25 @@ import {
   summarizeLeave,
   type LeavePolicyInput,
 } from "@/lib/leave";
+import { UserError } from "./action-utils";
 
 type Client = Prisma.TransactionClient | typeof db;
 
 /** 연차 기준의 주인: 회사, 또는 회사가 없는 개인 계정 */
 export type LeavePolicyOwner = { companyId: string } | { userId: string };
+
+/** 연차 사용 여부(isLeaveEnabled)를 정하는 데 필요한 칸 */
+export const leaveEnabledSelect = { companyId: true, leaveEnabled: true, company: { select: { leaveEnabled: true } } } satisfies Prisma.UserSelect;
+
+/** 그 사용자에게 연차 기능이 켜져 있는지 (규칙은 isLeaveEnabled) */
+export async function getLeaveEnabled(userId: string, client: Client = db) {
+  return isLeaveEnabled(await client.user.findUniqueOrThrow({ where: { id: userId }, select: leaveEnabledSelect }));
+}
+
+/** 연차를 만들거나 바꾸는 액션에서: 꺼져 있으면 거절한다 */
+export async function requireLeaveEnabled(userId: string, client: Client = db) {
+  if (!(await getLeaveEnabled(userId, client))) throw new UserError("연차 기능이 꺼져 있습니다.");
+}
 
 /** 개인 계정의 연차 기록이 있는지 (입사일, 또는 보관되지 않은 개인 지급·사용 내역) */
 export async function hasPersonalLeave(client: Client, userId: string) {

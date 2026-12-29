@@ -25,5 +25,9 @@ export function leaveCompanyBlock(m: { isAdmin: boolean; adminCount: number; mem
 /** 관리자 해제 가능 여부: 관리자는 최소 한 명 */
 export const demoteBlock = (adminCountAfter: number) => (adminCountAfter < 1 ? "회사 관리자는 최소 한 명 있어야 합니다." : null);
 
+/** 연차 기능을 쓰는지: 회사 소속이면 회사 설정(관리자가 정함), 아니면 본인 설정 */
+export const isLeaveEnabled = (u: { companyId: string | null; leaveEnabled: boolean; company: { leaveEnabled: boolean } | null }) =>
+  u.companyId && u.company ? u.company.leaveEnabled : u.leaveEnabled;
+
 /** 로그인 뒤 돌아갈 수 있는 주소: 초대 링크만 (다른 주소로 보내는 열린 리디렉션 방지) */
 export const isJoinPath = (v: string) => /^\/join\/[A-Za-z0-9]{1,40}$/.test(v);
