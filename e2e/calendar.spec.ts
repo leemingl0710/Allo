@@ -188,6 +188,12 @@ test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오�
   await go(page, "/calendar");
   const event = page.locator(".fc-event", { hasText: `지울일정${id}` });
   await expect(event).toBeVisible();
+  // 저장한 뒤 다시 불러오기에 실패하면 지금 화면을 그대로 둔다
+  await page.route("**/api/calendar*", (route) => route.fulfill({ status: 500, body: "" }));
+  await page.evaluate((name) => window.dispatchEvent(new Event(name)), "allo:events-changed");
+  await expect(page.getByText("일정을 불러오지 못했습니다.", { exact: false })).toBeVisible();
+  await expect(event).toBeVisible();
+  await page.unroute("**/api/calendar*");
   await db.event.deleteMany({ where: { ownerId: me.id } });
   await event.click();
   await expect(page.getByText("이미 삭제되었을 수 있습니다.", { exact: false })).toBeVisible();
@@ -232,6 +238,14 @@ test("GET /api/calendar: 로그인이 필요하고, 볼 수 없는 프로젝트�
   const denied = await anonymous.request.get(url, { maxRedirects: 0 });
   expect(denied.status()).toBe(307);
   expect(denied.headers().location).toContain("/login");
+
+  // 로그아웃한 세션은 쿠키가 되살아나도 읽지 못한다
+  const revived = (await owner.context().cookies()).filter((c) => c.name.includes("session-token"));
+  expect(revived.length).toBeGreaterThan(0);
+  await go(owner, "/logout");
+  await expect(owner).toHaveURL(/\/login/);
+  await owner.context().addCookies(revived);
+  expect((await owner.request.get(url)).url()).toContain("/login");
 });
 
 test("설정의 뼈대가 먼저 떠도 #자리로 스크롤된다", async ({ page }) => {

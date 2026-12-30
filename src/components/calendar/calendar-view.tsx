@@ -38,9 +38,9 @@ const STORAGE = "allo:calendar-filters";
 
 async function fetchCalendar(search: string): Promise<CalendarData> {
   const res = await fetch(`/api/calendar?${search}`);
-  // 로그인이 풀렸으면 응답이 로그인 화면으로 넘어간다. 화면도 그리로 보낸다
+  // 로그인이 풀렸으면 응답이 로그인 화면으로 넘어간다. 화면을 다시 열어, 로그인한 뒤 달력으로 돌아오게 한다
   if (res.redirected) {
-    window.location.assign(res.url);
+    window.location.reload();
     throw new Error("로그인이 필요합니다.");
   }
   if (!res.ok) throw new Error(`달력을 불러오지 못했습니다. (${res.status})`);
@@ -228,8 +228,8 @@ export function CalendarView({
   }, [changed]);
 
   const latest = useRef(0);
-  /** 마지막으로 제대로 받은 응답 */
-  const good = useRef<{ key: string; data: CalendarData } | null>(null);
+  /** 지금 그려 둔 응답 */
+  const drawn = useRef<{ key: string; companyDays: CalendarHoliday[]; leaves: CalendarLeave[] } | null>(null);
   const source = useCallback(async (arg: EventSourceFuncArg): Promise<EventInput[]> => {
     const f = applied.current;
     if (!f) return [];
@@ -244,14 +244,24 @@ export function CalendarView({
     let data: CalendarData;
     try {
       data = await received.current!.data;
-      good.current = { key, data };
+      if (request === latest.current && !(data.companyDays && data.leaves)) {
+        received.current = null; // 다음에 그릴 때 다시 받는다
+        toast("회사 공유일이나 연차를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
+      }
     } catch (e) {
-      console.error(e);
       if (request === latest.current) toast("일정을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
-      // 빈 달로 보이지 않게 법정 공휴일은 그리고, 같은 조건으로 받아 둔 일정이 있으면 그대로 둔다
-      data = good.current?.key === key ? good.current.data : { events: [], companyDays: [], leaves: [] };
+      // 같은 조건으로 그려 둔 것이 있으면 FullCalendar가 지금 화면(방금 옮긴 일정 포함)을 그대로 둔다
+      if (drawn.current?.key === key) throw e;
+      // 처음 여는 달이면 빈 달로 보이지 않게 법정 공휴일은 그린다
+      console.error(e);
+      data = { events: [], companyDays: [], leaves: [] };
     }
-    const { events, companyDays, leaves } = data;
+    // 읽지 못한 공유일 · 연차는 같은 조건으로 그려 둔 것을 쓴다
+    const before = drawn.current?.key === key ? drawn.current : null;
+    const events = data.events;
+    const companyDays = data.companyDays ?? before?.companyDays ?? [];
+    const leaves = data.leaves ?? before?.leaves ?? [];
+    if (request === latest.current) drawn.current = { key, companyDays, leaves };
     // 공휴일 · 회사 공유일: 공휴일은 모두, 회사 공유일은 같은 회사 구성원에게만 보이고, 범위·상태 필터와 무관하게 '공휴일' 체크만 따른다
     const holidays = f.holidays ? [...statutoryHolidays(arg.start, arg.end), ...companyDays] : [];
     // 그사이 다른 달로 넘겼거나 필터를 바꿨으면 늦게 온 응답으로 날짜를 칠하지 않는다 (일정은 FullCalendar가 버린다)
