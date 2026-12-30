@@ -69,12 +69,16 @@ export async function changePassword(input: unknown) {
     const user = await requireUser();
     const { currentPassword, newPassword } = changePasswordSchema.parse(input);
     await verifyCurrentPassword(user.id, currentPassword, "현재 비밀번호가 올바르지 않습니다.");
-    // 다른 기기의 세션은 끝내고, 이 기기는 새 세션으로 이어 쓴다
-    const { sessionVersion } = await db.user.update({
-      where: { id: user.id },
-      data: { passwordHash: await bcrypt.hash(newPassword, 10), sessionVersion: { increment: 1 } },
-      select: { sessionVersion: true },
-    });
+    // 다른 기기의 세션과 푸시 연결은 끝내고, 이 기기는 새 세션으로 이어 쓴다 (푸시는 화면이 syncPush로 다시 연결한다)
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const [{ sessionVersion }] = await db.$transaction([
+      db.user.update({
+        where: { id: user.id },
+        data: { passwordHash, sessionVersion: { increment: 1 } },
+        select: { sessionVersion: true },
+      }),
+      db.pushSubscription.deleteMany({ where: { userId: user.id } }),
+    ]);
     await reissueSession(sessionVersion);
   });
 }

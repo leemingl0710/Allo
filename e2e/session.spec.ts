@@ -22,6 +22,9 @@ test("비밀번호를 바꾸면 이 기기는 그대로 쓰고 다른 기기는 
   const other = await otherDevice(browser, email);
   const acting = await otherDevice(browser, email);
 
+  const { id: userId } = await db.user.findUniqueOrThrow({ where: { email } });
+  await db.pushSubscription.create({ data: { userId, endpoint: `https://push.test/${id}`, p256dh: "k", auth: "a" } });
+
   await go(page, "/settings");
   await page.getByLabel("현재 비밀번호").fill("password123!");
   await page.getByLabel("새 비밀번호").first().fill("newpassword1!");
@@ -31,6 +34,8 @@ test("비밀번호를 바꾸면 이 기기는 그대로 쓰고 다른 기기는 
   await expect(page).toHaveURL(/\/settings/);
   await go(page, "/today");
   await expect(page).toHaveURL(/\/today/);
+
+  expect(await db.pushSubscription.count({ where: { userId } })).toBe(0);
 
   // 다른 기기: 새로 여는 화면도, 열려 있던 화면에서 하는 저장도 로그인으로 간다
   await go(other, "/today");
@@ -87,4 +92,21 @@ test("로그아웃하면 이 브라우저에 남은 메모 임시저장을 지�
   expect(await keys()).toHaveLength(1);
   await logout(page);
   expect(await keys()).toEqual([]);
+});
+
+test("끝난 세션으로 초대 링크를 열어도 로그인하면 초대로 돌아온다", async ({ page, browser }) => {
+  const id = uid();
+  const email = `i${id}@e2e.test`;
+  await signup(page, `초대${id}`, email);
+  const company = await db.company.create({ data: { name: `회사${id}`, inviteCode: `inv${id}` } });
+  const other = await otherDevice(browser, email);
+  const { id: userId } = await db.user.update({ where: { email }, data: { sessionVersion: { increment: 1 } } });
+  await go(other, `/join/inv${id}`);
+  await expect(other).toHaveURL(new RegExp(`/join/inv${id}$`));
+  await other.getByRole("link", { name: "로그인하고 합류" }).click();
+  await expect(other).toHaveURL(/\/login\?next=/);
+  await submitLogin(other, email, "password123!");
+  await expect(other).toHaveURL(new RegExp(`/join/inv${id}$`));
+  await db.user.delete({ where: { id: userId } });
+  await db.company.delete({ where: { id: company.id } });
 });

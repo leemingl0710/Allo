@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { changePassword, deleteAccount, emailChangeCodeStatus, logoutAllDevices, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
 import { Button, Card, Field, Input, Select } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
+import { syncPush } from "@/components/notifications/push-sync";
 import { SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
 import { endSession } from "@/lib/memo-drafts";
 import { ROLE_LABEL, type Role } from "@/lib/permissions";
@@ -135,7 +136,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
   );
 }
 
-export function PasswordForm() {
+export function PasswordForm({ userId }: { userId: string }) {
   const [cur, setCur] = useState("");
   const [next, setNext] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
@@ -146,6 +147,7 @@ export function PasswordForm() {
         e.preventDefault();
         if (next !== confirmPw) return handleResult({ ok: false, error: "새 비밀번호가 서로 다릅니다." });
         if (handleResult(await changePassword({ currentPassword: cur, newPassword: next }), "비밀번호를 변경했습니다. 다른 기기에서는 로그아웃됩니다.")) {
+          void syncPush(userId);
           setCur("");
           setNext("");
           setConfirmPw("");

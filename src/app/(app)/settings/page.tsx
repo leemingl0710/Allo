@@ -52,7 +52,7 @@ export default async function SettingsPage() {
       </Card>
       <Card className="p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold">비밀번호</h2>
-        <PasswordForm />
+        <PasswordForm userId={user.id} />
       </Card>
       <Card className="p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold">로그인한 기기</h2>
