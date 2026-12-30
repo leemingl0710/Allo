@@ -6,8 +6,10 @@
  */
 let stale = false;
 
-export function markPagesStale() {
+/** 저장이 끝난 뒤 부른다. 그사이 이미 달력을 떠났으면 지금 화면을 바로 다시 받는다 (refresh: router.refresh) */
+export function markPagesStale(refresh: () => void) {
   stale = true;
+  if (window.location.pathname !== "/calendar") refresh();
 }
 
 export const arePagesStale = () => stale;

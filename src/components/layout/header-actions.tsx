@@ -9,7 +9,7 @@ import { logoutAction } from "@/server/actions/auth";
 import { unlinkPushOnLogout } from "@/components/notifications/push-sync";
 import { EVENTS_CHANGED, EventDialog, type EventDialogState } from "@/components/event/event-dialog";
 import type { ProjectOption } from "@/components/event/types";
-import { arePagesStale } from "@/lib/stale-pages";
+import { arePagesStale, markPagesStale } from "@/lib/stale-pages";
 
 /** 상단 오른쪽: 일정 등록, 알림 기록 바로가기, 프로필 메뉴 */
 export function HeaderActions({
@@ -64,7 +64,10 @@ export function HeaderActions({
         state={dialog}
         onClose={() => setDialog(null)}
         // 달력은 일정을 직접 불러오므로 다시 불러오게 알리고, 화면 전체는 다시 계산하지 않는다
-        onSaved={() => window.dispatchEvent(new Event(EVENTS_CHANGED))}
+        onSaved={() => {
+          window.dispatchEvent(new Event(EVENTS_CHANGED));
+          if (path === "/calendar") markPagesStale(router.refresh);
+        }}
         skipRefresh={path === "/calendar"}
         projects={projects}
       />

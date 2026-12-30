@@ -1,5 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { db } from "./db";
 import { createProject, go, signup, uid } from "./helpers";
+
+test.afterAll(() => db.$disconnect());
 
 /** 이번 달 달력에서 날짜 칸 (항상 보이는 10~20일만 쓴다) */
 const cell = (page: Page, day: number) => {
@@ -135,6 +138,44 @@ test("달력에서 바꾼 일정은 뒤로 가기로 되살린 화면에도 반�
   });
   await expect(page).toHaveURL(/\/today/);
   await expect(page.getByText(`오늘일정${id}`)).toBeVisible();
+});
+
+test("달력: 저장이 끝나기 전에 떠나도 옮긴 화면에 반영되고, 거절되면 달력을 다시 불러온다", async ({ page }) => {
+  const id = uid();
+  await signup(page, `떠남${id}`, `lv${id}@e2e.test`);
+  await go(page, "/today");
+  await page.getByRole("complementary").getByRole("link", { name: "달력" }).click();
+  await expect(page.locator(".fc-daygrid-day").first()).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "일정 등록" }).click();
+  const dialog = page.getByRole("dialog");
+  const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+  await dialog.getByLabel("제목").fill(`떠난일정${id}`);
+  await dialog.getByLabel("종일").check();
+  await dialog.getByRole("textbox", { name: "시작" }).fill(today);
+  await dialog.getByLabel("종료일").fill(today);
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/calendar", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  await dialog.getByRole("button", { name: "추가", exact: true }).last().click();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/today/);
+  await expect(page.getByText("오늘 일정이 없습니다.")).toBeVisible();
+  release();
+  await expect(page.getByText(`떠난일정${id}`)).toBeVisible();
+
+  // 그사이 다른 곳에서 지운 일정을 저장하면 거절되고, 달력에서도 사라진다
+  await go(page, "/calendar");
+  const event = page.locator(".fc-event", { hasText: `떠난일정${id}` });
+  await event.click();
+  await expect(dialog.getByRole("button", { name: "저장" })).toBeEnabled();
+  await db.event.deleteMany({ where: { title: `떠난일정${id}` } });
+  await dialog.getByRole("button", { name: "저장" }).click();
+  await expect(page.getByText("일정을 찾을 수 없습니다.")).toBeVisible();
+  await expect(event).toHaveCount(0);
 });
 
 test("GET /api/calendar: 로그인이 필요하고, 볼 수 없는 프로젝트의 일정은 나오지 않는다", async ({ browser }) => {

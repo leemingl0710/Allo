@@ -8,6 +8,7 @@ import listPlugin from "@fullcalendar/list";
 import type { EventInput, EventSourceFuncArg } from "@fullcalendar/core";
 import clsx from "clsx";
 import { ChevronDown, Plus, SlidersHorizontal } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CalendarData, CalendarItem, CalendarLeave } from "@/server/calendar";
 import { moveEvent } from "@/server/actions/events";
@@ -111,6 +112,7 @@ export function CalendarView({
   /** 주소의 ?project= 값. 처음 열 때 이 프로젝트만 보여 준다. 이때 바꾼 필터는 저장된 필터를 바꾸지 않는다(색상 기준 제외). */
   focusProjectId?: string;
 }) {
+  const router = useRouter();
   const ref = useRef<FullCalendar>(null);
   const [filters, setFilters] = useState<Filters>(DEFAULT);
   /** 저장된 필터를 읽었는지. 읽은 뒤에 한 번만 불러온다 */
@@ -212,9 +214,9 @@ export function CalendarView({
   }, [filters, filtersReady, redraw]);
   // 이 화면에서 일정 · 연차를 바꾼 뒤: 액션은 화면을 다시 계산하지 않으므로(refresh: false) 달력만 다시 불러온다
   const changed = useCallback(() => {
-    markPagesStale();
+    markPagesStale(router.refresh);
     refetch();
-  }, [refetch]);
+  }, [refetch, router]);
   const closeLeaveSel = useCallback(() => {
     setLeaveSel(null);
     ref.current?.getApi().unselect();
@@ -450,6 +452,7 @@ export function CalendarView({
         projects={projects}
         onClose={() => setDialog(null)}
         onSaved={changed}
+        onRejected={refetch}
         skipRefresh
       />
     </div>

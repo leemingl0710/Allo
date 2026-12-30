@@ -24,6 +24,7 @@ export function EventDialog({
   state,
   onClose,
   onSaved,
+  onRejected,
   skipRefresh,
   projects,
   routine,
@@ -33,6 +34,8 @@ export function EventDialog({
   onClose: () => void;
   /** 일정을 저장하거나 삭제했을 때만 (이어서 onClose도 부른다) */
   onSaved?: () => void;
+  /** 서버가 저장·삭제를 거절했을 때: 그사이 다른 사람이 바꾸거나 지웠을 수 있으니 목록을 다시 받는다 */
+  onRejected?: () => void;
   /** 달력처럼 일정을 직접 다시 불러오는 화면: 액션이 화면 전체를 다시 계산하지 않게 한다 */
   skipRefresh?: boolean;
   projects: ProjectOption[];
@@ -42,7 +45,7 @@ export function EventDialog({
   const title = !state ? "" : state.mode === "create" ? (routine ? "새 루틴" : "새 일정") : state.readOnly ? "일정 보기" : "일정 수정";
   return (
     <Modal open={!!state} onClose={onClose} title={title} wide>
-      {state && <EventForm key={JSON.stringify(state)} state={state} onClose={onClose} onSaved={onSaved} skipRefresh={skipRefresh} projects={projects} routine={routine} />}
+      {state && <EventForm key={JSON.stringify(state)} state={state} onClose={onClose} onSaved={onSaved} onRejected={onRejected} skipRefresh={skipRefresh} projects={projects} routine={routine} />}
     </Modal>
   );
 }
@@ -57,6 +60,7 @@ function EventForm({
   state,
   onClose,
   onSaved,
+  onRejected,
   skipRefresh,
   projects,
   routine,
@@ -64,6 +68,7 @@ function EventForm({
   state: EventDialogState;
   onClose: () => void;
   onSaved?: () => void;
+  onRejected?: () => void;
   skipRefresh?: boolean;
   projects: ProjectOption[];
   routine?: boolean;
@@ -154,6 +159,7 @@ function EventForm({
     const res = ev ? await updateEvent(ev.id, input, refreshOption) : await createEvent(input, refreshOption);
     setBusy(false);
     if (handleResult(res, ev ? "저장했습니다." : "추가했습니다.")) saved();
+    else onRejected?.();
   }
 
   async function remove(onlyOccurrence: boolean) {
@@ -162,6 +168,7 @@ function EventForm({
     if (!confirm(msg)) return;
     const occ = state.mode === "edit" ? state.occurrenceStart : undefined;
     if (handleResult(await deleteEvent(ev.id, onlyOccurrence ? occ : undefined, refreshOption), "삭제했습니다.")) saved();
+    else onRejected?.();
   }
 
   async function addMemo() {
