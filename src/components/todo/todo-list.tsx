@@ -109,7 +109,13 @@ export function TodoRow({
         onChange={async (e) => {
           const next = e.target.checked;
           setDone(next);
-          if (!handleResult(await toggleTodo(t.id, next))) setDone(!next);
+          let ok = false;
+          try {
+            ok = handleResult(await toggleTodo(t.id, next));
+          } catch {
+            toast("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
+          }
+          if (!ok) setDone(!next);
         }}
         className="size-5 sm:size-[1.125rem]"
         aria-label={`${t.title} 완료`}
