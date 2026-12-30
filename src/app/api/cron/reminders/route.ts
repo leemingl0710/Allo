@@ -1,6 +1,11 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { errorLabel } from "@/lib/error-label";
 import { deleteUnknownPushSubscriptions } from "@/lib/push-endpoint";
 import { runReminders } from "@/lib/reminders";
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest();
+/** 길이가 같은 해시로 바꿔 일정한 시간에 비교한다 */
+const sameSecret = (a: string, b: string) => timingSafeEqual(sha256(a), sha256(b));
 
 /**
  * 서버리스 배포(Vercel Cron 등)용: 워커 프로세스 대신 1분마다 이 주소를 호출.
@@ -8,7 +13,7 @@ import { runReminders } from "@/lib/reminders";
  */
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`)
+  if (!secret || !sameSecret(req.headers.get("authorization") ?? "", `Bearer ${secret}`))
     return new Response("Unauthorized", { status: 401 });
   // 정리에 실패해도 알림은 보낸다
   await deleteUnknownPushSubscriptions().catch((e) => console.error("푸시 구독 정리 실패", errorLabel(e)));
