@@ -143,6 +143,9 @@ export function ProgressBar({ value }: { value: number }) {
   );
 }
 
+/** 목록·카드의 보조 정보(프로젝트·일정·담당자 이름): 모바일에서는 한 줄로 말줄임, 넓은 화면에서는 줄바꿈하며 칸을 넘지 않는다 */
+export const metaText = "min-w-0 max-w-full wrap-anywhere max-sm:truncate";
+
 /** 모달 안 하단 버튼 영역: 스크롤해도 아래에 붙어 있음 */
 export const modalFooter =
   "sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-white px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]";

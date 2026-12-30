@@ -143,7 +143,7 @@ export function MembersPanel({
           <ul className="space-y-2">
             {invites.map((i) => (
               <li key={i.id} className="flex items-center gap-3 text-sm">
-                <span className="flex-1">
+                <span className="flex-1 wrap-anywhere">
                   {i.invitee.name} <span className="text-slate-400">({i.invitee.email})</span>
                 </span>
                 <Badge className="bg-slate-100 text-slate-600">{ROLE_LABEL[i.role]}</Badge>
