@@ -7,37 +7,66 @@ import { handleResult, toast } from "@/components/toast";
 import { SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
 import { ROLE_LABEL, type Role } from "@/lib/permissions";
 
+type SendResult = Exclude<Awaited<ReturnType<typeof waitForSend>>, "stale">;
+
+/** 실패로 남았어도 메일은 왔을 수 있으니 번호 입력칸은 그대로 둔다 */
+function notifySendResult(status: SendResult) {
+  if (status === "failed") toast(SEND_FAILED_MESSAGE, "error");
+  else if (status === "sent") toast("새 이메일로 인증번호를 보냈습니다.");
+  else if (status === "unknown") toast(SEND_UNKNOWN_MESSAGE);
+  else if (status === "none") toast(SEND_MISSING_MESSAGE, "error");
+}
+
+/** 서버(emailSchema)와 같은 방식으로 정리한 주소 */
+const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
 export function ProfileForm({ user }: { user: { name: string; email: string } }) {
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // 메일은 서버가 응답한 뒤에 보내므로 결과를 따로 확인한다. sendSeq가 바뀌면 이전 확인은 버린다.
+  // 메일은 서버가 응답한 뒤에 보내므로 결과를 따로 확인한다. sendSeq가 바뀌면(새 요청·저장·화면 이동) 이전 확인은 버린다.
   const sendSeq = useRef(0);
   useEffect(() => () => void sendSeq.current++, []);
-  const emailChanged = email.trim().toLowerCase() !== user.email;
-  const codeSent = emailChanged && sentTo === email.trim().toLowerCase();
+  // 지금 입력칸의 주소. 발송 결과는 보낸 주소와 같을 때만 알린다
+  const address = useRef(user.email);
+  // 주소를 고치는 도중에 나온 결과. 보낸 주소로 되돌리면 그때 알린다
+  const heldResult = useRef<{ to: string; status: SendResult } | null>(null);
+  const emailChanged = normalizeEmail(email) !== user.email;
+  const codeSent = emailChanged && sentTo === normalizeEmail(email);
+
+  function dropSendResult() {
+    heldResult.current = null;
+    return ++sendSeq.current;
+  }
+
+  function changeEmail(value: string) {
+    setEmail(value);
+    address.current = normalizeEmail(value);
+    const held = heldResult.current;
+    if (held?.to !== address.current) return;
+    heldResult.current = null;
+    notifySendResult(held.status);
+  }
 
   async function sendCode() {
     setBusy(true);
     const before = sendSeq.current;
-    const to = email.trim().toLowerCase();
+    const to = normalizeEmail(email);
     const res = await requestEmailChangeCode(email);
     setBusy(false);
     if (!handleResult(res, "새 이메일로 인증번호를 보내는 중입니다…")) return;
     setSentTo(to);
     setCode("");
     const id = res.ok ? res.data : undefined;
-    // 새 요청이 받아들여졌을 때만 이전 확인을 버린다. 요청하는 사이 주소를 바꿨으면 이번 결과도 알리지 않는다
-    if (sendSeq.current !== before) return;
-    const seq = ++sendSeq.current;
+    if (sendSeq.current !== before) return; // 요청하는 사이 화면을 떠났다
+    // 새 요청이 받아들여졌을 때만 이전 확인을 버린다
+    const seq = dropSendResult();
     const status = id ? await waitForSend(() => emailChangeCodeStatus(id), () => sendSeq.current !== seq) : "unknown";
-    // 실패로 남았어도 메일은 왔을 수 있으니 번호 입력칸은 그대로 둔다
-    if (status === "failed") toast(SEND_FAILED_MESSAGE, "error");
-    else if (status === "sent") toast("새 이메일로 인증번호를 보냈습니다.");
-    else if (status === "unknown") toast(SEND_UNKNOWN_MESSAGE);
-    else if (status === "none") toast(SEND_MISSING_MESSAGE, "error");
+    if (status === "stale") return;
+    if (address.current === to) notifySendResult(status);
+    else heldResult.current = { to, status };
   }
 
   return (
@@ -50,7 +79,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
         setBusy(false);
         if (ok) {
           // 저장하면 인증 기록이 지워지므로, 아직 돌고 있는 발송 확인이 '기록 없음'으로 알리지 않게 버린다
-          sendSeq.current++;
+          dropSendResult();
           setSentTo(null);
           setCode("");
         }
@@ -61,10 +90,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
           <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} />
         </Field>
         <Field label="이메일 (로그인 ID)" hint={emailChanged ? "이메일을 바꾸려면 새 주소로 받은 인증번호가 필요합니다." : undefined}>
-          <Input type="email" value={email} onChange={(e) => {
-              setEmail(e.target.value);
-              sendSeq.current++; // 이전 주소의 발송 결과는 알리지 않는다
-            }} required />
+          <Input type="email" value={email} onChange={(e) => changeEmail(e.target.value)} required />
         </Field>
       </div>
       {emailChanged && (

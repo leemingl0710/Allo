@@ -134,15 +134,17 @@ test("새로고침 없이 앱 안에서 이동해도 세션이 연장된다", as
   expect(documents).toBe(0);
 });
 
-/** 인증번호를 요청한 뒤 처음 나가는 발송 결과 확인을 붙잡아 두고, 그 전에 before를 실행한다 */
-async function holdSendStatus(page: Page, before: () => Promise<unknown>) {
+/** nth번째 POST(1: 인증번호 요청, 2: 첫 발송 결과 확인)를 붙잡아 두고, 그 전에 before를 실행한다 */
+async function holdPost(page: Page, nth: number, before: () => Promise<unknown>) {
   let posts = 0;
   await page.route("**/*", async (route) => {
-    if (route.request().method() !== "POST" || ++posts !== 2) return route.fallback();
+    if (route.request().method() !== "POST" || ++posts !== nth) return route.fallback();
     await before();
     await route.fallback();
   });
 }
+
+const holdSendStatus = (page: Page, before: () => Promise<unknown>) => holdPost(page, 2, before);
 
 const MISSING = "요청한 인증번호를 더 이상 쓸 수 없습니다. 인증번호를 다시 요청해 주세요.";
 
@@ -192,6 +194,51 @@ test("설정에서 인증번호를 요청한 뒤 이메일을 바꾸면 이전 �
   await expect.poll(async () => (await toasts()).at(-1)).toBe("새 이메일로 인증번호를 보냈습니다.");
   const sending = "새 이메일로 인증번호를 보내는 중입니다…";
   await expect.poll(toasts).toEqual([sending, sending, "새 이메일로 인증번호를 보냈습니다."]);
+});
+
+test("설정에서 이메일을 고쳤다가 되돌리면 발송 실패를 그대로 알린다", async ({ page }) => {
+  const id = uid();
+  await signup(page, `되돌림${id}`, `b${id}@e2e.test`);
+  const field = page.getByLabel("이메일 (로그인 ID)");
+  const failed = page.getByRole("status").filter({ hasText: "인증 메일을 보내지 못했습니다." });
+  const fail = (email: string) => db.emailVerification.updateMany({ where: { email }, data: { sentAt: null, sendFailedAt: new Date() } });
+  /** 한 글자를 썼다 지운다 */
+  const typo = async () => {
+    await field.press("End");
+    await field.press("x");
+    await field.press("Backspace");
+  };
+
+  // 요청하는 사이와 결과를 기다리는 사이에 고쳤다 되돌린다
+  await go(page, "/settings");
+  const first = `b2${id}@e2e.test`;
+  await holdPost(page, 1, typo);
+  await holdSendStatus(page, async () => {
+    await typo();
+    await fail(first);
+  });
+  await field.fill(first);
+  await page.getByRole("button", { name: "인증번호 받기" }).click();
+  await expect(failed).toBeVisible();
+
+  // 고치는 도중에 결과가 나오면 되돌렸을 때 알린다 (대소문자·공백만 다르면 같은 주소)
+  await page.unrouteAll();
+  await go(page, "/settings");
+  const second = `b3${id}@e2e.test`;
+  let checked: Promise<unknown> | undefined;
+  await holdSendStatus(page, async () => {
+    await field.press("End");
+    await field.press("x");
+    await fail(second);
+    checked = page.waitForResponse((r) => r.request().method() === "POST");
+  });
+  await field.fill(second);
+  await page.getByRole("button", { name: "인증번호 받기" }).click();
+  await expect(field).toHaveValue(`${second}x`);
+  await expect.poll(() => checked).toBeTruthy();
+  await expect(failed).toHaveCount(0);
+  await field.fill(second.toUpperCase());
+  await expect(failed).toBeVisible();
 });
 
 test("설정에서 다시 요청이 거절되어도 먼저 보낸 메일의 결과는 알린다", async ({ page }) => {
