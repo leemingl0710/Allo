@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { pushNotifications, saveNotifications, type NotifyInput } from "@/lib/push";
 import { occurrenceStartsBetween, TZ_OFFSET_MIN } from "@/lib/recurrence";
@@ -81,6 +82,23 @@ function todoRecipients(t: {
   if (t.assigneeId && isMember(t.assigneeId)) return [t.assigneeId];
   if (isMember(t.createdById)) return [t.createdById];
   return members.filter((m) => m.role !== "VIEWER").map((m) => m.userId);
+}
+
+/**
+ * 멤버십이나 역할이 바뀐 뒤 같은 트랜잭션에서 부른다. 받을 사람이 달라질 수 있는 오늘·내일 마감 할 일
+ * (userId가 만들었거나, 만든 사람이 이제 멤버가 아닌 것)을 고친 것으로 표시해 다음 알림 실행이 다시 보게 한다.
+ */
+export async function markDueTodosChanged(tx: Prisma.TransactionClient, projectId: string, userId: string) {
+  const today = startOfAppDay();
+  await tx.todo.updateMany({
+    where: {
+      projectId,
+      done: false,
+      dueDate: { gte: today, lt: addDays(today, 2) },
+      OR: [{ createdById: userId }, { createdBy: { memberships: { none: { projectId } } } }],
+    },
+    data: { updatedAt: new Date() },
+  });
 }
 
 /**

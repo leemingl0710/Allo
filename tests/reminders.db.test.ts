@@ -24,7 +24,7 @@ const P = "rdt_p";
 
 describe.skipIf(!url)("9시 이후 받을 사람이 바뀐 할 일 (DB)", () => {
   let db: PrismaClient;
-
+  let members: typeof import("@/server/actions/members");
   let profile: typeof import("@/server/actions/profile");
   let saveTodoReminders: typeof import("@/lib/reminders").saveTodoReminders;
   const at = (hour: number) => new Date(startOfAppDay(new Date("2026-12-30T03:00:00Z")).getTime() + hour * 3_600_000);
@@ -35,7 +35,7 @@ describe.skipIf(!url)("9시 이후 받을 사람이 바뀐 할 일 (DB)", () => 
     db = new PrismaClient({ datasourceUrl: url });
     (globalThis as unknown as { prisma?: PrismaClient }).prisma = db;
     vi.useFakeTimers({ now: at(9), toFake: ["Date"] });
-
+    members = await import("@/server/actions/members");
     profile = await import("@/server/actions/profile");
     ({ saveTodoReminders } = await import("@/lib/reminders"));
   });
@@ -86,5 +86,50 @@ describe.skipIf(!url)("9시 이후 받을 사람이 바뀐 할 일 (DB)", () => 
     await as("editor", 9.8, () => profile.deleteAccount({ password: "pw", decisions: {} }));
     expect(await runAt(10)).toEqual(["owner"]); // 탈퇴한 사람의 알림은 함께 지워진다
     expect(await runAt(10.1)).toEqual(["owner"]);
+  });
+
+  it("초대를 수락한 멤버에게 알린다", async () => {
+    await addTodo("gone");
+    expect(await runAt(9)).toEqual(["editor", "owner"]);
+    await db.projectInvite.create({ data: { id: "rdt_i", projectId: P, inviterId: "rdt_owner", inviteeId: "rdt_guest", role: "EDITOR" } });
+    await as("guest", 9.8, () => members.respondInvite("rdt_i", true));
+    expect(await runAt(10)).toEqual(["editor", "guest", "owner"]);
+  });
+
+  it("편집자가 된 멤버에게 알린다", async () => {
+    await addTodo("gone");
+    expect(await runAt(9)).toEqual(["editor", "owner"]);
+    await as("owner", 9.8, () => members.changeMemberRole(P, "rdt_viewer", "EDITOR"));
+    expect(await runAt(10)).toEqual(["editor", "owner", "viewer"]);
+  });
+
+  it("소유권을 넘겨받은 멤버에게 알린다", async () => {
+    await addTodo("gone");
+    expect(await runAt(9)).toEqual(["editor", "owner"]);
+    await as("owner", 9.8, () => members.transferOwnership(P, "rdt_viewer"));
+    expect(await runAt(10)).toEqual(["editor", "owner", "viewer"]);
+  });
+
+  it("탈퇴하며 소유권을 넘기면 새 소유자에게 알린다", async () => {
+    await addTodo("gone");
+    expect(await runAt(9)).toEqual(["editor", "owner"]);
+    await as("owner", 9.8, () => profile.deleteAccount({ password: "pw", decisions: { [P]: "rdt_viewer" } }));
+    expect(await runAt(10)).toEqual(["editor", "viewer"]);
+  });
+
+  it("만든 사람이 나가면 남은 멤버에게 알리고, 다시 들어와도 겹쳐 알리지 않는다", async () => {
+    await addTodo("editor");
+    expect(await runAt(9)).toEqual(["editor"]);
+    await as("editor", 9.8, () => members.leaveProject(P));
+    expect(await runAt(10)).toEqual(["editor", "owner"]);
+    await db.projectInvite.create({ data: { id: "rdt_i", projectId: P, inviterId: "rdt_owner", inviteeId: "rdt_editor", role: "EDITOR" } });
+    await as("editor", 10.8, () => members.respondInvite("rdt_i", true));
+    expect(await runAt(11)).toEqual(["editor", "owner"]);
+  });
+
+  it("받을 사람이 그대로인 할 일은 고친 것으로 표시하지 않는다", async () => {
+    await addTodo("owner");
+    await as("owner", 9.8, () => members.changeMemberRole(P, "rdt_viewer", "EDITOR"));
+    expect((await db.todo.findUniqueOrThrow({ where: { id: "rdt_t" } })).updatedAt).toEqual(at(-12));
   });
 });

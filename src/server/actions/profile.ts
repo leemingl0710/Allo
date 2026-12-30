@@ -9,6 +9,7 @@ import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validato
 import { checkCode, consumeCode, issueCode, sendStatus } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 import { leaveCompanyBlock } from "@/lib/company";
+import { markDueTodosChanged } from "@/lib/reminders";
 import { getOwnedSharedProjects } from "../queries";
 import { z } from "zod";
 
@@ -112,6 +113,7 @@ export async function deleteAccount(input: unknown) {
         await tx.event.updateMany({ where: { projectId: p.id, ownerId: user.id }, data: { ownerId: decision } });
         await tx.memo.updateMany({ where: { projectId: p.id, ownerId: user.id }, data: { ownerId: decision } });
         await tx.todo.updateMany({ where: { projectId: p.id, createdById: user.id }, data: { createdById: decision } });
+        await markDueTodosChanged(tx, p.id, decision); // 새 소유자가 보기 전용이었으면 받을 사람이 된다
       }
       // 멤버로만 참여한 공유 프로젝트의 내 작성물도 프로젝트 소유자에게 이관 (팀 자료 보존)
       const memberships = await tx.projectMember.findMany({
