@@ -48,6 +48,20 @@ test("메모 목록: 더 보기로 끝까지 보고, 열면 본문 전체가 나
   await expect(dlg).toHaveCount(0);
   expect((await db.memo.findFirstOrThrow({ where: { ownerId: me.id, title: `메모${id}-0` } })).content).toMatch(new RegExp(`${tail}-0$`));
 
+  // 뒤쪽을 다시 읽지 못하면 빠진 메모를 숨기지 않고 접어서 '더 보기'로 다시 읽게 한다
+  await expect(cards).toHaveCount(95);
+  await page.waitForLoadState("networkidle");
+  let posts = 0;
+  await page.route("**/memos*", (r) => (r.request().method() === "POST" && ++posts === 2 ? r.abort() : r.continue()));
+  await oldest.hover();
+  await oldest.getByRole("button", { name: "고정 해제" }).click();
+  await expect(page.getByText("메모를 더 불러오지 못했습니다.", { exact: false })).toBeVisible();
+  await expect(cards).toHaveCount(40);
+  await page.unroute("**/memos*");
+  await more.click();
+  await more.click();
+  await expect(cards).toHaveCount(95);
+
   // 검색 결과에서 열면 목록 첫 페이지에 없는 메모도 열린다
   const old = await db.memo.findFirstOrThrow({ where: { ownerId: me.id, title: `메모${id}-1` } });
   await go(page, `/memos?open=${old.id}`);
@@ -77,6 +91,7 @@ test("메모: 보기 권한만 있으면 읽기 전용으로 열리고, 다른 �
 
   await go(page, `/memos?open=${secret.id}`);
   await expect(page.getByText("메모가 삭제되었거나 볼 권한이 없습니다.")).toBeVisible();
+  await expect(page).not.toHaveURL(/open=/);
   await expect(dlg).toHaveCount(0);
 });
 

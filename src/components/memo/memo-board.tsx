@@ -111,6 +111,14 @@ export function MemoBoard({
     setEditing("new");
   }
 
+  /** 열지 못한 메모의 open을 주소에서 지운다. 남겨 두면 같은 링크를 다시 눌러도 열리지 않는다. */
+  function dropOpenParam(id: string) {
+    const p = new URLSearchParams(window.location.search);
+    if (p.get("open") !== id) return;
+    p.delete("open");
+    router.replace(`${path}?${p}`);
+  }
+
   /** 본문 전체를 읽어서 연다. 최신 updatedAt도 함께 와서 임시저장이 오래됐는지 정확히 비교한다. */
   async function openMemo(id: string) {
     const request = ++editorRequest.current;
@@ -118,15 +126,18 @@ export function MemoBoard({
     try {
       const result = await getMemo(id);
       if (request !== editorRequest.current) return;
-      if (!handleResult(result) || !result.ok) return;
-      if (!result.data) {
-        toast("메모가 삭제되었거나 볼 권한이 없습니다.", "error");
+      if (!handleResult(result) || !result.ok || !result.data) {
+        if (result.ok) toast("메모가 삭제되었거나 볼 권한이 없습니다.", "error");
+        dropOpenParam(id);
         return;
       }
       setActiveDraftKey(null);
       setEditing(result.data);
     } catch {
-      if (request === editorRequest.current) toast("메모를 열지 못했습니다. 다시 시도해 주세요.", "error");
+      if (request === editorRequest.current) {
+        toast("메모를 열지 못했습니다. 다시 시도해 주세요.", "error");
+        dropOpenParam(id);
+      }
     } finally {
       setOpeningId((cur) => (cur === id ? null : cur));
     }
@@ -165,6 +176,7 @@ export function MemoBoard({
   useEffect(() => {
     if (openId) void openMemo(openId);
     // 주소의 open이 바뀔 때만 연다 (목록이 새로 와도 다시 열지 않는다)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openId]);
 
   function setParam(key: string, value: string) {
@@ -329,15 +341,20 @@ function MemoList({ page, filter, openingId, onOpen }: { page: MemoPage; filter:
   /** before: 이어 붙일 앞쪽 목록. null이면 펼쳐 둔 뒤쪽 전체를 새로 읽은 것으로 바꾼다 */
   async function load(cursor: MemoCursor, take: number, before: MemoListItem[] | null) {
     const id = ++request.current;
+    const fail = () => {
+      wanted.current = before?.length ?? 0;
+      // 새 첫 페이지와 예전 뒤쪽은 이어지지 않아 그 사이 메모가 빠질 수 있다. 뒤쪽을 접고 '더 보기'로 다시 읽게 한다
+      if (!before) setMore(null);
+    };
     setLoading(true);
     try {
       const result = await loadMoreMemos({ filter, cursor, take });
       if (id !== request.current) return;
       if (handleResult(result) && result.ok && result.data) setMore({ memos: [...(before ?? []), ...result.data.memos], next: result.data.next });
-      else if (before) wanted.current = before.length;
+      else fail();
     } catch {
       if (id !== request.current) return;
-      if (before) wanted.current = before.length;
+      fail();
       toast("메모를 더 불러오지 못했습니다. 다시 시도해 주세요.", "error");
     } finally {
       if (id === request.current) setLoading(false);
