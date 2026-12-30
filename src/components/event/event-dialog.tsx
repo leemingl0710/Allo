@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createEvent, deleteEvent, updateEvent } from "@/server/actions/events";
-import { getEventMemos, getProjectMembersForForm } from "@/server/actions/reads";
+import { getEventDescription, getEventMemos, getProjectMembersForForm } from "@/server/actions/reads";
 import { createMemo } from "@/server/actions/memos";
 import { Button, Field, Input, Modal, Select, Textarea, Badge, modalFooter } from "@/components/ui";
 import { handleResult } from "@/components/toast";
@@ -62,7 +62,10 @@ function EventForm({
   const init = ev ?? { ...defaultRange(), allDay: false, projectId: null, rrule: null, ...(state.mode === "create" ? state.defaults : {}) };
 
   const [title, setTitle] = useState(ev?.title ?? "");
-  const [description, setDescription] = useState(ev?.description ?? "");
+  // null: 목록에 설명이 없어 읽는 중이다. 빈 설명으로 덮어쓰지 않게 다 읽을 때까지 저장을 막는다
+  const [description, setDescription] = useState<string | null>(ev ? ev.description ?? null : "");
+  const [descriptionTry, setDescriptionTry] = useState(0);
+  const [descriptionFailed, setDescriptionFailed] = useState(false);
   const [allDay, setAllDay] = useState(init.allDay ?? false);
   const [start, setStart] = useState(toLocalInput(init.start!, init.allDay));
   // 종일 일정의 end는 "다음날 0시(배타)"로 저장 → 입력에는 마지막 날을 보여준다
@@ -81,6 +84,23 @@ function EventForm({
   const [newMemo, setNewMemo] = useState("");
   const [busy, setBusy] = useState(false);
 
+  // 서버 액션은 차례로 실행되므로 저장에 필요한 설명을 가장 먼저 읽는다
+  useEffect(() => {
+    if (!ev || ev.description !== undefined) return;
+    let stale = false;
+    setDescriptionFailed(false);
+    getEventDescription(ev.id)
+      .then((text) => {
+        if (stale) return;
+        if (text === null) setDescriptionFailed(true);
+        else setDescription(text);
+      })
+      .catch(() => !stale && setDescriptionFailed(true));
+    return () => {
+      stale = true;
+    };
+  }, [ev, descriptionTry]);
+
   useEffect(() => {
     if (!projectId) return setMembers([]);
     getProjectMembersForForm(projectId).then(setMembers).catch(() => setMembers([]));
@@ -98,6 +118,7 @@ function EventForm({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (description === null) return;
     const s = fromLocalInput(start);
     const en = allDay ? addDays(startOfAppDay(fromLocalInput(end)), 1) : fromLocalInput(end);
     const input = {
@@ -195,9 +216,21 @@ function EventForm({
           )}
         </div>
         <Field label="설명">
-          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} />
+          <Textarea
+            value={description ?? ""}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={3}
+            disabled={description === null}
+            placeholder={description === null && !descriptionFailed ? "불러오는 중…" : undefined}
+          />
         </Field>
       </fieldset>
+      {descriptionFailed && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+          <span>설명을 불러오지 못했습니다.{!readOnly && " 불러온 뒤에 저장할 수 있습니다."}</span>
+          <Button type="button" variant="secondary" size="sm" onClick={() => setDescriptionTry((n) => n + 1)}>다시 시도</Button>
+        </div>
+      )}
 
       {ev && (
         <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4">
@@ -251,7 +284,7 @@ function EventForm({
         </div>
         <div className="flex gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>{readOnly ? "닫기" : "취소"}</Button>
-          {!readOnly && <Button type="submit" disabled={busy}>{ev ? "저장" : "추가"}</Button>}
+          {!readOnly && <Button type="submit" disabled={busy || description === null}>{ev ? "저장" : "추가"}</Button>}
         </div>
       </div>
     </form>

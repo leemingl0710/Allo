@@ -7,13 +7,18 @@ import { EventList, type EventListItem } from "@/components/event/event-list";
 import { QuickAdd, TodoList, type TodoDTO } from "@/components/todo/todo-list";
 import { toEventDTO } from "@/components/event/types";
 import { LeaveCard } from "@/components/leave/leave-card";
-import { getLeaveEnabled, getLeaveSummary } from "@/server/leave";
+import { getLeaveSummary } from "@/server/leave";
+import { isLeaveEnabled } from "@/lib/company";
 
 export const metadata = { title: "오늘 · Allo" };
 
 export default async function TodayPage() {
   const user = await requireUser();
-  const [data, projects, leave] = await Promise.all([getTodayData(user.id), getSidebarProjects(user.id), getLeaveEnabled(user.id).then((on) => (on ? getLeaveSummary(user.id) : null))]);
+  const [data, projects, leave] = await Promise.all([
+    getTodayData(user.id),
+    getSidebarProjects(user.id),
+    isLeaveEnabled(user) ? getLeaveSummary(user.id) : null,
+  ]);
   const roleOf = new Map(projects.map((p) => [p.id, p.role]));
   const canEdit = (e: { projectId: string | null }) => (e.projectId ? roleOf.get(e.projectId) !== "VIEWER" : true);
 

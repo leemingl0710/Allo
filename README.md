@@ -131,6 +131,7 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 
 ```bash
 npm test                 # 단위 테스트: 권한 매트릭스, 반복 일정 전개, 공휴일·대체공휴일, 연차 지급·사용 일수, 회사 초대·나가기 규칙
+TEST_DATABASE_URL=postgresql://allo:allo@localhost:5433/allo npx vitest run tests/leave-company.db.test.ts   # 회사 연차 처리(기준 저장·휴무일)를 실제 DB로 확인. 로컬 DB만 되고, 주소를 주지 않으면 건너뜀
 npm run build && npx playwright install chromium && npm run test:e2e   # E2E (DB가 떠 있어야 함)
 npm run typecheck && npm run lint
 ```

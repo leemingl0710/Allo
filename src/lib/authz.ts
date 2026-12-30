@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { db } from "@/lib/db";
 import { can, type ProjectAction, type Role } from "@/lib/permissions";
 
@@ -8,13 +9,17 @@ export class ForbiddenError extends Error {
   }
 }
 
-export async function getRole(userId: string, projectId: string): Promise<Role | null> {
+/*
+ * cache: 레이아웃과 페이지가 같은 화면 요청에서 같은 조회를 두 번 하지 않게 한다.
+ * 화면을 그릴 때만 기억하고, 서버 액션 안에서는 매번 새로 조회하므로 권한이 바뀐 뒤 옛 값을 쓰지 않는다.
+ */
+export const getRole = cache(async (userId: string, projectId: string): Promise<Role | null> => {
   const m = await db.projectMember.findUnique({
     where: { projectId_userId: { projectId, userId } },
     select: { role: true },
   });
   return m?.role ?? null;
-}
+});
 
 /** 권한이 없으면 ForbiddenError. 역할을 반환. */
 export async function requireProject(userId: string, projectId: string, action: ProjectAction) {
@@ -23,10 +28,10 @@ export async function requireProject(userId: string, projectId: string, action: 
   return role as Role;
 }
 
-export async function accessibleProjectIds(userId: string): Promise<string[]> {
+export const accessibleProjectIds = cache(async (userId: string): Promise<string[]> => {
   const rows = await db.projectMember.findMany({ where: { userId }, select: { projectId: true } });
   return rows.map((r) => r.projectId);
-}
+});
 
 /** 개인 데이터(projectId null) 또는 프로젝트 데이터에 대한 접근 검사 */
 export async function requireItemAccess(
