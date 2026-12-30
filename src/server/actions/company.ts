@@ -10,7 +10,7 @@ import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import { demoteBlock, isInviteCode, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
 import { companyDaySchema, companyNameSchema, dateOnlySchema, leavePolicySchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
-import { archiveMembership, hasPersonalLeave, loadLeaveBalance, recountLeaveDays, requireLeaveEnabled, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
+import { archiveMembership, findOverdrawn, hasPersonalLeave, recountLeaveDays, requireLeaveEnabled, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
 import type { Prisma } from "@prisma/client";
 
 const id = z.string().min(1);
@@ -268,16 +268,7 @@ export async function deleteCompanyDay(dayId: string) {
       },
       { isolationLevel: "Serializable" },
     );
-    const overdrawn: { name: string; remaining: number }[] = [];
-    for (const userId of changed) {
-      // 그 구성원이 한동안 홈을 열지 않았거나 연차 기능이 꺼져 있었으면 지급 내역이 밀려 있다. 맞춘 뒤 잔여를 센다
-      // (공유일은 이미 지웠으므로, 맞추기가 다른 처리와 겹쳐도 실패로 돌리지 않고 저장된 내역으로 센다)
-      await syncLeaveGrants(userId, { today }).catch((e) => console.error(e));
-      const { summary } = await loadLeaveBalance(db, userId, companyId, today);
-      if (summary.remaining >= 0) continue;
-      const u = await db.user.findUnique({ where: { id: userId }, select: { name: true } });
-      if (u) overdrawn.push({ name: u.name, remaining: summary.remaining });
-    }
+    const overdrawn = await findOverdrawn(companyId, changed, today);
     revalidatePath("/", "layout");
     return { overdrawn };
   });
