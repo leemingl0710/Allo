@@ -9,6 +9,13 @@ describe("isConnectionError", () => {
       expect(isConnectionError(Object.assign(new Error("x"), { code }))).toBe(true);
   });
 
+  it("풀이 code 없이 알리는 연결 종료도 다시 보낼 대상으로 본다", () => {
+    expect(isConnectionError(new Error("Reached maximum number of retries after connection was closed"))).toBe(true);
+    expect(isConnectionError(new Error("Unexpected socket close"))).toBe(true);
+    // 같은 문구라도 다른 code가 있으면 code를 따른다
+    expect(isConnectionError(Object.assign(new Error("Unexpected socket close"), { code: "EAUTH" }))).toBe(false);
+  });
+
   it("인증 실패·수신 거부 같은 오류와 코드가 없는 값은 제외한다", () => {
     expect(isConnectionError(Object.assign(new Error("x"), { code: "EAUTH" }))).toBe(false);
     expect(isConnectionError(Object.assign(new Error("x"), { code: "EENVELOPE" }))).toBe(false);
