@@ -287,6 +287,57 @@ describe.skipIf(!url)("회사 연차 처리 (DB)", () => {
     expect(result).toEqual({ ok: true, data: { overdrawn: [], overdrawnUnknown: true } });
   });
 
+  describe("휴무일을 지운 뒤 밀린 지급 내역을 맞추다 실패하면 옛 내역으로 세지 않고 확인하지 못했다고 알린다", () => {
+    const STALE = { userId: { in: ["ldt_leap", "ldt_admin2"] }, expiresOn: { gt: d(TODAY) } };
+    /** leap와 admin2의 유효한 지급분이 옛 일수(0일)라 그대로 세면 잔여를 넘은 것으로 나오는 채로 휴무일을 지운다. 지우고 난 뒤의 트랜잭션(지급 맞추기)은 sync가 대신한다 */
+    const deleteWhile = async (sync: (nth: number, run: () => Promise<unknown>) => Promise<unknown>) => {
+      const day = await closed("2027-01-12", "2027-01-14");
+      if (!day.ok) throw new Error(day.error);
+      await db.leaveGrant.updateMany({ where: STALE, data: { days: 0 } });
+      await db.leaveGrant.deleteMany({ where: { userId: "ldt_none" } }); // 맞출 사람을 위의 둘로 한정한다
+      const real = db.$transaction.bind(db) as (...args: unknown[]) => Promise<unknown>;
+      let n = 0;
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const spy = vi.spyOn(db, "$transaction").mockImplementation(((...args: unknown[]) => {
+        const nth = n++;
+        return nth === 0 ? real(...args) : sync(nth, () => real(...args));
+      }) as never);
+      try {
+        return await actions.deleteCompanyDay(day.data!.id);
+      } finally {
+        spy.mockRestore();
+        log.mockRestore();
+        expect(n).toBeGreaterThan(1);
+        expect(await db.companyDay.count({ where: { companyId: CO } })).toBe(0);
+      }
+    };
+    const dbError = async (code: string, message = "test") => {
+      const { Prisma } = await import("@prisma/client");
+      return new Prisma.PrismaClientKnownRequestError(message, { code, clientVersion: "test" });
+    };
+    const synced = () => db.leaveGrant.groupBy({ by: ["userId"], where: { ...STALE, days: { gt: 0 } } });
+    const unknown = { ok: true, data: { overdrawn: [], overdrawnUnknown: true } };
+
+    it("트랜잭션을 시작하지 못한 때", async () => {
+      const e = await dbError("P2028", "Transaction API error: Unable to start a transaction in the given time.");
+      expect(await deleteWhile(() => Promise.reject(e))).toEqual(unknown);
+      expect(await synced()).toHaveLength(0);
+    });
+
+    it("나눠서 맞추다 일부만 맞추고 멈춘 때", async () => {
+      const timeout = await dbError("P2028", "Transaction already closed");
+      // 1번째(묶음)는 시간 초과로 둘로 나뉘고, 한 명은 맞춘 뒤 나머지 한 명에서 연결이 끊긴다
+      const result = await deleteWhile((nth, run) => (nth === 1 ? Promise.reject(timeout) : nth === 2 ? run() : Promise.reject(new Error("연결이 끊겼습니다"))));
+      expect(result).toEqual(unknown);
+      expect(await synced()).toHaveLength(1);
+    });
+
+    it("다른 처리와 끝내 겹친 때", async () => {
+      const conflict = await dbError("P2034");
+      expect(await deleteWhile(() => Promise.reject(conflict))).toEqual(unknown);
+    });
+  });
+
   it("휴무일 둘을 동시에 추가해도 저장된 휴무일과 차감 일수가 맞는다", async () => {
     const results = await Promise.all([closed("2027-01-12", "2027-01-12"), closed("2027-01-14", "2027-01-14")]);
     expect(results.some((r) => r.ok)).toBe(true);
