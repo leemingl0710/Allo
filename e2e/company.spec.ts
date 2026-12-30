@@ -274,6 +274,10 @@ test("초대 링크 다시 만들기 · 끄기, 구성원 나가기 · 내보내
   await expect(a.getByRole("row", { name: new RegExp(`멤버${id}`) })).toHaveCount(0);
   await go(m, "/settings");
   await expect(m.getByText("개인 계정입니다.", { exact: false })).toBeVisible();
+  // 내보내면 쓰던 초대 링크도 꺼진다
+  await expect(a.getByText("초대 링크가 꺼져 있습니다.")).toBeVisible();
+  await go(m, `/join/${again}`);
+  await expect(m.getByText("초대 링크를 쓸 수 없습니다")).toBeVisible();
 
   // 혼자 남은 관리자는 나갈 수 있다 (회사도 함께 사라진다)
   await go(a, "/settings");

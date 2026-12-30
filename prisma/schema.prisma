@@ -52,14 +52,16 @@ model User {
 
 /// 회사(조직). 회사로 가입하면 만들어지고 가입한 사람이 관리자가 된다. 구성원은 초대 링크로 합류
 model Company {
-  id           String   @id @default(cuid())
-  name         String
+  id              String    @id @default(cuid())
+  name            String
   /// 초대 링크 코드 (/join/<코드>). null이면 초대가 꺼져 있다
-  inviteCode   String?  @unique
+  inviteCode      String?   @unique
+  /// 초대 링크를 쓸 수 있는 기한. 지났거나 비어 있으면 링크를 쓸 수 없다
+  inviteExpiresAt DateTime?
   /// 연차 기능 사용 여부 (모든 구성원에게 적용, 관리자가 정한다). 꺼도 연차 기록은 지우지 않는다
-  leaveEnabled Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  leaveEnabled    Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   members     User[]
   leavePolicy LeavePolicy?

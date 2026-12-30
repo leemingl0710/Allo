@@ -97,7 +97,7 @@ export async function deleteAccount(input: unknown) {
         const block = leaveCompanyBlock({ isAdmin: cur.isCompanyAdmin, adminCount, memberCount });
         if (block) throw new UserError(`${block} (설정 → 회사 관리)`);
         // 마지막 구성원이면 회사(와 예전 구성원의 기록)는 남기고 초대만 끈다
-        if (memberCount === 1) await tx.company.update({ where: { id: companyId }, data: { inviteCode: null } });
+        if (memberCount === 1) await tx.company.update({ where: { id: companyId }, data: { inviteCode: null, inviteExpiresAt: null } });
       }
       for (const p of shared) {
         const decision = decisions[p.id];

@@ -13,6 +13,12 @@ export function makeInviteCode(randomBytes: (n: number) => Uint8Array) {
   return out;
 }
 
+/** 초대 링크를 쓸 수 있는 기간(일). 지나면 관리자가 새로 만든다 */
+export const INVITE_DAYS = 30;
+export const inviteExpiry = (now = new Date()) => new Date(now.getTime() + INVITE_DAYS * 86_400_000);
+/** 지금 쓸 수 있는 초대 링크의 회사를 찾는 조건 (company.findUnique의 where) */
+export const activeInvite = (code: string, now = new Date()) => ({ inviteCode: code, inviteExpiresAt: { gt: now } });
+
 /**
  * 구성원이 회사를 떠날 수 있는지 (본인이 나가기, 관리자가 내보내기, 탈퇴 모두 같은 규칙).
  * 다른 구성원이 남는데 마지막 관리자가 빠지면 회사를 관리할 사람이 없으므로 막는다.

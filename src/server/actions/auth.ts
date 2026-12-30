@@ -8,7 +8,7 @@ import { Prisma } from "@prisma/client";
 import { codeSchema, emailSchema, signupSchema, usernameSchema } from "@/lib/validators";
 import { checkCode, consumeCode, issueCode, sendStatus, VerificationError } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
-import { isJoinPath } from "@/lib/company";
+import { activeInvite, isJoinPath } from "@/lib/company";
 import { z } from "zod";
 
 export type FormState = { error?: string } | undefined;
@@ -45,7 +45,7 @@ export async function verifySignupCode(rawEmail: string, rawCode: string) {
 
 /** 가입 직전에 초대가 꺼졌거나 다시 만들어졌으면 합류시키지 않는다 */
 async function stillInvited(tx: Prisma.TransactionClient, code: string) {
-  const c = await tx.company.findUnique({ where: { inviteCode: code }, select: { id: true } });
+  const c = await tx.company.findUnique({ where: activeInvite(code), select: { id: true } });
   if (!c) throw new InviteGoneError();
   return c.id;
 }
@@ -57,7 +57,7 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   const { username, name, email, password, code, accountType, companyName, invite } = parsed.data;
   // 초대 링크로 가입: 가입하면서 그 회사에 합류. 링크가 꺼졌으면 가입 전에 알려 준다
-  const invited = invite ? await db.company.findUnique({ where: { inviteCode: invite }, select: { id: true } }) : null;
+  const invited = invite ? await db.company.findUnique({ where: activeInvite(invite), select: { id: true } }) : null;
   if (invite && !invited) return { error: "초대 링크가 만료되었거나 꺼져 있습니다. 회사 관리자에게 새 링크를 받으세요." };
   if (await db.user.findUnique({ where: { username }, select: { id: true } })) return { error: "이미 사용 중인 아이디입니다." };
   if (await db.user.findUnique({ where: { email }, select: { id: true } })) return { error: "이미 가입된 이메일입니다." };
