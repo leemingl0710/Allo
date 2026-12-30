@@ -37,22 +37,15 @@ const nextAuth = NextAuth({
         const user = await db.user.findUnique({ where: login.includes("@") ? { email: login } : { username: login } });
         // 로그인 화면과 /api/auth 어느 쪽으로 와도 여기를 지난다
         const by = { ip: clientIp(request.headers), realMail: sendsRealMail() };
-        const jar = await cookies();
-        const device = await readKnownDevice(jar.get(KNOWN_DEVICE_COOKIE)?.value);
-        const deviceId = knownDeviceId(device, user?.id);
+        const device = await readKnownDevice((await cookies()).get(KNOWN_DEVICE_COOKIE)?.value);
+        const deviceId = knownDeviceId(device, user);
         const attempt = await takeAttempt(loginRules({ ...by, account: user?.id ?? login, deviceId }));
         if (attempt.limited !== null) throw new LoginLimitedError(attempt.limited);
         // 계정이 있든 없든 같은 일을 한다
         const ok = await bcrypt.compare(parsed.data.password, user?.passwordHash ?? DUMMY_HASH);
         if (!user || !ok) return null;
         await attempt.refund();
-        jar.set(KNOWN_DEVICE_COOKIE, await knownDeviceValue(device, user.id), {
-          path: "/",
-          maxAge: KNOWN_DEVICE_MAX_AGE,
-          httpOnly: true,
-          sameSite: "lax",
-          secure: request.headers.get("x-forwarded-proto") === "https",
-        });
+        await rememberDevice(user);
         return { id: user.id, email: user.email, name: user.name, sessionVersion: user.sessionVersion };
       },
     }),
@@ -60,6 +53,19 @@ const nextAuth = NextAuth({
 });
 
 export const { handlers, auth, signIn } = nextAuth;
+
+/** 이 브라우저를 그 계정으로 로그인한 적 있는 기기로 적는다. 비밀번호를 확인한 뒤에만 부른다 (src/lib/known-device.ts) */
+export async function rememberDevice(user: { id: string; sessionVersion: number }) {
+  const jar = await cookies();
+  const device = await readKnownDevice(jar.get(KNOWN_DEVICE_COOKIE)?.value);
+  jar.set(KNOWN_DEVICE_COOKIE, await knownDeviceValue(device, user), {
+    path: "/",
+    maxAge: KNOWN_DEVICE_MAX_AGE,
+    httpOnly: true,
+    sameSite: "lax",
+    secure: (await headers()).get("x-forwarded-proto") === "https",
+  });
+}
 
 /** 로그아웃. 늦게 온 응답이 세션 쿠키를 되살려도 무효가 되도록 로그아웃한 세션을 적어 둔다 (src/lib/signed-out.ts) */
 export async function signOut({ redirectTo }: { redirectTo: string }) {

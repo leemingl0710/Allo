@@ -20,8 +20,9 @@ describe.skipIf(!url)("계정 전체 제한이 찬 계정의 로그인 (DB)", ()
   afterAll(() => db?.$disconnect());
 
   const now = new Date();
+  const owner = { id: "kd-owner", sessionVersion: 1 };
   const attempt = async (tx: Prisma.TransactionClient, ip: string, cookie?: string) => {
-    const deviceId = knownDeviceId(await readKnownDevice(cookie), "kd-owner");
+    const deviceId = knownDeviceId(await readKnownDevice(cookie), owner);
     return (await takeRateLimit(tx, loginRules({ ip, realMail: true, account: "kd-owner", deviceId }), now)).limited;
   };
 
@@ -33,10 +34,11 @@ describe.skipIf(!url)("계정 전체 제한이 찬 계정의 로그인 (DB)", ()
         const blocked = /^로그인 시도가 너무 많습니다/;
         const ip = "203.0.113.200";
         expect(await attempt(tx, ip)).toMatch(blocked);
-        expect(await attempt(tx, ip, await knownDeviceValue(null, "kd-other"))).toMatch(blocked);
-        const forged = await encode({ token: { did: "d1", uids: ["kd-owner"] }, secret: "other-secret", salt: KNOWN_DEVICE_COOKIE });
+        expect(await attempt(tx, ip, await knownDeviceValue(null, { ...owner, id: "kd-other" }))).toMatch(blocked);
+        const forged = await encode({ token: { did: "d1", accounts: [owner] }, secret: "other-secret", salt: KNOWN_DEVICE_COOKIE });
         expect(await attempt(tx, ip, forged)).toMatch(blocked);
-        expect(await attempt(tx, ip, await knownDeviceValue(null, "kd-owner"))).toBeNull();
+        expect(await attempt(tx, ip, await knownDeviceValue(null, { ...owner, sessionVersion: 0 }))).toMatch(blocked);
+        expect(await attempt(tx, ip, await knownDeviceValue(null, owner))).toBeNull();
         throw rollback;
       },
       { timeout: 30_000 },

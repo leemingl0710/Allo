@@ -3,7 +3,7 @@
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { reissueSession, requireUser, signOut } from "@/auth";
+import { reissueSession, rememberDevice, requireUser, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
@@ -80,6 +80,7 @@ export async function changePassword(input: unknown) {
       db.pushSubscription.deleteMany({ where: { userId: user.id } }),
     ]);
     await reissueSession(sessionVersion);
+    await rememberDevice({ id: user.id, sessionVersion });
   });
 }
 
