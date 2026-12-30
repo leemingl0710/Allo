@@ -8,6 +8,7 @@ import { createTodo, deleteTodo, toggleTodo, updateTodo } from "@/server/actions
 import { getProjectMembersForForm } from "@/server/actions/reads";
 import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, metaText, modalFooter } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
+import { MoreDone } from "@/components/project/more-done";
 import { PRIORITY_META } from "@/lib/constants";
 import { dday, formatDate, fromLocalInput, startOfAppDay, toLocalInput } from "@/lib/dates";
 
@@ -31,6 +32,7 @@ type EventOpt = { id: string; title: string };
 
 export function TodoList({
   todos,
+  doneTotal,
   projectId = null,
   canEdit,
   events = [],
@@ -40,6 +42,8 @@ export function TodoList({
   scroll,
 }: {
   todos: TodoDTO[];
+  /** 완료된 것을 최근 것만 넘길 때 그 전체 개수. 나머지는 '더 보기'로 본다 */
+  doneTotal?: number;
   projectId?: string | null;
   canEdit: boolean;
   events?: EventOpt[];
@@ -53,6 +57,7 @@ export function TodoList({
 }) {
   const [editing, setEditing] = useState<TodoDTO | null>(null);
   const [filter, setFilter] = useState<"all" | "open" | "done">("open");
+  const doneCount = todos.filter((t) => t.done).length;
   const shown = todos.filter((t) => (filter === "all" ? true : filter === "open" ? !t.done : t.done));
 
   return (
@@ -64,7 +69,7 @@ export function TodoList({
             onClick={() => setFilter(f)}
             className={clsx("h-7 rounded-md px-2.5 font-medium tabular-nums transition active:scale-95", filter === f ? "bg-slate-100 text-slate-900" : "text-slate-500 hover:bg-slate-50 hover:text-slate-800")}
           >
-            {f === "open" ? `진행 ${todos.filter((t) => !t.done).length}` : f === "done" ? `완료 ${todos.filter((t) => t.done).length}` : "전체"}
+            {f === "open" ? `진행 ${todos.filter((t) => !t.done).length}` : f === "done" ? `완료 ${doneTotal ?? doneCount}` : "전체"}
           </button>
         ))}
       </div>
@@ -77,6 +82,7 @@ export function TodoList({
           ))}
         </ul>
       )}
+      {doneTotal !== undefined && filter !== "open" && <MoreDone shown={doneCount} total={doneTotal} />}
       {/* 노션처럼 목록 맨 아래에서 바로 추가 */}
       {(quickAdd ?? canEdit) && <QuickAdd projectId={projectId} />}
       <Modal open={!!editing} onClose={() => setEditing(null)} title="할 일 수정">

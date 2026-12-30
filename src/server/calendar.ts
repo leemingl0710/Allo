@@ -1,8 +1,9 @@
 import "server-only";
 import { z } from "zod";
+import type { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { getCalendarEvents, getCompanyDaysBetween } from "@/server/queries";
-import { getLeaveEnabled } from "@/server/leave";
+import { isLeaveEnabled } from "@/lib/company";
 import { calendarDates, nextDay, type CalendarHoliday } from "@/lib/calendar";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import { canCancelLeave } from "@/lib/leave";
@@ -34,7 +35,7 @@ export function parseCalendarQuery(p: URLSearchParams) {
   return res.success ? res.data : null;
 }
 
-type User = { id: string; companyId: string | null };
+type User = Awaited<ReturnType<typeof requireUser>>;
 type Query = NonNullable<ReturnType<typeof parseCalendarQuery>>;
 
 /** 달력 한 화면에 필요한 것 모두: 볼 수 있는 일정 + 내 회사 공유일 + 내 연차. 법정 공휴일은 화면에서 계산한다 */
@@ -97,7 +98,7 @@ async function companyHolidays(companyId: string | null, range: { start: string;
 
 /** 지금 범위(소속 회사, 개인 계정이면 개인)의 내 연차 사용 내역 (취소한 것 제외). 연차 기능이 꺼져 있으면 빈 목록. 날짜는 종일 일정처럼 [start, end) */
 async function myLeaves(user: User, range: { start: string; end: string }) {
-  if (!(await getLeaveEnabled(user.id))) return [];
+  if (!isLeaveEnabled(user)) return [];
   const today = appToday();
   const rows = await db.leaveUsage.findMany({
     where: {

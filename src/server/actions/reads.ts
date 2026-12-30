@@ -16,6 +16,15 @@ export async function getProjectMembersForForm(projectId: string) {
   return rows.map((r) => r.user);
 }
 
+/** 일정 창을 열 때: 목록에 싣지 않은 설명. 일정이 없어졌으면 null */
+export async function getEventDescription(eventId: string) {
+  const user = await requireUser();
+  const ev = await db.event.findUnique({ where: { id: eventId }, select: { description: true, projectId: true, ownerId: true } });
+  if (!ev) return null;
+  await requireItemAccess(user.id, ev, "view");
+  return ev.description;
+}
+
 export async function getEventMemos(eventId: string) {
   const user = await requireUser();
   const ev = await db.event.findUnique({ where: { id: eventId }, select: { projectId: true, ownerId: true } });

@@ -9,17 +9,17 @@ import { EventList, type EventListItem } from "@/components/event/event-list";
 import { QuickAdd, TodoList, type TodoDTO } from "@/components/todo/todo-list";
 import { toEventDTO } from "@/components/event/types";
 import { LeaveCard } from "@/components/leave/leave-card";
-import { getLeaveEnabled, getLeaveSummary, type LeaveSummary } from "@/server/leave";
+import { getLeaveSummary, type LeaveSummary } from "@/server/leave";
+import { isLeaveEnabled } from "@/lib/company";
 
 export const metadata = { title: "오늘 · Allo" };
 
 export default async function TodayPage() {
   const user = await requireUser();
-  // 연차 현황은 지급 내역을 맞추느라 오래 걸리므로 기다리지 않고 따로 내려보낸다. 켜져 있는지만 먼저 확인한다
-  const leaveEnabled = getLeaveEnabled(user.id);
-  const leave = leaveEnabled.then((on) => (on ? getLeaveSummary(user.id) : null));
-  leave.catch(() => {}); // 아래에서 먼저 실패하면 받는 곳이 없다. 실패는 LeaveSection에서 드러난다
-  const [data, projects, leaveOn] = await Promise.all([getTodayData(user.id), getSidebarProjects(user.id), leaveEnabled]);
+  // 연차 현황은 지급 내역을 맞추느라 오래 걸리므로 기다리지 않고 따로 내려보낸다
+  const leave = isLeaveEnabled(user) ? getLeaveSummary(user.id) : null;
+  leave?.catch(() => {}); // 아래에서 먼저 실패하면 받는 곳이 없다. 연차의 실패는 LeaveSection에서 드러난다
+  const [data, projects] = await Promise.all([getTodayData(user.id), getSidebarProjects(user.id)]);
   const roleOf = new Map(projects.map((p) => [p.id, p.role]));
   const canEdit = (e: { projectId: string | null }) => (e.projectId ? roleOf.get(e.projectId) !== "VIEWER" : true);
 
@@ -83,7 +83,7 @@ export default async function TodayPage() {
         </dl>
       </Card>
 
-      {leaveOn && (
+      {leave && (
         <Suspense
           fallback={
             <SectionSkeleton>
@@ -151,7 +151,6 @@ export default async function TodayPage() {
   );
 }
 
-async function LeaveSection({ leave, isAdmin }: { leave: Promise<LeaveSummary | null>; isAdmin: boolean }) {
-  const summary = await leave;
-  return summary && <LeaveCard leave={summary} isAdmin={isAdmin} />;
+async function LeaveSection({ leave, isAdmin }: { leave: Promise<LeaveSummary>; isAdmin: boolean }) {
+  return <LeaveCard leave={await leave} isAdmin={isAdmin} />;
 }
