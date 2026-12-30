@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { changePassword, deleteAccount, emailChangeCodeStatus, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
 import { Button, Card, Field, Input, Select } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
-import { SEND_FAILED_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
+import { SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
 import { ROLE_LABEL, type Role } from "@/lib/permissions";
 
 export function ProfileForm({ user }: { user: { name: string; email: string } }) {
@@ -34,6 +34,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
     if (status === "failed") toast(SEND_FAILED_MESSAGE, "error");
     else if (status === "sent") toast("새 이메일로 인증번호를 보냈습니다.");
     else if (status === "unknown") toast(SEND_UNKNOWN_MESSAGE);
+    else if (status === "none") toast(SEND_MISSING_MESSAGE, "error");
   }
 
   return (
@@ -42,6 +43,8 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
+        // 저장하면 인증 기록이 지워지므로, 아직 돌고 있는 발송 확인이 '기록 없음'으로 알리지 않게 버린다
+        sendSeq.current++;
         const ok = handleResult(await updateProfile({ name, email, code: emailChanged ? code : undefined }), "개인정보를 수정했습니다.");
         setBusy(false);
         if (ok) {

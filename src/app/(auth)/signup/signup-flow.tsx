@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { checkUsername, requestSignupCode, signupAction, signupCodeStatus, verifySignupCode } from "@/server/actions/auth";
-import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
+import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
 import { signupPasswordSchema } from "@/lib/validators";
 import { Button, Input, Select } from "@/components/ui";
 import { Logo } from "@/components/logo";
@@ -205,6 +205,10 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
     if (status === "failed") return sendFailed();
     setSending(false);
     if (status === "unknown") setEmailMsg(SEND_UNKNOWN_MESSAGE);
+    if (status === "none") {
+      setCooldown(0); // 바로 다시 요청할 수 있게
+      setEmailMsg(SEND_MISSING_MESSAGE);
+    }
   }
 
   async function confirmCode() {

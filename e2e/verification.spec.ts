@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { db } from "./db";
 import { go, readCode, requestCode, signup, signupField, uid } from "./helpers";
 
 test("가입 이메일 인증: 틀린 번호 · 중복 이메일 · 인증 전 가입 불가", async ({ page }) => {
@@ -131,6 +132,66 @@ test("새로고침 없이 앱 안에서 이동해도 세션이 연장된다", as
   await expect(page).toHaveURL(/\/memos/);
   await expect.poll(async () => (await context.cookies()).find(isSession)?.expires ?? 0).toBeGreaterThan(soon + 86400);
   expect(documents).toBe(0);
+});
+
+/** 인증번호를 요청한 뒤 처음 나가는 발송 결과 확인을 붙잡아 두고, 그 전에 before를 실행한다 */
+async function holdSendStatus(page: Page, before: () => Promise<unknown>) {
+  let posts = 0;
+  await page.route("**/*", async (route) => {
+    if (route.request().method() !== "POST" || ++posts !== 2) return route.fallback();
+    await before();
+    await route.fallback();
+  });
+}
+
+const MISSING = "요청한 인증번호를 더 이상 쓸 수 없습니다. 인증번호를 다시 요청해 주세요.";
+
+test("발송 기록이 없으면 가입·설정 화면에서 다시 요청하라고 안내한다", async ({ page, browser }) => {
+  const id = uid();
+  const other = await (await browser.newContext()).newPage();
+  const email = `n${id}@e2e.test`;
+  await go(other, "/signup");
+  await other.getByRole("button", { name: /개인/ }).click();
+  await holdSendStatus(other, () => db.emailVerification.deleteMany({ where: { email } }));
+  await requestCode(other, email);
+  await expect(other.getByText(MISSING)).toBeVisible();
+  await expect(other.getByRole("button", { name: "인증번호 다시 받기" })).toBeEnabled();
+
+  await signup(page, `기록${id}`, `m${id}@e2e.test`);
+  await go(page, "/settings");
+  const next = `m2${id}@e2e.test`;
+  await holdSendStatus(page, () => db.emailVerification.deleteMany({ where: { email: next } }));
+  await page.getByLabel("이메일 (로그인 ID)").fill(next);
+  await page.getByRole("button", { name: "인증번호 받기" }).click();
+  await expect(page.getByRole("status").filter({ hasText: MISSING })).toBeVisible();
+});
+
+test("설정에서 인증번호를 요청한 뒤 이메일을 바꾸면 이전 주소의 발송 결과를 알리지 않는다", async ({ page }) => {
+  const id = uid();
+  await signup(page, `주소${id}`, `a${id}@e2e.test`);
+  await go(page, "/settings");
+  // 떴다 사라지는 안내까지 순서대로 모은다
+  await page.evaluate(() => {
+    const w = window as unknown as { toasts: string[] };
+    w.toasts = [];
+    window.addEventListener("allo:toast", (e) => w.toasts.push((e as CustomEvent<{ message: string }>).detail.message));
+  });
+  const toasts = () => page.evaluate(() => (window as unknown as { toasts: string[] }).toasts);
+  const field = page.getByLabel("이메일 (로그인 ID)");
+  const request = page.getByRole("button", { name: "인증번호 받기" });
+
+  // 첫 주소의 발송 결과가 오기 전에 주소를 바꾼다
+  const next = `a3${id}@e2e.test`;
+  await holdSendStatus(page, () => field.fill(next));
+  await field.fill(`a2${id}@e2e.test`);
+  await request.click();
+  await expect(field).toHaveValue(next);
+  await page.waitForLoadState("networkidle");
+
+  await request.click();
+  await expect.poll(async () => (await toasts()).at(-1)).toBe("새 이메일로 인증번호를 보냈습니다.");
+  const sending = "새 이메일로 인증번호를 보내는 중입니다…";
+  await expect.poll(toasts).toEqual([sending, sending, "새 이메일로 인증번호를 보냈습니다."]);
 });
 
 test("이메일 변경은 새 주소 인증 필요", async ({ page }) => {
