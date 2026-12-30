@@ -21,6 +21,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
 
   async function sendCode() {
     setBusy(true);
+    const seq = ++sendSeq.current;
     const to = email.trim().toLowerCase();
     const res = await requestEmailChangeCode(email);
     setBusy(false);
@@ -28,7 +29,6 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
     setSentTo(to);
     setCode("");
     const id = res.ok ? res.data : undefined;
-    const seq = ++sendSeq.current;
     const status = id ? await waitForSend(() => emailChangeCodeStatus(id), () => sendSeq.current !== seq) : "unknown";
     // 실패로 남았어도 메일은 왔을 수 있으니 번호 입력칸은 그대로 둔다
     if (status === "failed") toast(SEND_FAILED_MESSAGE, "error");
@@ -55,7 +55,10 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
           <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} />
         </Field>
         <Field label="이메일 (로그인 ID)" hint={emailChanged ? "이메일을 바꾸려면 새 주소로 받은 인증번호가 필요합니다." : undefined}>
-          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <Input type="email" value={email} onChange={(e) => {
+              setEmail(e.target.value);
+              sendSeq.current++; // 이전 주소의 발송 결과는 알리지 않는다
+            }} required />
         </Field>
       </div>
       {emailChanged && (
