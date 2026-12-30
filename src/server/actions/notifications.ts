@@ -56,7 +56,8 @@ export async function savePushSubscription(input: unknown) {
         (
           await tx.pushSubscription.updateMany({
             where: { endpoint: s.endpoint, OR: [{ userId: user.id }, { p256dh: s.keys.p256dh, auth: s.keys.auth }] },
-            data: { userId: user.id, p256dh: s.keys.p256dh, auth: s.keys.auth },
+            // 앱을 열 때마다 다시 저장하므로 시각도 새로 적어, 상한을 넘을 때 요즘 쓰지 않는 브라우저부터 지우게 한다
+            data: { userId: user.id, p256dh: s.keys.p256dh, auth: s.keys.auth, createdAt: new Date() },
           })
         ).count > 0;
       const create = async () =>

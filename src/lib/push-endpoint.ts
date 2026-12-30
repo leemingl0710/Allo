@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 
-/** 한 계정에 둘 수 있는 구독(브라우저) 수. 넘으면 오래된 것부터 지운다 */
+/** 한 계정에 둘 수 있는 구독(브라우저) 수. 넘으면 연결한 지 오래된 것부터 지운다 */
 export const MAX_PUSH_SUBSCRIPTIONS = 20;
 
 /**
@@ -28,7 +28,7 @@ export const isPushEndpoint = (endpoint: string) => VALID.test(endpoint);
 
 type Client = Pick<Prisma.TransactionClient, "pushSubscription">;
 
-/** 계정의 구독을 최근 것부터 상한만큼만 남긴다. keep(방금 저장한 주소)은 오래됐어도 남긴다 */
+/** 계정의 구독을 최근에 연결한 것(createdAt)부터 상한만큼만 남긴다. keep(방금 저장한 주소)은 늘 남긴다 */
 export async function trimPushSubscriptions(client: Client, userId: string, keep?: string) {
   const extra = await client.pushSubscription.findMany({
     where: { userId, endpoint: { not: keep } },

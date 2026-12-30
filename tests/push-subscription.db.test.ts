@@ -80,9 +80,17 @@ describe.skipIf(!url)("푸시 구독 (DB)", () => {
     expect(left).toHaveLength(max);
     for (const n of ["x", "y", "z", 3]) expect(left).toContain(sub(n).endpoint);
     expect(left).not.toContain(sub(2).endpoint);
-    // 가장 오래된 구독을 다시 연결해도 그대로 남는다
-    await actions.savePushSubscription(sub(3));
-    expect((await mine(A)).map((s) => s.endpoint)).toContain(sub(3).endpoint);
+  });
+
+  it("먼저 등록했어도 계속 쓰는 브라우저의 구독은 남긴다", async () => {
+    await db.pushSubscription.createMany({
+      data: Array.from({ length: lib.MAX_PUSH_SUBSCRIPTIONS }, (_, i) => ({ userId: A, endpoint: sub(i).endpoint, p256dh: "k", auth: "k", createdAt: new Date(Date.UTC(2026, 0, i + 1)) })),
+    });
+    await actions.savePushSubscription(sub(0)); // 앱을 다시 열었다
+    await actions.savePushSubscription(sub("new"));
+    const left = (await mine(A)).map((s) => s.endpoint);
+    expect(left).toContain(sub(0).endpoint);
+    expect(left).not.toContain(sub(1).endpoint);
   });
 
   it("예전에 저장된 알 수 없는 주소만 지운다", async () => {
