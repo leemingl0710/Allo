@@ -1,5 +1,5 @@
 import { defineConfig } from "@playwright/test";
-import { testEnv } from "./e2e/env";
+import { escapeForNext, testEnv } from "./e2e/env";
 
 const port = process.env.E2E_PORT ?? "3000";
 const localURL = `http://localhost:${port}`;
@@ -11,7 +11,7 @@ const localURL = `http://localhost:${port}`;
  */
 function serverEnv() {
   return {
-    ...testEnv(),
+    ...escapeForNext(testEnv()),
     // 프로덕션 모드에서도 인증 메일을 개발용 메일함(.mail-outbox)에 남겨 E2E가 번호를 읽게 한다.
     // 메일 설정이 어느 env 파일에 있든 테스트가 실제 메일을 보내지 않도록 비운다.
     ALLOW_DEV_OUTBOX: "true",

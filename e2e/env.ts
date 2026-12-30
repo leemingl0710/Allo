@@ -14,3 +14,11 @@ export function testEnv(file = ".env", shell: NodeJS.ProcessEnv = process.env): 
   const expanded = expand({ parsed, processEnv: { ...shell } as Record<string, string> }).parsed ?? {};
   return Object.fromEntries(keys.map((k) => [k, shell[k] ?? expanded[k]]));
 }
+
+/**
+ * Next.js 서버에 프로세스 환경 변수로 넘길 값. Next.js는 이미 지정된 값도 .env에 같은 이름이 있으면 한 번 더 풀기 때문에,
+ * 풀어 둔 값의 $를 \$로 바꿔 서버가 같은 값을 얻게 한다.
+ */
+export function escapeForNext(env: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v.replaceAll("$", "\\$")]));
+}
