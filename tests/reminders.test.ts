@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Row = Record<string, unknown>;
-type Sub = { id: string; userId: string; endpoint: string; p256dh: string; auth: string };
+type Sub = { id: string; userId: string; endpoint: string; p256dh: string; auth: string; stalledAt: Date | null };
 
-/** dedupKey unique 제약만 흉내 내는 메모리 DB */
+/** dedupKey unique 제약과 pushedAt 조건부 갱신을 흉내 내는 메모리 DB */
 const mem = vi.hoisted(() => ({
   notifications: [] as Row[],
   events: [] as Row[],
@@ -14,6 +14,7 @@ const mem = vi.hoisted(() => ({
   todoQueries: [] as { updatedAt: { gte?: Date } }[],
   calls: [] as string[],
   failSave: false,
+  id: 0,
 }));
 
 vi.mock("@/lib/db", () => {
@@ -35,9 +36,14 @@ vi.mock("@/lib/db", () => {
         upsert: async ({ create }: { create: { job: string; doneAt: Date } }) => (mem.run = create),
       },
       notification: {
-        findMany: async ({ where }: { where: { dedupKey: { in: string[] } } }) => {
+        findMany: async ({ where }: { where: { dedupKey?: { in: string[] }; createdAt?: { gte: Date } } }) => {
+          if (!where.dedupKey) {
+            mem.calls.push("notification.pending");
+            return mem.notifications.filter((n) => !n.pushedAt && !n.readAt && (n.createdAt as Date) >= where.createdAt!.gte);
+          }
+          const { in: keys } = where.dedupKey;
           mem.calls.push("notification.findMany");
-          const found = mem.notifications.filter((n) => where.dedupKey.in.includes(n.dedupKey as string));
+          const found = mem.notifications.filter((n) => keys.includes(n.dedupKey as string));
           await tick(); // 겹친 실행이 둘 다 '아직 없음'을 보게 한다
           return found;
         },
@@ -45,17 +51,30 @@ vi.mock("@/lib/db", () => {
           mem.calls.push("notification.create");
           await tick();
           if (mem.failSave) throw new Error("save failed");
-          return data.filter((d) => {
-            if (d.dedupKey && mem.notifications.some((n) => n.dedupKey === d.dedupKey)) return false;
-            mem.notifications.push(d);
-            return true;
+          return data.flatMap((d) => {
+            if (d.dedupKey && mem.notifications.some((n) => n.dedupKey === d.dedupKey)) return [];
+            const row = { id: `n${++mem.id}`, createdAt: new Date(), readAt: null, link: null, ...d };
+            mem.notifications.push(row);
+            return [row];
           });
+        },
+        updateManyAndReturn: async ({ where, data }: { where: { id: { in: string[] } }; data: Row }) => {
+          mem.calls.push("notification.claim");
+          const rows = mem.notifications.filter((n) => where.id.in.includes(n.id as string) && !n.pushedAt);
+          return rows.map((n) => Object.assign(n, data));
+        },
+        updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: Row }) => {
+          mem.calls.push("notification.settle");
+          for (const n of mem.notifications) if (where.id.in.includes(n.id as string) && !n.pushedAt) Object.assign(n, data);
         },
       },
       pushSubscription: {
         findMany: async ({ where }: { where: { userId: { in: string[] } } }) => {
           mem.calls.push("push.findMany");
-          return mem.subs.filter((s) => where.userId.in.includes(s.userId));
+          return mem.subs.filter((s) => where.userId.in.includes(s.userId)).map((s) => ({ ...s }));
+        },
+        updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: Row }) => {
+          for (const s of mem.subs) if (where.id.in.includes(s.id)) Object.assign(s, data);
         },
         deleteMany: async ({ where }: { where: { id: { in: string[] } } }) => {
           mem.subs = mem.subs.filter((s) => !where.id.in.includes(s.id));
@@ -68,11 +87,19 @@ vi.mock("@/lib/db", () => {
 const send = vi.hoisted(() => vi.fn());
 vi.mock("web-push", () => ({ setVapidDetails: vi.fn(), sendNotification: send }));
 
-import { PUSH_BATCH_TIMEOUT_MS, PUSH_CONCURRENCY, PUSH_TIMEOUT_MS, pushNotifications, saveNotifications } from "@/lib/push";
+import {
+  PUSH_BATCH_TIMEOUT_MS,
+  PUSH_CONCURRENCY,
+  PUSH_RETRY_MS,
+  PUSH_TIMEOUT_MS,
+  pushNotifications,
+  pushPending,
+  saveNotifications,
+} from "@/lib/push";
 import { runReminders } from "@/lib/reminders";
 
 const kst = (s: string) => new Date(`${s}+09:00`);
-const sub = (userId: string, id = `s-${userId}`): Sub => ({ id, userId, endpoint: `https://push.test/${id}`, p256dh: "p", auth: "a" });
+const sub = (userId: string, id = `s-${userId}`): Sub => ({ id, userId, endpoint: `https://push.test/${id}`, p256dh: "p", auth: "a", stalledAt: null });
 const todo = (id: string, updatedAt: Date, extra: Row = {}) => ({
   id,
   title: id,
@@ -97,10 +124,12 @@ const event = (id: string, extra: Row = {}) => ({
   assigneeId: null,
   ...extra,
 });
-const saved = (n: number, userId = "u1") => Array.from({ length: n }, (_, i) => ({ userId, title: `t${i}`, body: "", link: null }));
+const saved = (n: number, userId = "u1") =>
+  saveNotifications(Array.from({ length: n }, (_, i) => ({ userId, type: "T", title: `${userId}-${i}` })));
+const unsent = () => mem.notifications.filter((n) => !n.pushedAt).length;
 
 beforeEach(() => {
-  Object.assign(mem, { notifications: [], events: [], todos: [], projects: [], subs: [], run: null, todoQueries: [], calls: [], failSave: false });
+  Object.assign(mem, { notifications: [], events: [], todos: [], projects: [], subs: [], run: null, todoQueries: [], calls: [], failSave: false, id: 0 });
   vi.stubEnv("NEXT_PUBLIC_VAPID_PUBLIC_KEY", "pub");
   vi.stubEnv("VAPID_PRIVATE_KEY", "priv");
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -139,7 +168,7 @@ describe("알림 중복 방지", () => {
     mem.projects = [{ id: "p1", name: "P", members: Array.from({ length: 10 }, (_, i) => ({ userId: `u${i}` })) }];
     mem.events = Array.from({ length: 20 }, (_, i) => event(`e${i}`, { projectId: "p1" }));
     expect((await runReminders(now)).events).toBe(200);
-    expect(mem.calls).toEqual(["notification.findMany", "notification.create", "push.findMany"]);
+    expect(mem.calls).toEqual(["notification.findMany", "notification.create", "notification.pending", "push.findMany", "notification.settle"]);
   });
 
   it("dedupKey가 없는 알림은 늘 만든다", async () => {
@@ -169,7 +198,7 @@ describe("할 일 처리 기록", () => {
     mem.calls = [];
     expect((await runReminders(kst("2026-12-30T09:01:00"))).todos).toBe(0);
     expect(mem.todoQueries[1].updatedAt.gte).toEqual(kst("2026-12-30T08:50:00"));
-    expect(mem.calls).toEqual([]); // 바뀐 것이 없으면 알림을 확인하지도 않는다
+    expect(mem.calls).toEqual(["notification.pending"]); // 바뀐 것이 없으면 이미 보냈는지 확인하지도 않는다
   });
 
   it("9시가 지나 새로 생긴 할 일도 다음 실행에서 한 번 알린다", async () => {
@@ -208,7 +237,7 @@ describe("푸시 전송 제한", () => {
       cur--;
     });
     mem.subs = [sub("u1")];
-    await pushNotifications(saved(PUSH_CONCURRENCY * 3));
+    await pushNotifications(await saved(PUSH_CONCURRENCY * 3));
     expect(send).toHaveBeenCalledTimes(PUSH_CONCURRENCY * 3);
     expect(max).toBe(PUSH_CONCURRENCY);
   });
@@ -218,14 +247,18 @@ describe("푸시 전송 제한", () => {
     mem.subs = [sub("slow"), sub("ok")];
     send.mockImplementation((s: { endpoint: string }) => (s.endpoint.endsWith("s-slow") ? never() : Promise.resolve({})));
     const done = vi.fn();
-    void pushNotifications([...saved(100, "slow"), ...saved(3, "ok")]).then(done);
+    const list = Promise.all([saved(100, "slow"), saved(3, "ok")]);
+    await vi.advanceTimersByTimeAsync(1);
+    void pushNotifications((await list).flat()).then(done);
     await vi.advanceTimersByTimeAsync(PUSH_TIMEOUT_MS - 1);
     expect(done).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(done).toHaveBeenCalled();
     const to = (id: string) => send.mock.calls.filter(([s]) => s.endpoint.endsWith(id)).length;
     expect(to("s-ok")).toBe(3);
-    expect(to("s-slow")).toBe(PUSH_CONCURRENCY); // 멈춘 구독의 나머지는 건너뛴다
+    expect(to("s-slow")).toBe(PUSH_CONCURRENCY); // 멈춘 구독의 나머지는 다음 실행에 남긴다
+    expect(unsent()).toBe(100 - PUSH_CONCURRENCY);
+    expect(mem.subs.map((s) => !!s.stalledAt)).toEqual([true, false]);
     expect(send.mock.calls[0][2].timeout).toBe(PUSH_TIMEOUT_MS);
   });
 
@@ -235,16 +268,105 @@ describe("푸시 전송 제한", () => {
     const users = Array.from({ length: PUSH_CONCURRENCY * 20 }, (_, i) => `u${i}`);
     mem.subs = users.map((u) => sub(u));
     const done = vi.fn();
-    void pushNotifications(users.flatMap((u) => saved(1, u))).then(done);
+    const list = Promise.all(users.map((u) => saved(1, u)));
+    await vi.advanceTimersByTimeAsync(1);
+    void pushNotifications((await list).flat()).then(done);
     await vi.advanceTimersByTimeAsync(PUSH_BATCH_TIMEOUT_MS);
     expect(done).toHaveBeenCalled();
     expect(send.mock.calls.length).toBeLessThan(users.length);
+    expect(unsent()).toBe(users.length - send.mock.calls.length);
   });
 
   it("만료된 구독(410)은 지우고, 다른 오류는 그대로 둔다", async () => {
     mem.subs = [sub("u1", "gone"), sub("u1", "bad")];
     send.mockImplementation((s: { endpoint: string }) => Promise.reject({ statusCode: s.endpoint.endsWith("gone") ? 410 : 500 }));
-    await pushNotifications(saved(1));
+    await pushNotifications(await saved(1));
     expect(mem.subs.map((s) => s.id)).toEqual(["bad"]);
+  });
+});
+
+describe("보내지 못한 푸시 이어 보내기", () => {
+  const never = () => new Promise(() => {});
+  const titles = () => send.mock.calls.map(([, payload]) => JSON.parse(payload).title);
+
+  it("저장한 뒤 멈춘 알림을 다음 실행이 한 번만 보낸다", async () => {
+    mem.subs = [sub("u1")];
+    await saved(3); // 저장까지만 하고 멈췄다
+    await runReminders();
+    await runReminders();
+    expect(titles()).toEqual(["u1-0", "u1-1", "u1-2"]);
+  });
+
+  it("같은 알림을 여러 실행이 함께 맡아도 한 번만 보낸다", async () => {
+    mem.subs = [sub("u1"), sub("u1", "s-u1-phone")];
+    const list = await saved(30);
+    await Promise.all([pushPending(), pushPending(), pushNotifications(list)]);
+    expect(send).toHaveBeenCalledTimes(60); // 알림 30개 × 브라우저 2개
+  });
+
+  it("기한이 지났거나, 이미 읽었거나, 보낸 것으로 표시된 알림은 보내지 않는다", async () => {
+    mem.subs = [sub("u1")];
+    await saved(4);
+    mem.notifications[0].createdAt = new Date(Date.now() - PUSH_RETRY_MS - 1_000);
+    mem.notifications[1].readAt = new Date();
+    mem.notifications[2].pushedAt = new Date();
+    await pushPending();
+    expect(titles()).toEqual(["u1-3"]);
+  });
+
+  it("보낼 브라우저가 없는 알림은 끝난 것으로 표시해, 나중에 푸시를 켜도 보내지 않는다", async () => {
+    await saved(2);
+    await pushPending();
+    expect(unsent()).toBe(0);
+    mem.subs = [sub("u1")];
+    await pushPending();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("응답 없는 구독이 시간을 다 써도 정상 구독은 다음 실행에서 먼저 받는다", async () => {
+    vi.useFakeTimers();
+    const slow = Array.from({ length: PUSH_CONCURRENCY * 8 }, (_, i) => `slow${i}`);
+    mem.subs = [...slow, "ok"].map((u) => sub(u));
+    send.mockImplementation((s: { endpoint: string }) => (s.endpoint.includes("slow") ? never() : Promise.resolve({})));
+    const run = async () => {
+      const done = vi.fn();
+      void pushPending().then(done);
+      await vi.advanceTimersByTimeAsync(PUSH_BATCH_TIMEOUT_MS);
+      expect(done).toHaveBeenCalled();
+    };
+    const save = async (users: string[]) => {
+      const list = Promise.all(users.map((u) => saved(1, u)));
+      await vi.advanceTimersByTimeAsync(1);
+      await list;
+    };
+    await save([...slow, "ok"]);
+    await run();
+    expect(titles()).not.toContain("ok-0"); // 처음 보는 멈춘 구독이 시간을 다 썼다
+    await run();
+    expect(titles().filter((t) => t === "ok-0")).toHaveLength(1);
+
+    // 이제는 멈춘 구독을 알고 있어 같은 실행에서 정상 구독이 먼저다
+    send.mockClear();
+    await save([...slow, "ok"]);
+    await run();
+    expect(titles()[0]).toBe("ok-0");
+  });
+
+  it("멈췄던 구독은 한 건만 시험해 보고, 다시 응답하면 표시를 지우고 모두 보낸다", async () => {
+    vi.useFakeTimers();
+    mem.subs = [{ ...sub("u1"), stalledAt: new Date() }];
+    const list = saved(5);
+    await vi.advanceTimersByTimeAsync(1);
+    await list;
+    send.mockImplementation(never);
+    void pushPending();
+    await vi.advanceTimersByTimeAsync(PUSH_TIMEOUT_MS);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(unsent()).toBe(4);
+
+    send.mockReset().mockResolvedValue({});
+    await pushPending();
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(mem.subs[0].stalledAt).toBeNull();
   });
 });

@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
-import { pushNotifications, saveNotifications, type NotifyInput } from "@/lib/push";
+import { pushPending, saveNotifications, type NotifyInput } from "@/lib/push";
 import { occurrenceStartsBetween, TZ_OFFSET_MIN } from "@/lib/recurrence";
 import { addDays, formatDateTime, startOfAppDay } from "@/lib/dates";
 
@@ -145,7 +145,7 @@ export async function saveTodoReminders(now = new Date()) {
 export async function runReminders(now = new Date()) {
   const results = await Promise.allSettled([saveEventReminders(now), saveTodoReminders(now)]);
   const [events, todos] = results.map((r) => (r.status === "fulfilled" ? r.value : []));
-  await pushNotifications([...events, ...todos]);
+  await pushPending(); // 방금 저장한 것과 앞선 실행이 남긴 것을 함께 보낸다
   // 한쪽이 실패해도 저장된 쪽의 푸시는 보낸 뒤에 알린다
   const failed = results.find((r) => r.status === "rejected");
   if (failed) throw failed.reason;
