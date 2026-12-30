@@ -127,6 +127,7 @@ model ProjectInvite {
   invitee User    @relation("Invitee", fields: [inviteeId], references: [id], onDelete: Cascade)
 
   @@index([inviteeId, status])
+  @@index([projectId])
 }
 
 /// 시작 전 / 진행 중 / QA / 완료
@@ -165,6 +166,7 @@ model Event {
   @@index([projectId])
   @@index([ownerId])
   @@index([start])
+  @@index([assigneeId])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "event_title_trgm")
 }
 
@@ -197,6 +199,8 @@ model Todo {
   @@index([projectId])
   @@index([createdById])
   @@index([dueDate])
+  @@index([eventId])
+  @@index([assigneeId])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "todo_title_trgm")
 }
 
@@ -226,6 +230,7 @@ model Memo {
 
   @@index([ownerId])
   @@index([projectId])
+  @@index([eventId])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "memo_title_trgm")
   @@index([content(ops: raw("gin_trgm_ops"))], type: Gin, map: "memo_content_trgm")
 }
@@ -241,21 +246,37 @@ model Notification {
   dedupKey  String?   @unique
   readAt    DateTime?
   createdAt DateTime  @default(now())
+  /// 푸시를 맡은 시각. null이면 아직 보내지 않아 다음 알림 실행이 이어 보낸다 (src/lib/push.ts)
+  /// 기본값이 now()라, 이 칸을 모르는 코드가 만든 알림은 이미 보낸 것으로 친다
+  pushedAt  DateTime? @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt])
+  @@index([pushedAt, createdAt])
 }
 
 model PushSubscription {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   userId    String
-  endpoint  String   @unique
+  endpoint  String    @unique
   p256dh    String
   auth      String
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
+  /// 마지막 전송이 시간 초과로 끝난 시각. 있으면 다른 구독을 먼저 보내고, 다시 성공하면 비운다
+  stalledAt DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// 알림 작업별 마지막 처리 시각. 할 일 알림이 매분 전체를 다시 읽지 않게 한다 (src/lib/reminders.ts)
+model ReminderRun {
+  /// 작업 이름 ("todo")
+  job    String   @id
+  /// 이 시각까지의 할 일은 처리를 마쳤다
+  doneAt DateTime
 }
 
 enum VerificationPurpose {
