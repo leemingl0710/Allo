@@ -50,6 +50,8 @@ test("로그인은 계정별로 시도 횟수를 제한하고 기다릴 시간�
   for (let i = 1; i <= 10; i++) {
     await submitLogin(other, i % 2 ? `t${id}@e2e.test` : `ut${id}`, "wrong-password");
     await expect(wrong).toBeVisible();
+    // 응답이 화면에 반영되면 입력칸이 비워진다. 그 전에 다음 값을 넣으면 함께 지워진다
+    await expect(other.getByLabel("아이디 또는 이메일")).toHaveValue("");
   }
   await submitLogin(other, `t${id}@e2e.test`, "password123!");
   await expect(other.getByText(/로그인 시도가 너무 많습니다\. \d+분 후에 다시 시도해 주세요\./)).toBeVisible();
