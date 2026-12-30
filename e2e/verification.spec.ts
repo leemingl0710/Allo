@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { db } from "./db";
-import { go, logout, readCode, requestCode, signup, signupField, uid } from "./helpers";
+import { go, lastSubject, logout, readCode, requestCode, signup, signupField, uid } from "./helpers";
 
 test("가입 이메일 인증: 틀린 번호 · 중복 이메일 · 인증 전 가입 불가", async ({ page }) => {
   const id = uid();
@@ -302,11 +302,12 @@ test("설정에서 메일이 갔는지 알 수 없으면 기다렸다 다시 요
   await page.getByRole("button", { name: "인증번호 다시 받기" }).click();
   await expect(status.filter({ hasText: /^[1-6]\d초 후에 다시 요청할 수 있습니다/ })).toBeVisible();
   await page.getByLabel("이메일 변경 인증번호").fill(await readCode(next));
+  await page.getByLabel("이메일 변경 현재 비밀번호").fill("password123!");
   await page.getByRole("button", { name: "저장" }).first().click();
   await expect(page.getByText("개인정보를 수정했습니다.")).toBeVisible();
 });
 
-test("이메일 변경은 새 주소 인증 필요", async ({ page }) => {
+test("이메일 변경은 새 주소 인증과 현재 비밀번호가 필요하고, 이전 주소로 안내를 보낸다", async ({ page }) => {
   const id = uid();
   await signup(page, `변경${id}`, `c${id}@e2e.test`);
   await go(page, "/settings");
@@ -315,8 +316,15 @@ test("이메일 변경은 새 주소 인증 필요", async ({ page }) => {
   await expect(page.getByRole("button", { name: "저장" }).first()).toBeDisabled();
   await page.getByRole("button", { name: "인증번호 받기" }).click();
   await page.getByLabel("이메일 변경 인증번호").fill(await readCode(next));
-  await page.getByRole("button", { name: "저장" }).first().click();
+  const save = page.getByRole("button", { name: "저장" }).first();
+  await expect(save).toBeDisabled();
+  await page.getByLabel("이메일 변경 현재 비밀번호").fill("wrong-password");
+  await save.click();
+  await expect(page.getByText("현재 비밀번호가 올바르지 않습니다.")).toBeVisible();
+  await page.getByLabel("이메일 변경 현재 비밀번호").fill("password123!");
+  await save.click();
   await expect(page.getByText("개인정보를 수정했습니다.")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("이메일 (로그인 ID)")).toHaveValue(next);
+  await expect.poll(() => lastSubject(`c${id}@e2e.test`)).toBe("[Allo] 계정 이메일이 바뀌었습니다");
 });

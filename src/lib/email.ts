@@ -213,7 +213,7 @@ async function sendViaResend(mail: Mail, key: string) {
   }
 }
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export function verificationMail(to: string, code: string, purpose: "SIGNUP" | "CHANGE_EMAIL"): Mail {
   const what = purpose === "SIGNUP" ? "회원가입" : "이메일 변경";

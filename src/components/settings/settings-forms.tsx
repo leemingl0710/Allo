@@ -27,6 +27,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // 메일은 서버가 응답한 뒤에 보내므로 결과를 따로 확인한다. sendSeq가 바뀌면(새 요청·저장·화면 이동) 이전 확인은 버린다.
@@ -76,13 +77,14 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
-        const ok = handleResult(await updateProfile({ name, email, code: emailChanged ? code : undefined }), "개인정보를 수정했습니다.");
+        const ok = handleResult(await updateProfile({ name, email, ...(emailChanged && { code, currentPassword: password }) }), "개인정보를 수정했습니다.");
         setBusy(false);
         if (ok) {
           // 저장하면 인증 기록이 지워지므로, 아직 돌고 있는 발송 확인이 '기록 없음'으로 알리지 않게 버린다
           dropSendResult();
           setSentTo(null);
           setCode("");
+          setPassword("");
         }
       }}
     >
@@ -90,7 +92,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
         <Field label="이름">
           <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} />
         </Field>
-        <Field label="이메일 (로그인 ID)" hint={emailChanged ? "이메일을 바꾸려면 새 주소로 받은 인증번호가 필요합니다." : undefined}>
+        <Field label="이메일 (로그인 ID)" hint={emailChanged ? "이메일을 바꾸려면 새 주소로 받은 인증번호와 현재 비밀번호가 필요합니다." : undefined}>
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </Field>
       </div>
@@ -100,21 +102,32 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
             {codeSent ? "인증번호 다시 받기" : "인증번호 받기"}
           </Button>
           {codeSent && (
-            <Field label="인증번호">
-              <Input
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                className="w-36 tracking-[0.3em]"
-                aria-label="이메일 변경 인증번호"
-              />
-            </Field>
+            <>
+              <Field label="인증번호">
+                <Input
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  className="w-36 tracking-[0.3em]"
+                  aria-label="이메일 변경 인증번호"
+                />
+              </Field>
+              <Field label="현재 비밀번호">
+                <Input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  aria-label="이메일 변경 현재 비밀번호"
+                />
+              </Field>
+            </>
           )}
         </div>
       )}
-      <Button type="submit" disabled={busy || (emailChanged && code.length !== 6)}>
+      <Button type="submit" disabled={busy || (emailChanged && (code.length !== 6 || !password))}>
         저장
       </Button>
     </form>

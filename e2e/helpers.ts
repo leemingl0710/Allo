@@ -2,6 +2,12 @@ import { expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+/** 개발용 메일함에서 해당 주소로 온 마지막 메일의 제목 */
+export function lastSubject(email: string): string | undefined {
+  const lines = readFileSync(join(process.cwd(), ".mail-outbox/outbox.jsonl"), "utf8").trim().split("\n");
+  return lines.map((l) => JSON.parse(l)).reverse().find((m) => m.to === email)?.subject;
+}
+
 /** 개발용 메일함(.mail-outbox)에서 해당 주소로 온 마지막 인증번호를 읽는다 */
 export async function readCode(email: string) {
   for (let i = 0; i < 20; i++) {

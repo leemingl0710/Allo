@@ -56,6 +56,7 @@ export const profileSchema = z.object({
   email: emailSchema,
   /** 이메일을 바꿀 때만 필요 */
   code: z.string().trim().optional(),
+  currentPassword: z.string().optional(),
 });
 
 export const changePasswordSchema = z.object({

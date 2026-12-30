@@ -100,6 +100,11 @@ export function mailRules(by: Requester): RateRule[] {
   return rules;
 }
 
+/** 제한 없이 꼭 보내는 메일도 전체 발송량에는 센다 */
+export async function countTotalMail(client: HitClient) {
+  await client.rateLimitHit.createMany({ data: [{ key: "mail:total" }] });
+}
+
 /** 인증 메일 요청 하나에 적용할 발송 실패 제한. IP를 세지 않는 경우는 mailRules와 같다 */
 export function mailFailureRules(by: Requester & { email: string }): RateRule[] {
   const { ip, userId, email } = by;
