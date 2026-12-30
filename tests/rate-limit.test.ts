@@ -110,6 +110,34 @@ describe("로그인 · 현재 비밀번호 제한", () => {
     expect(await takeRateLimit(tx, login(ipOf(60), "u1"), at(HOUR))).toBeNull();
   });
 
+  describe("로그인한 적 있는 기기", () => {
+    const known = (ip: string, account: string, deviceId = "d1") => loginRules({ ip, account, realMail: true, deviceId });
+
+    it("계정 전체 제한이 차도 받고, 계정 전체 횟수에도 더하지 않는다", async () => {
+      const { tx } = fakeTx();
+      for (let i = 0; i < 49; i++) await takeRateLimit(tx, login(ipOf(i), "u1"), at(0));
+      for (let i = 0; i < 5; i++) expect(await takeRateLimit(tx, known(ipOf(100), "u1"), at(0))).toBeNull();
+      expect(await takeRateLimit(tx, login(ipOf(60), "u1"), at(0))).toBeNull(); // 50번째
+      expect(await takeRateLimit(tx, login(ipOf(61), "u1"), at(0))).toMatch(/^로그인 시도가 너무 많습니다/);
+      expect(await takeRateLimit(tx, known(ipOf(100), "u1"), at(0))).toBeNull();
+    });
+
+    it("IP와 계정 조합 · IP · 기기별 제한은 그대로 받는다", async () => {
+      const pair = fakeTx().tx;
+      for (let i = 0; i < 10; i++) expect(await takeRateLimit(pair, known(ipOf(1), "u1"), at(0))).toBeNull();
+      expect(await takeRateLimit(pair, known(ipOf(1), "u1"), at(0))).toMatch(/10분 후/);
+
+      const ip = fakeTx().tx;
+      for (let i = 0; i < 30; i++) await takeRateLimit(ip, login(ipOf(1), `u${i}`), at(0));
+      expect(await takeRateLimit(ip, known(ipOf(1), "u99"), at(0))).toMatch(/10분 후/);
+
+      const device = fakeTx().tx;
+      for (let i = 0; i < 50; i++) expect(await takeRateLimit(device, known(ipOf(i), "u1"), at(0))).toBeNull();
+      expect(await takeRateLimit(device, known(ipOf(60), "u1"), at(0))).toMatch(/^로그인 시도가 너무 많습니다/);
+      expect(await takeRateLimit(device, known(ipOf(60), "u1", "d2"), at(0))).toBeNull();
+    });
+  });
+
   it("IP는 계정이 달라도 10분에 30번까지 받는다", async () => {
     const { tx } = fakeTx();
     for (let i = 0; i < 30; i++) expect(await takeRateLimit(tx, login("203.0.113.7", `u${i}`), at(0))).toBeNull();

@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { authConfig } from "./auth.config";
 import { db } from "@/lib/db";
 import { sendsRealMail } from "@/lib/email";
+import { KNOWN_DEVICE_COOKIE, KNOWN_DEVICE_MAX_AGE, knownDeviceId, knownDeviceValue, readKnownDevice } from "@/lib/known-device";
 import { clientIp, loginRules } from "@/lib/rate-limit";
 import { addSignedOut, reissuedSessionCookie, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
@@ -36,12 +37,22 @@ const nextAuth = NextAuth({
         const user = await db.user.findUnique({ where: login.includes("@") ? { email: login } : { username: login } });
         // 로그인 화면과 /api/auth 어느 쪽으로 와도 여기를 지난다
         const by = { ip: clientIp(request.headers), realMail: sendsRealMail() };
-        const attempt = await takeAttempt(loginRules({ ...by, account: user?.id ?? login }));
+        const jar = await cookies();
+        const device = await readKnownDevice(jar.get(KNOWN_DEVICE_COOKIE)?.value);
+        const deviceId = knownDeviceId(device, user?.id);
+        const attempt = await takeAttempt(loginRules({ ...by, account: user?.id ?? login, deviceId }));
         if (attempt.limited !== null) throw new LoginLimitedError(attempt.limited);
         // 계정이 있든 없든 같은 일을 한다
         const ok = await bcrypt.compare(parsed.data.password, user?.passwordHash ?? DUMMY_HASH);
         if (!user || !ok) return null;
         await attempt.refund();
+        jar.set(KNOWN_DEVICE_COOKIE, await knownDeviceValue(device, user.id), {
+          path: "/",
+          maxAge: KNOWN_DEVICE_MAX_AGE,
+          httpOnly: true,
+          sameSite: "lax",
+          secure: request.headers.get("x-forwarded-proto") === "https",
+        });
         return { id: user.id, email: user.email, name: user.name, sessionVersion: user.sessionVersion };
       },
     }),
