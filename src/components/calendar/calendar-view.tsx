@@ -16,6 +16,7 @@ import { getLeaveLedger } from "@/server/actions/leave";
 import type { LeaveLedger } from "@/lib/leave-preview";
 import { Button, ColorDot, metaText } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
+import { useStableCallback } from "@/components/use-stable-callback";
 import { calendarSearchParams, nextDay, statutoryHolidays, type CalendarHoliday } from "@/lib/calendar";
 import { STATUS_META, STATUS_ORDER, type Status } from "@/lib/constants";
 import { EVENTS_CHANGED } from "@/lib/events-changed";
@@ -230,7 +231,7 @@ export function CalendarView({
     // 저장하는 사이 달력을 떠났다가 돌아왔으면 지금 떠 있는 달력이 받는다
     window.dispatchEvent(new Event(EVENTS_CHANGED));
   }, [router]);
-  function saveMove(info: EventDropArg | EventResizeDoneArg) {
+  const saveMove = useStableCallback((info: EventDropArg | EventResizeDoneArg) => {
     const save = (async () => {
       const it = info.event.extendedProps as CalendarItem;
       const range = { start: info.event.start!.toISOString(), end: (info.event.end ?? info.event.start)!.toISOString() };
@@ -252,7 +253,7 @@ export function CalendarView({
     })();
     saving.current.add(save);
     return save.finally(() => saving.current.delete(save));
-  }
+  });
   const closeLeaveSel = useCallback(() => {
     setLeaveSel(null);
     ref.current?.getApi().unselect();
@@ -330,6 +331,73 @@ export function CalendarView({
   }, []);
   // 매 렌더마다 새 배열을 넘기면 FullCalendar가 소스가 바뀐 줄 알고 다시 불러와 무한 반복된다
   const eventSources = useMemo(() => [{ events: source }], [source]);
+
+  // 창을 열거나 필터를 누를 때마다 다시 그리면 FullCalendar가 일정 조각까지 모두 새로 그린다. 달력에 쓰는 값이 바뀔 때만 다시 그린다
+  const calendar = useMemo(
+    () => (
+      <FullCalendar
+        ref={ref}
+        plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
+        initialView="dayGridMonth"
+        locale="ko"
+        headerToolbar={
+          isMobile
+            ? { left: "title", right: "prev,today,next" }
+            : { left: "prev,next today", center: "title", right: "dayGridMonth,timeGridWeek,timeGridDay,listWeek" }
+        }
+        footerToolbar={isMobile ? { center: "dayGridMonth,timeGridDay,listWeek" } : undefined}
+        buttonText={{ today: "오늘", month: "월", week: "주", day: "일", list: "목록" }}
+        allDayText="종일"
+        noEventsText="일정이 없습니다."
+        height="auto"
+        dayMaxEvents={isMobile ? 2 : 4}
+        moreLinkText={(n) => `+${n}`}
+        displayEventTime={!isMobile}
+        longPressDelay={300}
+        nowIndicator
+        selectable={canCreate}
+        eventSources={eventSources}
+        eventOrder="order,start,-duration,allDay,title"
+        dayCellClassNames={(arg) => (daysOff.has(ymd(arg.date)) ? ["allo-day-off"] : [])}
+        eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
+        select={(info) => {
+          const openEvent = () =>
+            setDialog({
+              mode: "create",
+              defaults: { start: info.start.toISOString(), end: info.end.toISOString(), allDay: info.allDay, projectId: null },
+            });
+          // 월 보기에서 날짜를 고르면 연차 등록 팝오버, 그 밖(주·일 보기의 시간 선택)은 바로 일정 등록
+          if (!leaveEnabled || info.view.type !== "dayGridMonth") return openEvent();
+          const last = new Date(info.end);
+          last.setDate(last.getDate() - 1);
+          const pt = info.jsEvent as MouseEvent | null;
+          const box = (pt?.target as HTMLElement | null)?.closest(".fc-daygrid-day")?.getBoundingClientRect();
+          setLeaveSel({
+            start: ymd(info.start),
+            end: ymd(last),
+            x: pt?.clientX ?? (box ? box.left + box.width / 2 : window.innerWidth / 2),
+            y: box ? box.bottom : (pt?.clientY ?? window.innerHeight / 3),
+          });
+          openEventRef.current = openEvent;
+        }}
+        eventClick={(info) => {
+          const leave = info.event.extendedProps.leave as CalendarLeave | undefined;
+          if (leave) return setLeaveDetail(leave);
+          const holiday = info.event.extendedProps.holiday as CalendarHoliday | undefined;
+          if (holiday) {
+            // 공휴일·공유일은 편집 창 대신 이름(과 설명)만 알려 준다. 공유일 편집은 설정 → 회사 관리
+            toast(holiday.description ? `${holiday.title} · ${holiday.description}` : holiday.title);
+            return;
+          }
+          const it = info.event.extendedProps as CalendarItem;
+          setDialog({ mode: "edit", event: it.event, occurrenceStart: it.isRecurring ? it.occurrenceStart : undefined, readOnly: !it.canEdit });
+        }}
+        eventDrop={saveMove}
+        eventResize={saveMove}
+      />
+    ),
+    [isMobile, canCreate, leaveEnabled, eventSources, daysOff, saveMove],
+  );
 
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const filterCount = filters.statuses.length + (filters.scope === "project" ? filters.projectIds.length : 0);
@@ -424,66 +492,7 @@ export function CalendarView({
       </div>
 
       <div className="-mx-4 animate-fade-in border-y border-slate-200 bg-white px-2 py-3 sm:mx-0 sm:rounded-xl sm:border sm:p-4 sm:shadow-card">
-        <FullCalendar
-          ref={ref}
-          plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
-          initialView="dayGridMonth"
-          locale="ko"
-          headerToolbar={
-            isMobile
-              ? { left: "title", right: "prev,today,next" }
-              : { left: "prev,next today", center: "title", right: "dayGridMonth,timeGridWeek,timeGridDay,listWeek" }
-          }
-          footerToolbar={isMobile ? { center: "dayGridMonth,timeGridDay,listWeek" } : undefined}
-          buttonText={{ today: "오늘", month: "월", week: "주", day: "일", list: "목록" }}
-          allDayText="종일"
-          noEventsText="일정이 없습니다."
-          height="auto"
-          dayMaxEvents={isMobile ? 2 : 4}
-          moreLinkText={(n) => `+${n}`}
-          displayEventTime={!isMobile}
-          longPressDelay={300}
-          nowIndicator
-          selectable={canCreate}
-          eventSources={eventSources}
-          eventOrder="order,start,-duration,allDay,title"
-          dayCellClassNames={(arg) => (daysOff.has(ymd(arg.date)) ? ["allo-day-off"] : [])}
-          eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-          select={(info) => {
-            const openEvent = () =>
-              setDialog({
-                mode: "create",
-                defaults: { start: info.start.toISOString(), end: info.end.toISOString(), allDay: info.allDay, projectId: null },
-              });
-            // 월 보기에서 날짜를 고르면 연차 등록 팝오버, 그 밖(주·일 보기의 시간 선택)은 바로 일정 등록
-            if (!leaveEnabled || info.view.type !== "dayGridMonth") return openEvent();
-            const last = new Date(info.end);
-            last.setDate(last.getDate() - 1);
-            const pt = info.jsEvent as MouseEvent | null;
-            const box = (pt?.target as HTMLElement | null)?.closest(".fc-daygrid-day")?.getBoundingClientRect();
-            setLeaveSel({
-              start: ymd(info.start),
-              end: ymd(last),
-              x: pt?.clientX ?? (box ? box.left + box.width / 2 : window.innerWidth / 2),
-              y: box ? box.bottom : (pt?.clientY ?? window.innerHeight / 3),
-            });
-            openEventRef.current = openEvent;
-          }}
-          eventClick={(info) => {
-            const leave = info.event.extendedProps.leave as CalendarLeave | undefined;
-            if (leave) return setLeaveDetail(leave);
-            const holiday = info.event.extendedProps.holiday as CalendarHoliday | undefined;
-            if (holiday) {
-              // 공휴일·공유일은 편집 창 대신 이름(과 설명)만 알려 준다. 공유일 편집은 설정 → 회사 관리
-              toast(holiday.description ? `${holiday.title} · ${holiday.description}` : holiday.title);
-              return;
-            }
-            const it = info.event.extendedProps as CalendarItem;
-            setDialog({ mode: "edit", event: it.event, occurrenceStart: it.isRecurring ? it.occurrenceStart : undefined, readOnly: !it.canEdit });
-          }}
-          eventDrop={saveMove}
-          eventResize={saveMove}
-        />
+        {calendar}
       </div>
       {leaveSel && (
         <LeaveSelectPopover

@@ -3,7 +3,7 @@
 import clsx from "clsx";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { unstable_rethrow } from "next/navigation";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { createTodo, deleteTodo, toggleTodo, updateTodo } from "@/server/actions/todos";
 import { getProjectMembersForForm } from "@/server/actions/reads";
 import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, metaText, modalFooter } from "@/components/ui";
@@ -78,7 +78,7 @@ export function TodoList({
       ) : (
         <ul className={clsx("stagger divide-y divide-slate-100", scroll && "max-h-96 overflow-y-auto overscroll-contain pr-1")}>
           {shown.map((t) => (
-            <TodoRow key={t.id} todo={t} canEdit={canEdit && t.canEdit !== false} showProject={showProject} onEdit={() => setEditing(t)} />
+            <TodoRow key={t.id} todo={t} canEdit={canEdit && t.canEdit !== false} showProject={showProject} onEdit={setEditing} />
           ))}
         </ul>
       )}
@@ -92,7 +92,8 @@ export function TodoList({
   );
 }
 
-export function TodoRow({
+/** 창을 열거나 탭을 바꿀 때 다른 줄까지 다시 그리지 않는다. onEdit은 매번 같은 함수를 넘긴다 */
+const TodoRow = memo(function TodoRow({
   todo: t,
   canEdit,
   showProject,
@@ -101,7 +102,7 @@ export function TodoRow({
   todo: TodoDTO;
   canEdit: boolean;
   showProject?: boolean;
-  onEdit?: () => void;
+  onEdit?: (todo: TodoDTO) => void;
 }) {
   // 서버 반영 전에도 체크 상태가 바로 바뀌도록 (실패 시 되돌림)
   const [done, setDone] = useState(t.done);
@@ -147,7 +148,7 @@ export function TodoRow({
       <span className={clsx("shrink-0 text-xs font-medium", PRIORITY_META[t.priority].cls)}>{PRIORITY_META[t.priority].label}</span>
       {canEdit && onEdit && (
         <div className="flex shrink-0 items-center bg-white transition-opacity [@media(hover:hover)]:md:absolute [@media(hover:hover)]:md:inset-y-px [@media(hover:hover)]:md:right-0 [@media(hover:hover)]:md:pl-2 [@media(hover:hover)]:md:not-group-hover:not-focus-within:pointer-events-none [@media(hover:hover)]:md:not-group-hover:not-focus-within:opacity-0">
-          <button onClick={onEdit} className="rounded-md p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-90" aria-label="수정">
+          <button onClick={() => onEdit(t)} className="rounded-md p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-90" aria-label="수정">
             <Pencil size={14} />
           </button>
           <button
@@ -161,7 +162,7 @@ export function TodoRow({
       )}
     </li>
   );
-}
+});
 
 /**
  * 목록 맨 아래의 '+ 새 작업' 줄. 누르면 그 자리에서 바로 입력하는 줄로 바뀐다.
