@@ -39,16 +39,20 @@ test("비밀번호를 바꾸면 이 기기는 그대로 쓰고 다른 기기는 
 
   expect(await db.pushSubscription.count({ where: { userId } })).toBe(0);
 
-  // 다른 기기: 새로 여는 화면도, 열려 있던 화면에서 하는 저장도 로그인으로 간다
+  // 다른 기기: 새로 여는 화면은 로그인으로 가고, 열려 있던 화면에서는 저장되지 않고 이유를 알린다
   await go(other, "/today");
   await expect(other).toHaveURL(/\/login/);
   expect(await sessionCookies(other)).toEqual([]);
   await acting.getByRole("button", { name: "프로젝트 추가" }).click();
   await acting.getByRole("dialog").getByLabel("이름").fill(`끝난 세션${id}`);
   await acting.getByRole("dialog").getByRole("button", { name: "만들기" }).click();
-  await expect(acting).toHaveURL(/\/login/);
-  await expect.poll(() => sessionCookies(acting)).toEqual([]);
+  await expect(acting.getByText("로그아웃된 세션입니다.")).toBeVisible();
+  await expect(acting.getByRole("dialog").getByLabel("이름")).toHaveValue(`끝난 세션${id}`);
   expect(await db.project.count({ where: { name: `끝난 세션${id}` } })).toBe(0);
+
+  await go(acting, "/today");
+  await expect(acting).toHaveURL(/\/login/);
+  expect(await sessionCookies(acting)).toEqual([]);
 
   await submitLogin(other, email, "newpassword1!");
   await expect(other).toHaveURL(/\/today/);
