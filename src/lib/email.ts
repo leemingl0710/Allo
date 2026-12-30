@@ -75,13 +75,14 @@ export class MailAccountError extends Error {}
 
 /**
  * 로그인 실패나 계정의 발송 한도 초과인지. 되풀이하면 Google이 계정을 잠글 수 있다.
- * 로그인 중의 4xx는 Gmail의 일시적인 문제일 수 있어, 시도가 너무 많다는 답(454 4.7.0 Too many login attempts)만 넣는다.
+ * 로그인 중의 4xx는 Gmail의 일시적인 문제일 수 있어, 시도가 너무 많다는 답(454 4.7.0 Too many login attempts)과
+ * 새 연결로 다시 해도 연결을 닫은 경우(421)만 넣는다.
  * (550 5.4.5: 하루 한도 초과, 4.7.28/5.7.28: 너무 잦은 발송. 받는 사람 쪽 한도인 4.2.1·4.2.2·5.2.2는 넣지 않는다)
  */
 export function isAccountError(e: unknown) {
   const { code, responseCode, response } = (e ?? {}) as { code?: unknown; responseCode?: unknown; response?: unknown };
   if (typeof response === "string" && /^\d{3}[ -](5\.4\.5|[45]\.7\.28)\b|too many login attempts/i.test(response)) return true;
-  if (typeof responseCode === "number" && responseCode < 500) return false;
+  if (typeof responseCode === "number" && responseCode < 500) return code === "EAUTH" && responseCode === 421;
   return code === "EAUTH" || [530, 534, 535].includes(responseCode as number);
 }
 
