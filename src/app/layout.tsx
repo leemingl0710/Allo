@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from "next";
+// 한글 글꼴. 글자 묶음별로 나뉜 파일 중 화면에 쓰인 것만 내려받는다 (외부 CDN 없이 우리 서버에서 제공)
+import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./globals.css";
 import { Toaster } from "@/components/toast";
 

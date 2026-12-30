@@ -29,7 +29,7 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
   return (
     <>
       <p className="mb-2 text-xs text-slate-400 md:hidden">← 옆으로 넘겨서 다른 상태를 볼 수 있어요. 카드의 상태는 아래 선택 상자로 바꿉니다.</p>
-      <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 md:mx-0 md:grid md:grid-cols-4 md:overflow-visible md:px-0">
+      <div className="-mx-4 flex snap-x snap-mandatory scroll-px-4 gap-3 overflow-x-auto px-4 pb-2 md:mx-0 md:grid md:grid-cols-4 md:overflow-visible md:px-0">
         {STATUS_ORDER.map((s) => {
           const items = events.filter((e) => e.status === s);
           return (
@@ -44,17 +44,17 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
               onDragLeave={() => setDragOver(null)}
               onDrop={(e) => drop(s, e.dataTransfer.getData("text/plain"))}
               className={clsx(
-                "min-h-40 w-[82%] shrink-0 snap-start rounded-xl bg-slate-100/70 p-2 transition sm:w-[45%] md:w-auto",
-                dragOver === s && "ring-2 ring-brand-500",
+                "min-h-40 w-[82%] shrink-0 snap-start rounded-xl p-2 transition duration-200 sm:w-[45%] md:w-auto",
+                dragOver === s ? "bg-brand-50 ring-2 ring-brand-400" : "bg-slate-100/80",
               )}
             >
-              <div className="mb-2 flex items-center gap-2 px-1">
+              <div className="mb-1 flex h-8 items-center gap-2 px-2">
                 <ColorDot color={STATUS_META[s].color} />
                 <span className="text-sm font-semibold">{STATUS_META[s].label}</span>
-                <span className="text-xs text-slate-400">{items.length}</span>
+                <span className="text-xs text-slate-500 tabular-nums">{items.length}</span>
                 {canEdit && s === "TODO" && (
                   <button
-                    className="ml-auto rounded p-0.5 text-slate-400 hover:bg-white"
+                    className="ml-auto rounded-md p-1 text-slate-500 transition hover:bg-white hover:text-slate-800 active:scale-90"
                     onClick={() => setDialog({ mode: "create", defaults: { projectId } })}
                     aria-label="일정 추가"
                   >
@@ -62,22 +62,22 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
                   </button>
                 )}
               </div>
-              <div className="space-y-2">
+              <div className="stagger space-y-2">
                 {items.map((e) => (
                   <div
                     key={e.id}
                     draggable={canEdit}
                     onDragStart={(ev) => ev.dataTransfer.setData("text/plain", e.id)}
                     onClick={() => setDialog({ mode: "edit", event: e, readOnly: !canEdit })}
-                    className="cursor-pointer rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-sm hover:border-slate-300"
+                    className="cursor-pointer rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-control transition duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-raised active:scale-[0.99]"
                   >
                     <p className="break-words font-medium">{e.title}</p>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-slate-500 tabular-nums">
                       {e.rrule ? `↻ ${describeRrule(e.rrule)}` : formatRange(e)}
                     </p>
                     <div className="mt-2 flex items-center gap-2 text-xs">
                       {!e.rrule && s !== "DONE" && (
-                        <Badge className={displayEnd(e) < new Date() ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600"}>
+                        <Badge className={displayEnd(e) < new Date() ? "bg-red-50 text-red-700" : "bg-slate-100 text-slate-600"}>
                           마감 {dday(displayEnd(e))}
                         </Badge>
                       )}
@@ -88,7 +88,7 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
                         value={e.status}
                         onClick={(ev) => ev.stopPropagation()}
                         onChange={async (ev) => drop(ev.target.value as Status, e.id)}
-                        className="mt-2 w-full rounded border border-slate-200 px-1 py-0.5 text-xs md:hidden"
+                        className="select-chevron mt-3 h-8 w-full rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 text-xs md:hidden"
                         aria-label="상태 변경"
                       >
                         {STATUS_ORDER.map((x) => (

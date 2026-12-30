@@ -44,7 +44,7 @@ export function RepeatEditor({ value, onChange }: { value: RepeatValue; onChange
         )}
       </div>
       {value?.freq === "WEEKLY" && (
-        <div className="flex gap-1">
+        <div className="flex animate-fade-down gap-1">
           {WEEKDAY_LABELS.map((l, i) => {
             const on = value.weekdays.includes(i);
             return (
@@ -55,7 +55,7 @@ export function RepeatEditor({ value, onChange }: { value: RepeatValue; onChange
                   onChange({ ...value, weekdays: on ? value.weekdays.filter((d) => d !== i) : [...value.weekdays, i].sort() })
                 }
                 className={clsx(
-                  "size-8 rounded-full text-xs font-medium",
+                  "size-9 rounded-lg text-label font-medium transition active:scale-90",
                   on ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200",
                 )}
               >
@@ -66,7 +66,7 @@ export function RepeatEditor({ value, onChange }: { value: RepeatValue; onChange
         </div>
       )}
       {value?.freq === "MONTHLY" && (
-        <div className="flex flex-wrap gap-1">
+        <div className="flex animate-fade-down flex-wrap gap-1">
           {[...Array.from({ length: 31 }, (_, i) => i + 1), -1].map((d) => {
             const on = value.monthDays.includes(d);
             return (
@@ -77,7 +77,7 @@ export function RepeatEditor({ value, onChange }: { value: RepeatValue; onChange
                   onChange({ ...value, monthDays: on ? value.monthDays.filter((x) => x !== d) : [...value.monthDays, d] })
                 }
                 className={clsx(
-                  "h-7 min-w-7 rounded px-1 text-xs",
+                  "h-8 min-w-8 rounded-md px-1 text-xs font-medium tabular-nums transition active:scale-90",
                   on ? "bg-brand-600 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200",
                 )}
               >

@@ -90,11 +90,11 @@ export function LeaveSelectPopover({
       aria-label="연차 등록"
       tabIndex={-1}
       style={{ left: pos.left, top: pos.top }}
-      className="fixed z-50 w-[17.5rem] space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xl outline-none"
+      className="fixed z-50 w-[17.5rem] animate-fade-down space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-pop outline-none"
     >
       <div>
-        <p className="text-[15px] font-bold">{formatLeaveRange(sel.start, sel.end)}</p>
-        <p className="mt-0.5 min-h-5 text-[13px] text-slate-600" aria-live="polite">
+        <p className="text-sm font-semibold">{formatLeaveRange(sel.start, sel.end)}</p>
+        <p className="mt-0.5 min-h-5 text-label text-slate-600 tabular-nums" aria-live="polite">
           {!preview ? (
             <span className="text-slate-400">계산 중…</span>
           ) : preview.ok ? (
@@ -118,8 +118,8 @@ export function LeaveSelectPopover({
               title={disabled ? "반차는 하루만 고를 수 있습니다." : undefined}
               onClick={() => setUnit(u)}
               className={clsx(
-                "h-9 rounded-lg border text-[13px] transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-                unit === u ? "border-brand-600 bg-brand-50 font-bold text-brand-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
+                "h-9 rounded-lg border text-label font-medium transition enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-40",
+                unit === u ? "border-brand-600 bg-brand-50 text-brand-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
               )}
             >
               {u === "FULL" ? "종일" : LEAVE_UNIT_LABEL[u]}
@@ -128,10 +128,10 @@ export function LeaveSelectPopover({
         })}
       </div>
       <div className="flex gap-2">
-        <Button type="button" variant="secondary" className="h-11 flex-1 sm:h-11" onClick={onSchedule}>
+        <Button type="button" variant="secondary" className="flex-1" onClick={onSchedule}>
           일정으로
         </Button>
-        <Button type="button" className="h-11 flex-1 font-bold sm:h-11" disabled={busy || !preview?.ok} onClick={submit}>
+        <Button type="button" className="flex-1" disabled={busy || !preview?.ok} onClick={submit}>
           연차 등록
         </Button>
       </div>
