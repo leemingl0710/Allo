@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 /**
  * 기기별 푸시 기록이 실제 DB의 잠금·동시 실행에서도 맞는지 확인한다 (web-push는 가짜라 실제로 보내지 않는다).
- * 알림 작업이 DB 전체를 보므로 TEST_DATABASE_URL을 직접 준 때만, 로컬 DB에서만 돈다.
+ * 다른 DB 테스트와 함께 돌아도 서로 건드리지 않게 자기 알림만 보낸다. TEST_DATABASE_URL을 직접 준 때만, 로컬 DB에서만 돈다.
  *   TEST_DATABASE_URL=postgresql://allo:allo@localhost:5433/<DB> npx vitest run tests/push-delivery.db.test.ts
  */
 const url = process.env.TEST_DATABASE_URL;
@@ -51,7 +51,7 @@ describe.skipIf(!url)("기기별 푸시 기록 (DB)", () => {
 
   it("여러 실행이 겹쳐도 기기마다 한 번만 보내고, 끝나면 기록을 지운다", async () => {
     const list = await save(60);
-    await Promise.all([push.pushPending(), push.pushPending(), push.pushPending(), push.pushNotifications(list)]);
+    await Promise.all(Array.from({ length: 4 }, () => push.pushNotifications(list)));
     expect(send).toHaveBeenCalledTimes(120);
     expect(await unsent()).toBe(0);
     expect(await rows()).toEqual([]);
@@ -60,24 +60,24 @@ describe.skipIf(!url)("기기별 푸시 기록 (DB)", () => {
   });
 
   it("응답하지 않은 기기에만 다시 보내고, 정한 횟수에서 끝낸다", async () => {
-    await save(1);
+    const list = await save(1);
     failPhone(new Error("Socket timeout"));
-    await push.pushPending();
+    await push.pushNotifications(list);
     expect((await rows()).map((r) => [r.subscriptionId, r.retryAt === null, r.attempts])).toEqual([["pdt_pc", true, 1], ["pdt_phone", false, 1]]);
     expect(await unsent()).toBe(1);
-    for (let i = 0; i < 4; i++) await push.pushPending();
+    for (let i = 0; i < 4; i++) await push.pushNotifications(list);
     expect([to("pc"), to("phone")]).toEqual([1, delivery.PUSH_MAX_ATTEMPTS]);
     expect(await unsent()).toBe(0);
     expect(await rows()).toEqual([]);
   });
 
   it("가지 않은 것이 확실한 실패는 횟수에서 빼고 계속 다시 보낸다", async () => {
-    await save(1);
+    const list = await save(1);
     failPhone({ statusCode: 503 });
-    for (let i = 0; i < 5; i++) await push.pushPending();
+    for (let i = 0; i < 5; i++) await push.pushNotifications(list);
     expect([to("pc"), to("phone"), await unsent()]).toEqual([1, 5, 1]);
     send.mockResolvedValue({});
-    await push.pushPending();
+    await push.pushNotifications(list);
     expect([to("pc"), to("phone"), await unsent()]).toEqual([1, 6, 0]);
   });
 
@@ -90,6 +90,15 @@ describe.skipIf(!url)("기기별 푸시 기록 (DB)", () => {
     expect(await delivery.claimDeliveries([key])).toEqual([key]);
   });
 
+  it("겹친 실행이 같은 기록을 서로 다른 순서로 다뤄도 교착되지 않는다", async () => {
+    const list = await save(20);
+    const keys = list.flatMap((n) => ["pdt_pc", "pdt_phone"].map((subscriptionId) => ({ notificationId: n.id, subscriptionId })));
+    await delivery.claimDeliveries(keys);
+    const back = [...keys].reverse().map((k) => ({ ...k, outcome: "retry" as const }));
+    for (let i = 0; i < 20; i++)
+      await Promise.all([delivery.finishDeliveries(back), delivery.claimDeliveries(keys), delivery.finishDeliveries(back), delivery.claimDeliveries(keys)]);
+  });
+
   it("지워졌거나 다른 계정으로 넘어간 구독은 맡지 못한다", async () => {
     const [n] = await save(1);
     await db.pushSubscription.update({ where: { id: "pdt_pc" }, data: { userId: "pdt_b" } });
@@ -99,18 +108,18 @@ describe.skipIf(!url)("기기별 푸시 기록 (DB)", () => {
   });
 
   it("만료된 구독(410)은 기록과 함께 지우고 알림을 끝낸다", async () => {
-    await save(3);
+    const list = await save(3);
     failPhone({ statusCode: 410 });
-    await push.pushPending();
+    await push.pushNotifications(list);
     expect(await db.pushSubscription.count({ where: { userId: "pdt_a" } })).toBe(1);
     expect(await unsent()).toBe(0);
     expect(await rows()).toEqual([]);
   });
 
   it("알림이 생긴 뒤에 켠 기기는 기다리지 않는다", async () => {
-    await save(1);
+    const list = await save(1);
     await db.pushSubscription.updateMany({ where: { id: "pdt_phone" }, data: { createdAt: new Date(Date.now() + 60_000) } });
-    await push.pushPending();
+    await push.pushNotifications(list);
     expect([to("pc"), to("phone"), await unsent()]).toEqual([1, 0, 0]);
   });
 });

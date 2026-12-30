@@ -6,8 +6,8 @@ import {
   type Delivery,
   type DeliveryOutcome,
   finishDeliveries,
-  finishedDeliveries,
   settleNotifications,
+  startedDeliveries,
 } from "@/lib/push-delivery";
 
 /** 한 건을 기다리는 최대 시간 */
@@ -136,7 +136,8 @@ const NOT_SENT = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENE
 /** 시간 초과가 아닌 전송 오류의 결과. 다시 보내면 될 수 있는 것만 다음 실행에 남긴다. */
 function outcomeOf(e: unknown): DeliveryOutcome {
   const { statusCode, code } = (e ?? {}) as { statusCode?: number; code?: string };
-  if (statusCode) return statusCode === 429 || statusCode >= 500 ? "retry" : "done"; // 그 밖의 4xx는 다시 보내도 같다
+  if (statusCode === 429 || statusCode === 503) return "retry";
+  if (statusCode) return statusCode >= 500 ? "unsure" : "done"; // 5xx는 받은 뒤의 오류일 수 있고, 그 밖의 4xx는 다시 보내도 같다
   if (NOT_SENT.includes(code ?? "")) return "retry";
   return ["ECONNRESET", "EPIPE", "ETIMEDOUT"].includes(code ?? "") ? "unsure" : "done"; // 나머지는 구독 키가 깨진 경우 등
 }
@@ -187,7 +188,8 @@ async function sendPushes(items: PushItem[]) {
   }
   // 알림이 생긴 뒤에 켠 브라우저에는 지난 알림을 보내지 않는다
   const targets = (i: PushItem) => (byUser.get(i.userId) ?? []).filter((s) => !i.createdAt || s.createdAt <= i.createdAt);
-  const finished = new Set(ids.length ? (await finishedDeliveries(ids)).map(deliveryKey) : []);
+  const started = new Map(ids.length ? (await startedDeliveries(ids)).map((d) => [deliveryKey(d), d.finished]) : []);
+  const keyOf = (i: PushItem, s: { id: string }) => i.id && deliveryKey({ notificationId: i.id, subscriptionId: s.id });
 
   // 저장된 알림은 맡을 때 구독의 주인도 함께 확인한다
   const claim = batched(async (keys) => (await claimDeliveries(keys.map(parseKey))).map(deliveryKey));
@@ -217,7 +219,7 @@ async function sendPushes(items: PushItem[]) {
   const gone = new Set<string>(); // 더 보내지 않을 구독
   const expired = new Set<string>(); // 그중 푸시 서비스가 만료됐다고 답해 지울 구독
   const stalled = new Set<string>();
-  const limited = new Set<string>(); // 푸시 서비스가 너무 잦다고(429) 답해 이번에는 그만 보낼 구독
+  const failing = new Set<string>(); // 429·5xx나 연결 실패로 이번에는 그만 보낼 구독
   const recovered = new Set<string>();
   const count = { failed: 0, timedOut: 0, skipped: 0 };
   // 동시에 보내는 수는 아래 lane이 제한한다. maxSockets까지 두면 시간이 지나 포기한 요청이 연결을 쥔 채
@@ -225,11 +227,11 @@ async function sendPushes(items: PushItem[]) {
   const agent = new https.Agent({ keepAlive: true });
 
   async function send(sub: (typeof subs)[number], item: PushItem) {
-    const key = item.id && deliveryKey({ notificationId: item.id, subscriptionId: sub.id });
-    if (gone.has(sub.id) || (key && finished.has(key))) return;
+    const key = keyOf(item, sub);
+    if (gone.has(sub.id) || (key && started.get(key))) return;
     // 응답하지 않은 구독에 남은 알림이 자리를 차지해 다른 사람의 푸시까지 늦추지 않게 한다.
     // 맡기 전에 건너뛴 기기는 다음 실행이 이어 보낸다. 한 건을 끝까지 보낼 시간이 없으면 새로 맡지 않는다
-    if (stalled.has(sub.id) || limited.has(sub.id) || Date.now() >= deadline - PUSH_TIMEOUT_MS) {
+    if (stalled.has(sub.id) || failing.has(sub.id) || Date.now() >= deadline - PUSH_TIMEOUT_MS) {
       count.skipped++;
       return;
     }
@@ -247,7 +249,8 @@ async function sendPushes(items: PushItem[]) {
     }
     const outcome = await deliver(sub, item);
     // 남기지 못하면 맡은 시간이 지난 뒤 다음 실행이 다시 보낸다
-    if (key) await finish(`${outcome} ${key}`).catch((e) => console.error("push error", e));
+    const save = () => finish(`${outcome} ${key}`);
+    if (key) await save().catch(save).catch((e) => console.error("push error", e));
   }
 
   async function deliver(sub: (typeof subs)[number], item: PushItem): Promise<DeliveryOutcome> {
@@ -278,21 +281,24 @@ async function sendPushes(items: PushItem[]) {
       } else {
         count.failed++;
         console.error("push failed", code ?? (e as { code?: string }).code ?? e);
-        if (code === 429) limited.add(sub.id);
-        return outcomeOf(e);
+        const outcome = outcomeOf(e);
+        if (outcome !== "done") failing.add(sub.id);
+        return outcome;
       }
     }
     return "done";
   }
 
   // 지난번에 응답하지 않은 구독은 맨 뒤에서 하나씩 보낸다. 여전히 응답이 없으면 한 건만 기다리고 나머지는 남긴다
-  const healthy = items.flatMap((i) => targets(i).filter((s) => !s.stalledAt).map((s) => () => send(s, i)));
+  // 다시 보내는 것은 처음 보내는 것 뒤로 미룬다: 실패가 쌓인 구독이 새 알림의 자리를 차지하지 않게 한다
+  const healthy = items.flatMap((i) => targets(i).filter((s) => !s.stalledAt).map((s) => ({ s, i, again: started.has(keyOf(i, s) ?? "") })));
+  const ordered = [...healthy.filter((t) => !t.again), ...healthy.filter((t) => t.again)].map(({ s, i }) => () => send(s, i));
   const slow = subs
     .filter((s) => s.stalledAt)
     .map((s) => async () => {
       for (const i of items) if (i.userId === s.userId && targets(i).includes(s)) await send(s, i);
     });
-  const tasks = [...healthy, ...slow];
+  const tasks = [...ordered, ...slow];
   let next = 0;
   async function lane() {
     while (next < tasks.length) await tasks[next++]();

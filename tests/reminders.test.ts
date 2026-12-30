@@ -105,7 +105,8 @@ vi.mock("@/lib/push-delivery", () => {
         if (outcome === "retry") d.attempts--;
       }
     },
-    finishedDeliveries: async (ids: string[]) => mem.deliveries.filter((d) => ids.includes(d.notificationId) && d.retryAt === null),
+    startedDeliveries: async (ids: string[]) =>
+      mem.deliveries.filter((d) => ids.includes(d.notificationId)).map((d) => ({ ...d, finished: d.retryAt === null })),
     settleNotifications: async (ids: string[]) => {
       mem.calls.push("notification.settle");
       for (const n of mem.notifications) {
@@ -551,11 +552,32 @@ describe("보내지 못한 푸시 이어 보내기", () => {
       expect([send.mock.calls.length, unsent()]).toEqual([1, 0]);
     });
 
-    it("너무 잦다는 답(429)을 받은 구독에는 이번 실행에서 더 보내지 않는다", async () => {
+    it.each([[{ statusCode: 500 }], [{ statusCode: 504 }], [{ code: "ECONNRESET" }]])("받은 뒤의 오류일 수 있는 실패(%o)는 정한 횟수까지만 보낸다", async (error) => {
+      mem.subs = [sub("u1")];
+      await saved(1);
+      send.mockImplementation(() => Promise.reject(error));
+      for (let i = 0; i < PUSH_MAX_ATTEMPTS + 2; i++) await pushPending();
+      expect([send.mock.calls.length, unsent()]).toEqual([PUSH_MAX_ATTEMPTS, 0]);
+    });
+
+    it("다시 보내는 것보다 처음 보내는 알림이 먼저다", async () => {
+      const bad = Array.from({ length: PUSH_CONCURRENCY * 2 }, (_, i) => `bad${i}`);
+      mem.subs = [...bad, "ok"].map((u) => sub(u));
+      for (const u of bad) await saved(1, u);
+      send.mockImplementation((s: { endpoint: string }) => (s.endpoint.includes("bad") ? Promise.reject({ statusCode: 503 }) : Promise.resolve({})));
+      await pushPending();
+      await saved(1, "ok");
+      send.mockClear();
+      await pushPending();
+      expect(titles()[0]).toBe("ok-0");
+      expect(send).toHaveBeenCalledTimes(bad.length + 1);
+    });
+
+    it.each([429, 503])("일시적인 실패(%i)를 받은 구독에는 이번 실행에서 더 보내지 않는다", async (statusCode) => {
       mem.subs = [sub("u1"), sub("u2")];
       await saved(PUSH_CONCURRENCY * 3);
       await saved(1, "u2");
-      send.mockImplementation((s: { endpoint: string }) => (s.endpoint.endsWith("s-u1") ? Promise.reject({ statusCode: 429 }) : Promise.resolve({})));
+      send.mockImplementation((s: { endpoint: string }) => (s.endpoint.endsWith("s-u1") ? Promise.reject({ statusCode }) : Promise.resolve({})));
       await pushPending();
       expect([to("s-u1"), to("s-u2")]).toEqual([PUSH_CONCURRENCY, 1]);
       expect(unsent()).toBe(PUSH_CONCURRENCY * 3);
