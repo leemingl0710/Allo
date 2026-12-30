@@ -1,8 +1,13 @@
 import "server-only";
 import { createHash, randomInt } from "node:crypto";
+import { headers } from "next/headers";
+import { after } from "next/server";
 import type { Prisma, VerificationPurpose } from "@prisma/client";
 import { db } from "@/lib/db";
-import { sendMail, verificationMail } from "@/lib/email";
+import { MailUncertainError, mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
+import { checkFailureLimit, clientIp, mailFailureRules, mailRules, pruneRateLimit, refundRateLimit, takeRateLimit } from "@/lib/rate-limit";
+// 발송 실패 뒤 재요청 대기(초)와 실패 문구는 화면과 함께 쓴다. 대기는 짧게 두되 0이면 실패하는 주소로 요청을 쏟아부을 수 있다.
+import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE } from "@/lib/wait-send";
 
 export const CODE_TTL_MIN = 10;
 export const RESEND_COOLDOWN_SEC = 60;
@@ -24,27 +29,51 @@ function scopeOf(email: string, purpose: VerificationPurpose, userId?: string) {
   return { email, purpose, userId: purpose === "CHANGE_EMAIL" ? (userId ?? null) : null };
 }
 
-/** 인증번호를 만들어 메일로 보낸다. 같은 범위의 이전 번호는 무효가 된다. */
+/**
+ * 인증번호를 만들어 메일로 보낸다. 같은 범위의 이전 번호는 무효가 된다.
+ * 주소별 쿨다운에 더해 요청자(IP·사용자)별 횟수와 전체 발송량도 제한한다 (src/lib/rate-limit.ts).
+ * 발송이 확실히 실패한 요청은 그 횟수에서 빼고, 실패 횟수로 따로 제한한다.
+ * 메일은 응답 뒤에 보낸다. 발송 설정이 없으면 바로 오류를 내고, 응답 뒤 발송 결과는 기록에 남겨
+ * 화면이 sendStatus로 확인한다(실패면 번호 확인 때도 다시 요청하라고 알린다).
+ * 돌려주는 id는 발송 결과를 물어볼 때 쓴다 (주소만으로는 남의 가입 진행 여부를 알 수 없게).
+ */
 export async function issueCode(email: string, purpose: VerificationPurpose, userId?: string) {
   if (purpose === "CHANGE_EMAIL" && !userId) throw new Error("CHANGE_EMAIL requires userId");
+  if (!mailConfigured()) {
+    console.error("메일 발송 설정이 없습니다. GMAIL_USER/GMAIL_APP_PASSWORD 또는 RESEND_API_KEY를 설정하세요.");
+    throw new VerificationError("인증 메일을 보낼 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의해 주세요.");
+  }
   const scope = scopeOf(email, purpose, userId);
+  const by = { ip: clientIp(await headers()), userId: scope.userId ?? undefined, realMail: sendsRealMail() };
+  const rules = mailRules(by);
+  const failureRules = mailFailureRules({ ...by, email });
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const created = await db.$transaction(async (tx) => {
     // 같은 주소의 동시 요청을 줄 세워 쿨다운 확인과 발급을 원자적으로 만든다
     const lockKey = `verify:${purpose}:${email}`;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
     // 쿨다운은 주소 단위: 여러 계정이 같은 주소로 메일을 쏟아붓지 못하게 한다 (번호 자체는 사용자별로 보관)
+    // 발송에 실패한 기록은 메일이 가지 않았으므로 실패한 때부터 FAILED_RETRY_SEC만 기다리게 한다
+    // (둘 다 찍힌 기록은 메일이 갔을 수 있으므로 원래 쿨다운을 지킨다)
     const recent = await tx.emailVerification.findFirst({
       where: { email, purpose },
       orderBy: { createdAt: "desc" },
-      select: { createdAt: true },
+      select: { createdAt: true, sentAt: true, sendFailedAt: true },
     });
     if (recent) {
-      const wait = RESEND_COOLDOWN_SEC - Math.floor((Date.now() - recent.createdAt.getTime()) / 1000);
+      const since = (d: Date) => Math.floor((Date.now() - d.getTime()) / 1000);
+      const wait = recent.sendFailedAt && !recent.sentAt
+        ? FAILED_RETRY_SEC - since(recent.sendFailedAt)
+        : RESEND_COOLDOWN_SEC - since(recent.createdAt);
       if (wait > 0) throw new VerificationError(`${wait}초 후에 다시 요청할 수 있습니다.`);
     }
+    // 이전 번호를 지우기 전에 확인한다: 제한에 걸려도 이미 받은 번호는 계속 쓸 수 있다
+    const failing = await checkFailureLimit(tx, failureRules);
+    if (failing) throw new VerificationError(failing);
+    const taken = await takeRateLimit(tx, rules);
+    if (taken.limited !== null) throw new VerificationError(taken.limited);
     await tx.emailVerification.deleteMany({ where: scope });
-    return tx.emailVerification.create({
+    const { id } = await tx.emailVerification.create({
       data: {
         ...scope,
         codeHash: hashCode(email, code),
@@ -52,14 +81,52 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
       },
       select: { id: true },
     });
+    return { id, hitIds: taken.hitIds };
+    // 전체 발송량 잠금에서 여러 요청이 줄을 설 수 있어 기본값(대기 2초 · 실행 5초)보다 길게 둔다
+  }, { maxWait: 10_000, timeout: 15_000 });
+  after(() => pruneRateLimit(db).catch((err) => console.error("요청 제한 기록 정리 실패", err)));
+  // SMTP 왕복(2~4초)을 기다리지 않고 바로 응답한다. 실제 발송은 응답을 보낸 뒤에 이어서 한다.
+  after(async () => {
+    try {
+      await sendMail(verificationMail(email, code, purpose));
+    } catch (e) {
+      console.error("인증 메일 발송 실패", e);
+      // 실패를 남겨 두면 화면과 번호 확인에서 다시 요청하라고 알리고, 재요청 대기도 짧아진다
+      // 메일이 갔는지 알 수 없으면 두 시각을 모두 남긴다 (sendStatus의 unknown)
+      const now = new Date();
+      const uncertain = e instanceof MailUncertainError;
+      const data = uncertain ? { sentAt: now, sendFailedAt: now } : { sendFailedAt: now };
+      await db.emailVerification
+        .updateMany({ where: { id: created.id }, data })
+        .catch((err) => console.error("인증 메일 발송 실패 기록 저장 실패", err));
+      // 메일이 나가지 않았으므로 요청 횟수를 돌려준다. 나갔을 수 있으면 발송 한도를 썼을 수 있어 그대로 센다
+      if (!uncertain)
+        await db
+          .$transaction((tx) => refundRateLimit(tx, created.hitIds, failureRules), { maxWait: 10_000 })
+          .catch((err) => console.error("요청 제한 기록 되돌리기 실패", err));
+      return;
+    }
+    await db.emailVerification
+      .updateMany({ where: { id: created.id }, data: { sentAt: new Date() } })
+      .catch((err) => console.error("인증 메일 발송 기록 저장 실패", err));
   });
-  try {
-    await sendMail(verificationMail(email, code, purpose));
-  } catch {
-    // 발송 실패 시 쿨다운에 묶이지 않도록 방금 만든 기록을 지운다
-    await db.emailVerification.deleteMany({ where: { id: created.id } });
-    throw new VerificationError("인증 메일을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.");
-  }
+  return created.id;
+}
+
+export type SendStatus = "pending" | "sent" | "failed" | "unknown" | "none";
+
+/**
+ * issueCode가 돌려준 인증 기록의 메일 발송 결과. 응답 뒤에 보내므로 화면이 이것으로 성공·실패를 확인한다.
+ * 이메일 변경은 요청한 사용자 것만 보인다.
+ */
+export async function sendStatus(id: string, purpose: VerificationPurpose, userId?: string): Promise<SendStatus> {
+  const v = await db.emailVerification.findFirst({
+    where: { id, purpose, ...(purpose === "CHANGE_EMAIL" ? { userId: userId ?? "" } : {}) },
+    select: { sentAt: true, sendFailedAt: true },
+  });
+  if (!v) return "none";
+  if (v.sentAt && v.sendFailedAt) return "unknown";
+  return v.sendFailedAt ? "failed" : v.sentAt ? "sent" : "pending";
 }
 
 /**
@@ -79,6 +146,8 @@ export async function checkCode(email: string, purpose: VerificationPurpose, cod
   });
   if (bumped.count === 0) throw new VerificationError("시도 횟수를 초과했습니다. 인증번호를 다시 요청해 주세요.");
   if (!/^\d{6}$/.test(code) || hashCode(email, code) !== v.codeHash) {
+    // 발송 실패로 기록됐어도 번호가 맞으면 받아 준다. 메일이 갔을 수도 있는 기록이면 번호가 틀렸다고만 알린다
+    if (v.sendFailedAt && !v.sentAt) throw new VerificationError(SEND_FAILED_MESSAGE);
     const left = MAX_ATTEMPTS - (v.attempts + 1);
     throw new VerificationError(left > 0 ? `인증번호가 올바르지 않습니다. (남은 시도 ${left}회)` : "시도 횟수를 초과했습니다. 인증번호를 다시 요청해 주세요.");
   }

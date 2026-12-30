@@ -6,9 +6,10 @@ import { signIn, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { codeSchema, emailSchema, signupSchema, usernameSchema } from "@/lib/validators";
-import { checkCode, consumeCode, issueCode, VerificationError } from "@/lib/verification";
+import { checkCode, consumeCode, issueCode, sendStatus, VerificationError } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 import { isJoinPath } from "@/lib/company";
+import { z } from "zod";
 
 export type FormState = { error?: string } | undefined;
 
@@ -26,8 +27,13 @@ export async function requestSignupCode(rawEmail: string) {
   return run(async () => {
     const email = emailSchema.parse(rawEmail);
     if (await db.user.findUnique({ where: { email }, select: { id: true } })) throw new UserError("이미 가입된 이메일입니다.");
-    await issueCode(email, "SIGNUP");
+    return issueCode(email, "SIGNUP");
   });
+}
+
+/** 응답 뒤에 보낸 가입 인증 메일의 발송 결과 (보내는 중 / 보냄 / 실패). id는 requestSignupCode가 돌려준 값 */
+export async function signupCodeStatus(id: string) {
+  return run(async () => sendStatus(z.string().min(1).max(64).parse(id), "SIGNUP"));
 }
 
 /** 인증번호 확인 (소모하지 않음 — 가입 완료 때 다시 확인 후 소모) */

@@ -43,9 +43,9 @@ export function MembersPanel({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="stagger space-y-4">
       {canManage && (
-        <Card className="p-4">
+        <Card className="p-4 sm:p-5">
           <h3 className="mb-3 text-sm font-semibold">팀원 초대</h3>
           <form onSubmit={invite} className="flex flex-wrap gap-2">
             <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="가입한 사용자의 이메일" required className="min-w-0 flex-1 basis-full sm:basis-56" />
@@ -56,7 +56,7 @@ export function MembersPanel({
             </Select>
             <Button type="submit">초대</Button>
           </form>
-          <p className="mt-2 text-xs text-slate-400">초대받은 사람의 알림함에 초대가 도착하며, 수락하면 멤버가 됩니다.</p>
+          <p className="mt-3 text-xs text-slate-500">초대받은 사람의 알림함에 초대가 도착하며, 수락하면 멤버가 됩니다.</p>
         </Card>
       )}
 
@@ -66,8 +66,8 @@ export function MembersPanel({
             const isMe = m.user.id === myId;
             const manageable = !isMe && canManageMember(myRole, m.role);
             return (
-              <li key={m.user.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 p-4">
-                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600">
+              <li key={m.user.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-100 text-sm font-semibold text-brand-800">
                   {m.user.name.slice(0, 1)}
                 </div>
                 <div className="min-w-[9rem] flex-1">
@@ -90,7 +90,7 @@ export function MembersPanel({
                     ))}
                   </Select>
                 ) : (
-                  <Badge className={m.role === "OWNER" ? "bg-brand-100 text-brand-700" : "bg-slate-100 text-slate-600"}>{ROLE_LABEL[m.role]}</Badge>
+                  <Badge className={m.role === "OWNER" ? "bg-brand-50 text-brand-700" : "bg-slate-100 text-slate-600"}>{ROLE_LABEL[m.role]}</Badge>
                 )}
                 {myRole === "OWNER" && !isMe && (
                   <Button
@@ -138,12 +138,12 @@ export function MembersPanel({
       </Card>
 
       {invites.length > 0 && (
-        <Card className="p-4">
-          <h3 className="mb-2 text-sm font-semibold">대기 중인 초대</h3>
+        <Card className="p-4 sm:p-5">
+          <h3 className="mb-3 text-sm font-semibold">대기 중인 초대</h3>
           <ul className="space-y-2">
             {invites.map((i) => (
               <li key={i.id} className="flex items-center gap-3 text-sm">
-                <span className="flex-1">
+                <span className="flex-1 wrap-anywhere">
                   {i.invitee.name} <span className="text-slate-400">({i.invitee.email})</span>
                 </span>
                 <Badge className="bg-slate-100 text-slate-600">{ROLE_LABEL[i.role]}</Badge>
@@ -159,9 +159,9 @@ export function MembersPanel({
         </Card>
       )}
 
-      <Card className="p-4">
-        <h3 className="mb-2 text-sm font-semibold">역할별 권한</h3>
-        <dl className="grid gap-1 text-sm sm:grid-cols-[auto_1fr] sm:gap-x-4">
+      <Card className="p-4 sm:p-5">
+        <h3 className="mb-3 text-sm font-semibold">역할별 권한</h3>
+        <dl className="grid gap-1 text-sm sm:grid-cols-[auto_1fr] sm:gap-x-6 sm:gap-y-2">
           {(Object.keys(ROLE_DESC) as Role[]).map((r) => (
             <div key={r} className="contents">
               <dt className="font-medium">{ROLE_LABEL[r]}</dt>

@@ -10,7 +10,8 @@ import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import { demoteBlock, isInviteCode, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
 import { companyDaySchema, companyNameSchema, dateOnlySchema, leavePolicySchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
-import { archiveMembership, hasPersonalLeave, loadLeaveBalance, recountLeaveDays, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
+import { archiveMembership, findOverdrawn, hasPersonalLeave, recountLeaveDays, requireLeaveEnabled, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
+import { revalidateLeave } from "../revalidate";
 import type { Prisma } from "@prisma/client";
 
 const id = z.string().min(1);
@@ -20,10 +21,31 @@ export async function updateLeavePolicy(input: unknown) {
   return run(async () => {
     const user = await requireUser();
     const companyId = await requireCompanyAdmin(user.id);
+    await requireLeaveEnabled(user.id);
     const policy = leavePolicySchema.parse(input);
     await db.leavePolicy.upsert({ where: { companyId }, create: { companyId, ...policy }, update: policy });
     await syncAllLeaveGrants(companyId);
-    revalidatePath("/", "layout");
+    revalidateLeave();
+  });
+}
+
+/** 회사 전체의 연차 기능 켜기 · 끄기 (관리자). 꺼도 연차 기록은 그대로 두어 다시 켜면 이어진다 */
+export async function setCompanyLeaveEnabled(enabled: boolean) {
+  return run(async () => {
+    const user = await requireUser();
+    const companyId = await requireCompanyAdmin(user.id);
+    await db.company.update({ where: { id: companyId }, data: { leaveEnabled: z.boolean().parse(enabled) } });
+    revalidateLeave();
+  });
+}
+
+/** 개인 계정의 연차 기능 켜기 · 끄기 (회사 구성원은 관리자가 정한다) */
+export async function setMyLeaveEnabled(enabled: boolean) {
+  return run(async () => {
+    const user = await requireUser();
+    const { count } = await db.user.updateMany({ where: { id: user.id, companyId: null }, data: { leaveEnabled: z.boolean().parse(enabled) } });
+    if (count === 0) throw new UserError("회사 구성원의 연차 사용 여부는 회사 관리자가 정합니다.");
+    revalidateLeave();
   });
 }
 
@@ -32,7 +54,7 @@ export async function renameCompany(name: string) {
     const user = await requireUser();
     const companyId = await requireCompanyAdmin(user.id);
     await db.company.update({ where: { id: companyId }, data: { name: companyNameSchema.parse(name) } });
-    revalidatePath("/", "layout");
+    revalidateLeave();
   });
 }
 
@@ -41,13 +63,14 @@ export async function setHireDate(userId: string, hireDate: string | null) {
   return run(async () => {
     const user = await requireUser();
     const companyId = await requireCompanyAdmin(user.id);
+    await requireLeaveEnabled(user.id);
     const target = await requireSameCompanyMember(companyId, id.parse(userId));
     const date = hireDate ? dateOnlySchema.parse(hireDate) : null;
     // 확인 뒤 다른 회사로 옮겼으면 바꾸지 않는다 (회사 조건을 쓰기에 함께 건다)
     const { count } = await db.user.updateMany({ where: { id: target.id, companyId }, data: { hireDate: date ? fromDateOnly(date) : null } });
     if (count === 0) throw new ForbiddenError("같은 회사 구성원이 아닙니다.");
     await syncLeaveGrants(target.id, { rebuild: true });
-    revalidatePath("/", "layout");
+    revalidateLeave();
   });
 }
 
@@ -68,7 +91,7 @@ export async function setCompanyAdmin(userId: string, value: boolean) {
       // 두 관리자가 동시에 서로를 해제해 관리자가 0명이 되지 않게 직렬화
       { isolationLevel: "Serializable" },
     );
-    revalidatePath("/", "layout");
+    revalidateLeave();
   });
 }
 
@@ -98,7 +121,7 @@ export async function removeMember(userId: string) {
     const target = await requireSameCompanyMember(companyId, id.parse(userId));
     if (target.id === user.id) throw new UserError("본인은 '회사 나가기'로 나갈 수 있습니다.");
     await db.$transaction((tx) => detachMember(tx, companyId, target.id), { isolationLevel: "Serializable" });
-    revalidatePath("/", "layout");
+    revalidateLeave();
   });
 }
 
@@ -109,7 +132,7 @@ export async function leaveCompany() {
     if (!user.companyId) throw new UserError("속한 회사가 없습니다.");
     const companyId = user.companyId;
     await db.$transaction((tx) => detachMember(tx, companyId, user.id), { isolationLevel: "Serializable" });
-    revalidatePath("/", "layout");
+    revalidateLeave();
   });
 }
 
@@ -174,7 +197,7 @@ export async function joinCompany(code: string, mode?: JoinMode) {
     if ("needsChoice" in result) return { name: company.name, needsChoice: true };
     // 옮겨 온 지급분을 회사 연차 기준으로 맞춘다
     if (result.joined && result.carried) await syncLeaveGrants(user.id);
-    revalidatePath("/", "layout");
+    revalidateLeave();
     return { name: company.name, needsChoice: false };
   });
 }
@@ -183,11 +206,12 @@ export async function joinCompany(code: string, mode?: JoinMode) {
 export async function setMyHireDate(hireDate: string | null) {
   return run(async () => {
     const user = await requireUser();
+    await requireLeaveEnabled(user.id);
     const date = hireDate ? dateOnlySchema.parse(hireDate) : null;
     const { count } = await db.user.updateMany({ where: { id: user.id, companyId: null }, data: { hireDate: date ? fromDateOnly(date) : null } });
     if (count === 0) throw new UserError("회사 구성원의 입사일은 회사 관리자가 입력합니다.");
     await syncLeaveGrants(user.id, { rebuild: true });
-    revalidatePath("/", "layout");
+    revalidateLeave();
   });
 }
 
@@ -198,9 +222,10 @@ export async function updateMyLeavePolicy(input: unknown) {
     const policy = leavePolicySchema.parse(input);
     const me = await db.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true } });
     if (me.companyId) throw new UserError("회사 구성원의 연차 기준은 회사 관리자가 정합니다.");
+    await requireLeaveEnabled(user.id);
     await db.leavePolicy.upsert({ where: { userId: user.id }, create: { userId: user.id, ...policy }, update: policy });
     await syncLeaveGrants(user.id);
-    revalidatePath("/", "layout");
+    revalidateLeave();
   });
 }
 
@@ -220,7 +245,7 @@ export async function createCompanyDay(input: unknown) {
       },
       { isolationLevel: "Serializable" },
     );
-    revalidatePath("/", "layout");
+    revalidateLeave();
     return { id: row.id };
   });
 }
@@ -232,26 +257,24 @@ export async function deleteCompanyDay(dayId: string) {
     // 다른 회사의 공유일 id를 넘겨도 지워지지 않게 회사로 함께 거른다
     // 휴무일이 없어지면 그 기간에 이미 등록한 연차의 차감 일수가 늘어난다.
     // 막지는 않고, 그 때문에 잔여를 넘게 된 구성원을 관리자에게 알려 준다.
+    // 연차 기능이 꺼져 있어도 기록은 맞춰 두므로 알린다 (다시 켠 뒤에는 알릴 기회가 없다)
     const today = appToday();
-    const overdrawn = await db.$transaction(
+    const changed = await db.$transaction(
       async (tx) => {
         const day = await tx.companyDay.findFirst({ where: { id: id.parse(dayId), companyId } });
         const { count } = day ? await tx.companyDay.deleteMany({ where: { id: day.id, companyId } }) : { count: 0 };
         if (!day || count === 0) throw new ForbiddenError("이 회사의 공유일이 아니거나 이미 삭제되었습니다.");
         if (day.kind !== "CLOSED") return [];
-        const changed = await recountLeaveDays(tx, companyId, toDateOnly(day.startDate), toDateOnly(day.endDate));
-        const out: { name: string; remaining: number }[] = [];
-        for (const userId of changed) {
-          const { summary } = await loadLeaveBalance(tx, userId, companyId, today);
-          if (summary.remaining >= 0) continue;
-          const u = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true } });
-          out.push({ name: u.name, remaining: summary.remaining });
-        }
-        return out;
+        return recountLeaveDays(tx, companyId, toDateOnly(day.startDate), toDateOnly(day.endDate));
       },
       { isolationLevel: "Serializable" },
     );
-    revalidatePath("/", "layout");
+    // 휴무일은 이미 지웠으므로, 잔여를 세지 못해도 삭제가 실패한 것으로 알리지 않는다
+    const overdrawn = await findOverdrawn(companyId, changed, today).catch((e) => {
+      console.error(e);
+      return [];
+    });
+    revalidateLeave();
     return { overdrawn };
   });
 }

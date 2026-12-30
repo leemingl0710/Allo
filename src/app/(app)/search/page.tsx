@@ -1,7 +1,8 @@
+import clsx from "clsx";
 import Link from "next/link";
 import { requireUser } from "@/auth";
 import { searchAll } from "@/server/search";
-import { Badge, Card, ColorDot } from "@/components/ui";
+import { Badge, Card, ColorDot, PageHeader } from "@/components/ui";
 import { MEMO_KIND_META, STATUS_META } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/dates";
 
@@ -14,7 +15,7 @@ function Highlight({ text, q }: { text: string; q: string }) {
   return (
     <>
       {text.slice(0, i)}
-      <mark className="rounded bg-yellow-100 px-0.5">{text.slice(i, i + q.length)}</mark>
+      <mark className="rounded-sm bg-brand-100 px-0.5 text-brand-800">{text.slice(i, i + q.length)}</mark>
       {text.slice(i + q.length)}
     </>
   );
@@ -35,8 +36,8 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
   const total = r.projects.length + r.events.length + r.todos.length + r.memos.length;
 
   return (
-    <div className="space-y-4">
-      <h1 className="text-xl font-bold">{q ? `'${q}' 검색 결과 ${total}건` : "검색어를 입력하세요"}</h1>
+    <div className="stagger space-y-4">
+      <PageHeader title={q ? `'${q}' 검색 결과 ${total}건` : "검색어를 입력하세요"} />
       {q && total === 0 && <p className="text-sm text-slate-500">일치하는 프로젝트, 일정, 할 일, 메모가 없습니다.</p>}
 
       {r.projects.length > 0 && (
@@ -44,7 +45,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           {r.projects.map((p) => (
             <Row key={p.id} href={`/projects/${p.id}`}>
               <ColorDot color={p.color} />
-              <span className="font-medium"><Highlight text={p.name} q={q} /></span>
+              <span className="font-medium max-sm:wrap-anywhere"><Highlight text={p.name} q={q} /></span>
               {p.description && <span className="order-last w-full truncate text-xs text-slate-400 sm:order-none sm:w-auto sm:text-sm"><Highlight text={snippet(p.description, q)} q={q} /></span>}
             </Row>
           ))}
@@ -55,7 +56,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           {r.events.map((e) => (
             <Row key={e.id} href={e.projectId ? `/projects/${e.projectId}?tab=board` : "/calendar"}>
               <Badge className={STATUS_META[e.status].bg}>{STATUS_META[e.status].label}</Badge>
-              <span className="font-medium"><Highlight text={e.title} q={q} /></span>
+              <span className="font-medium max-sm:wrap-anywhere"><Highlight text={e.title} q={q} /></span>
               <span className="whitespace-nowrap text-xs text-slate-400">{formatDateTime(e.start)}</span>
               <ProjectTag project={e.project} />
             </Row>
@@ -66,7 +67,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
         <Group title="할 일" count={r.todos.length}>
           {r.todos.map((t) => (
             <Row key={t.id} href={t.projectId ? `/projects/${t.projectId}?tab=todos` : "/today"}>
-              <span className={t.done ? "text-slate-400 line-through" : "font-medium"}><Highlight text={t.title} q={q} /></span>
+              <span className={clsx("max-sm:wrap-anywhere", t.done ? "text-slate-400 line-through" : "font-medium")}><Highlight text={t.title} q={q} /></span>
               {t.dueDate && <span className="text-xs text-slate-400">마감 {formatDate(t.dueDate)}</span>}
               <ProjectTag project={t.project} />
             </Row>
@@ -78,7 +79,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
           {r.memos.map((m) => (
             <Row key={m.id} href={`/memos?open=${m.id}`}>
               <Badge className={MEMO_KIND_META[m.kind].cls}>{MEMO_KIND_META[m.kind].label}</Badge>
-              <span className="min-w-0 font-medium sm:shrink-0"><Highlight text={m.title} q={q} /></span>
+              <span className="min-w-0 font-medium max-sm:wrap-anywhere sm:shrink-0"><Highlight text={m.title} q={q} /></span>
               <span className="order-last w-full truncate text-xs text-slate-400 sm:order-none sm:w-auto sm:text-sm"><Highlight text={snippet(m.content, q)} q={q} /></span>
               <ProjectTag project={m.project} />
             </Row>
@@ -91,10 +92,10 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
 
 function ProjectTag({ project }: { project: { name: string; color: string } | null }) {
   return (
-    <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-400">
+    <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap text-xs text-slate-400 max-sm:max-w-full">
       {project ? (
         <>
-          <ColorDot color={project.color} className="size-2" /> {project.name}
+          <ColorDot color={project.color} className="size-2" /> <span className="max-sm:truncate">{project.name}</span>
         </>
       ) : (
         "개인"
@@ -105,9 +106,9 @@ function ProjectTag({ project }: { project: { name: string; color: string } | nu
 
 function Group({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
   return (
-    <Card>
-      <h2 className="border-b border-slate-100 px-4 py-2.5 text-sm font-semibold">
-        {title} <span className="text-xs font-normal text-slate-400">{count}</span>
+    <Card className="overflow-hidden">
+      <h2 className="border-b border-slate-100 px-4 py-3 text-sm font-semibold sm:px-5">
+        {title} <span className="ml-0.5 text-xs font-normal text-slate-400 tabular-nums">{count}</span>
       </h2>
       <ul className="divide-y divide-slate-100">{children}</ul>
     </Card>
@@ -117,7 +118,7 @@ function Group({ title, count, children }: { title: string; count: number; child
 function Row({ href, children }: { href: string; children: React.ReactNode }) {
   return (
     <li>
-      <Link href={href} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm hover:bg-slate-50 sm:flex-nowrap sm:py-2.5">
+      <Link href={href} prefetch={false} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 py-3 text-sm transition-colors hover:bg-slate-50 focus-visible:-outline-offset-2 sm:flex-nowrap sm:px-5">
         {children}
       </Link>
     </li>

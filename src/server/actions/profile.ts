@@ -6,9 +6,10 @@ import { requireUser, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
-import { checkCode, consumeCode, issueCode } from "@/lib/verification";
+import { checkCode, consumeCode, issueCode, sendStatus } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 import { leaveCompanyBlock } from "@/lib/company";
+import { markDueTodosChanged } from "@/lib/reminders";
 import { getOwnedSharedProjects } from "../queries";
 import { z } from "zod";
 
@@ -19,7 +20,15 @@ export async function requestEmailChangeCode(rawEmail: string) {
     const email = emailSchema.parse(rawEmail);
     if (email === user.email) throw new UserError("현재 이메일과 같습니다.");
     if (await db.user.findUnique({ where: { email }, select: { id: true } })) throw new UserError("이미 사용 중인 이메일입니다.");
-    await issueCode(email, "CHANGE_EMAIL", user.id);
+    return issueCode(email, "CHANGE_EMAIL", user.id);
+  });
+}
+
+/** 응답 뒤에 보낸 이메일 변경 인증 메일의 발송 결과 (보내는 중 / 보냄 / 실패). id는 requestEmailChangeCode가 돌려준 값 */
+export async function emailChangeCodeStatus(id: string) {
+  return run(async () => {
+    const user = await requireUser();
+    return sendStatus(z.string().min(1).max(64).parse(id), "CHANGE_EMAIL", user.id);
   });
 }
 
@@ -104,6 +113,7 @@ export async function deleteAccount(input: unknown) {
         await tx.event.updateMany({ where: { projectId: p.id, ownerId: user.id }, data: { ownerId: decision } });
         await tx.memo.updateMany({ where: { projectId: p.id, ownerId: user.id }, data: { ownerId: decision } });
         await tx.todo.updateMany({ where: { projectId: p.id, createdById: user.id }, data: { createdById: decision } });
+        await markDueTodosChanged(tx, p.id, decision); // 새 소유자가 보기 전용이었으면 받을 사람이 된다
       }
       // 멤버로만 참여한 공유 프로젝트의 내 작성물도 프로젝트 소유자에게 이관 (팀 자료 보존)
       const memberships = await tx.projectMember.findMany({
@@ -116,6 +126,8 @@ export async function deleteAccount(input: unknown) {
         await tx.memo.updateMany({ where: { projectId: m.projectId, ownerId: user.id }, data: { ownerId: to } });
         await tx.todo.updateMany({ where: { projectId: m.projectId, createdById: user.id }, data: { createdById: to } });
       }
+      // 담당자를 미리 비운다. DB가 사용자를 지우며 비우면 updatedAt이 그대로라 마감 알림 작업이 받을 사람이 바뀐 것을 모른다
+      await tx.todo.updateMany({ where: { assigneeId: user.id }, data: { assigneeId: null } });
       await tx.user.delete({ where: { id: user.id } }); // 개인 프로젝트·개인 자료는 cascade 삭제
       // 두 관리자가 동시에 탈퇴해 관리자 없는 회사가 남지 않게 직렬화
     }, { isolationLevel: "Serializable" });

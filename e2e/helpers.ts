@@ -53,12 +53,8 @@ export async function signup(
   await go(page, opts.invite ? `/signup?invite=${opts.invite}` : "/signup");
   if (opts.invite) await expect(page.getByText("에 구성원으로 합류합니다.", { exact: false })).toBeVisible();
   else {
-    // 기본은 개인
-    await expect(page.getByRole("radio", { name: /^개인/ })).toBeChecked();
-    if (opts.company) {
-      await page.getByRole("radio", { name: /^회사/ }).check();
-      await page.locator("#su-company").fill(opts.company);
-    }
+    await page.getByRole("button", { name: opts.company ? /^회사/ : /^개인/ }).click();
+    if (opts.company) await page.locator("#su-company").fill(opts.company);
   }
   await page.locator("#su-id").fill(`u${email.split("@")[0].replace(/[^a-z0-9_]/g, "")}`.slice(0, 20).padEnd(6, "0"));
   await page.getByRole("button", { name: "중복 확인" }).click();
@@ -83,6 +79,14 @@ export async function createProject(page: Page, name: string) {
   await expect(page.getByRole("heading", { name })).toBeVisible();
   await page.waitForLoadState("networkidle");
   return page.url().split("/projects/")[1].split("?")[0];
+}
+
+/** 할 일 목록 맨 아래 '새 작업' 줄을 열어 할 일을 추가한다 */
+export async function addTodo(page: Page, title: string) {
+  await page.getByRole("button", { name: "새 작업" }).click();
+  await page.getByLabel("새 할 일").fill(title);
+  await page.getByRole("button", { name: "추가", exact: true }).click();
+  await expect(page.getByText(title)).toBeVisible();
 }
 
 /** 회사 관리자 화면에서 초대 링크를 만들고(이미 있으면 그대로) 코드를 돌려준다 */

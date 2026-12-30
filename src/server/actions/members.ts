@@ -1,15 +1,23 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { requireProject } from "@/lib/authz";
 import { canManageMember, ROLE_LABEL, type Role } from "@/lib/permissions";
-import { notify } from "@/lib/push";
+import { pushNotifications, saveNotifications, type NotifyInput } from "@/lib/push";
+import { markDueTodosChanged } from "@/lib/reminders";
 import { inviteSchema, ROLES } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
 import { ForbiddenError } from "@/lib/authz";
 import { z } from "zod";
+
+/** 알림 저장은 기다리고, 푸시는 응답을 보낸 뒤에 보낸다 (느린 푸시 서버가 버튼을 멈추지 않게) */
+async function notify(n: NotifyInput) {
+  const saved = await saveNotifications([n]);
+  if (saved.length) after(() => pushNotifications(saved));
+}
 
 export async function inviteMember(projectId: string, input: unknown) {
   return run(async () => {
@@ -57,12 +65,13 @@ export async function respondInvite(inviteId: string, accept: boolean) {
     if (!inv || inv.inviteeId !== user.id || inv.status !== "PENDING") throw new UserError("유효하지 않은 초대입니다.");
     await db.$transaction(async (tx) => {
       await tx.projectInvite.update({ where: { id: inviteId }, data: { status: accept ? "ACCEPTED" : "DECLINED" } });
-      if (accept)
-        await tx.projectMember.upsert({
-          where: { projectId_userId: { projectId: inv.projectId, userId: user.id } },
-          create: { projectId: inv.projectId, userId: user.id, role: inv.role },
-          update: {},
-        });
+      if (!accept) return;
+      await tx.projectMember.upsert({
+        where: { projectId_userId: { projectId: inv.projectId, userId: user.id } },
+        create: { projectId: inv.projectId, userId: user.id, role: inv.role },
+        update: {},
+      });
+      await markDueTodosChanged(tx, inv.projectId, user.id);
     });
     await notify({
       userId: inv.inviterId,
@@ -84,7 +93,10 @@ export async function changeMemberRole(projectId: string, userId: string, role: 
     const target = await db.projectMember.findUnique({ where: { projectId_userId: { projectId, userId } } });
     if (!target) throw new UserError("멤버를 찾을 수 없습니다.");
     if (!canManageMember(myRole, target.role, newRole)) throw new ForbiddenError();
-    await db.projectMember.update({ where: { projectId_userId: { projectId, userId } }, data: { role: newRole } });
+    await db.$transaction(async (tx) => {
+      await tx.projectMember.update({ where: { projectId_userId: { projectId, userId } }, data: { role: newRole } });
+      await markDueTodosChanged(tx, projectId, userId);
+    });
     revalidatePath(`/projects/${projectId}`);
   });
 }
@@ -106,11 +118,12 @@ export async function removeMember(projectId: string, userId: string) {
 
 /** 멤버십 삭제 + 그 사람에게 걸린 담당자 지정 해제 */
 async function removeMembership(projectId: string, userId: string) {
-  await db.$transaction([
-    db.projectMember.delete({ where: { projectId_userId: { projectId, userId } } }),
-    db.event.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } }),
-    db.todo.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } }),
-  ]);
+  await db.$transaction(async (tx) => {
+    await tx.projectMember.delete({ where: { projectId_userId: { projectId, userId } } });
+    await tx.event.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } });
+    await tx.todo.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } });
+    await markDueTodosChanged(tx, projectId, userId);
+  });
 }
 
 export async function leaveProject(projectId: string) {
@@ -131,11 +144,12 @@ export async function transferOwnership(projectId: string, newOwnerId: string) {
       where: { projectId_userId: { projectId, userId: newOwnerId } },
     });
     if (!target || newOwnerId === user.id) throw new UserError("이전할 멤버를 찾을 수 없습니다.");
-    await db.$transaction([
-      db.projectMember.update({ where: { projectId_userId: { projectId, userId: newOwnerId } }, data: { role: "OWNER" } }),
-      db.projectMember.update({ where: { projectId_userId: { projectId, userId: user.id } }, data: { role: "ADMIN" } }),
-      db.project.update({ where: { id: projectId }, data: { ownerId: newOwnerId } }),
-    ]);
+    await db.$transaction(async (tx) => {
+      await tx.projectMember.update({ where: { projectId_userId: { projectId, userId: newOwnerId } }, data: { role: "OWNER" } });
+      await tx.projectMember.update({ where: { projectId_userId: { projectId, userId: user.id } }, data: { role: "ADMIN" } });
+      await tx.project.update({ where: { id: projectId }, data: { ownerId: newOwnerId } });
+      await markDueTodosChanged(tx, projectId, newOwnerId);
+    });
     revalidatePath("/", "layout");
   });
 }

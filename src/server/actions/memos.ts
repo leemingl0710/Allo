@@ -1,37 +1,62 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { ForbiddenError, requireItemAccess, requireProject } from "@/lib/authz";
-import { memoSchema } from "@/lib/validators";
-import { toMemoDTOs } from "@/server/dto";
+import { memoPageSchema, memoSchema } from "@/lib/validators";
+import { toMemoDTO, toMemoPage } from "@/server/dto";
+import { getMemoPage } from "@/server/queries";
 import { run, UserError } from "../action-utils";
+import { revalidateMemos } from "../revalidate";
 
-const editableInclude = {
+const memoInclude = {
   project: { select: { id: true, name: true, color: true } },
   event: { select: { id: true, title: true } },
   owner: { select: { id: true, name: true } },
 } as const;
 
-async function loadEditable(userId: string, id: string) {
-  const memo = await db.memo.findUnique({ where: { id }, include: editableInclude });
+async function loadMemo(userId: string, id: string, action: "view" | "editContent") {
+  const memo = await db.memo.findUnique({ where: { id }, include: memoInclude });
   if (!memo) throw new UserError("메모를 찾을 수 없습니다.");
-  const role = await requireItemAccess(userId, memo, "editContent");
+  const role = await requireItemAccess(userId, memo, action);
   return { memo, role };
 }
+const loadEditable = (userId: string, id: string) => loadMemo(userId, id, "editContent");
 
-/** 임시저장을 열 때 사용. 메모가 없어졌거나 수정 권한이 없으면 null을 돌려준다. */
-export async function getEditableMemo(id: string) {
+/** 메모가 없어졌거나 action 권한이 없으면 null */
+function findMemo(id: string, action: "view" | "editContent") {
   return run(async () => {
     const user = await requireUser();
     try {
-      const { memo, role } = await loadEditable(user.id, id);
-      return toMemoDTOs([memo], user.id, new Map(memo.projectId && role ? [[memo.projectId, role]] : []))[0];
+      const { memo, role } = await loadMemo(user.id, id, action);
+      return toMemoDTO(memo, user.id, role);
     } catch (e) {
       if (e instanceof UserError || e instanceof ForbiddenError) return null;
       throw e;
     }
+  });
+}
+
+/** 목록에서 메모를 열 때 사용 (본문 전체). 볼 권한만 있어도 된다. 없거나 볼 수 없으면 null을 돌려준다. */
+export async function getMemo(id: string) {
+  return findMemo(id, "view");
+}
+
+/** 임시저장을 열 때 사용. 메모가 없어졌거나 수정 권한이 없으면 null을 돌려준다. */
+export async function getEditableMemo(id: string) {
+  return findMemo(id, "editContent");
+}
+
+/** 메모 목록 '더 보기': 커서 다음 메모 */
+export async function loadMoreMemos(input: unknown) {
+  return run(async () => {
+    const user = await requireUser();
+    const { filter, cursor, take } = memoPageSchema.parse(input);
+    const [page, roles] = await Promise.all([
+      getMemoPage(user.id, filter, { cursor, take }),
+      db.projectMember.findMany({ where: { userId: user.id }, select: { projectId: true, role: true } }),
+    ]);
+    return toMemoPage(page, user.id, new Map(roles.map((r) => [r.projectId, r.role])));
   });
 }
 
@@ -54,7 +79,7 @@ export async function createMemo(input: unknown) {
     const data = memoSchema.parse(input);
     const links = await resolveLinks(user.id, data);
     const m = await db.memo.create({ data: { ...data, ...links, ownerId: user.id } });
-    revalidatePath("/", "layout");
+    revalidateMemos([links.projectId]);
     return { id: m.id };
   });
 }
@@ -67,24 +92,24 @@ export async function updateMemo(id: string, input: unknown) {
     const links = await resolveLinks(user.id, data);
     if (!links.projectId && m.ownerId !== user.id) throw new UserError("다른 사람의 메모를 개인 메모로 옮길 수 없습니다.");
     await db.memo.update({ where: { id }, data: { ...data, ...links } });
-    revalidatePath("/", "layout");
+    revalidateMemos([m.projectId, links.projectId]);
   });
 }
 
 export async function toggleMemoPin(id: string, pinned: boolean) {
   return run(async () => {
     const user = await requireUser();
-    await loadEditable(user.id, id);
+    const { memo } = await loadEditable(user.id, id);
     await db.memo.update({ where: { id }, data: { pinned } });
-    revalidatePath("/", "layout");
+    revalidateMemos([memo.projectId]);
   });
 }
 
 export async function deleteMemo(id: string) {
   return run(async () => {
     const user = await requireUser();
-    await loadEditable(user.id, id);
+    const { memo } = await loadEditable(user.id, id);
     await db.memo.delete({ where: { id } });
-    revalidatePath("/", "layout");
+    revalidateMemos([memo.projectId]);
   });
 }

@@ -24,9 +24,10 @@ const CHOICES: { mode: JoinMode; title: string; body: string }[] = [
 
 /**
  * 회사 합류 버튼. 개인 계정으로 쓰던 연차가 있으면 이어갈지 새로 시작할지 먼저 고르게 한다.
+ * companyLeaveOff: 회사가 연차 기능을 꺼 두었으면, 고른 방식이 회사가 켠 뒤에 보인다고 알려 준다.
  * (페이지를 연 뒤 다른 탭에서 연차를 등록했다면 서버가 needsChoice로 알려 준다)
  */
-export function JoinButton({ code, personal }: { code: string; personal: PersonalLeave | null }) {
+export function JoinButton({ code, personal, companyLeaveOff }: { code: string; personal: PersonalLeave | null; companyLeaveOff: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(!!personal);
@@ -61,13 +62,14 @@ export function JoinButton({ code, personal }: { code: string; personal: Persona
             {personal.remaining}
           </p>
         )}
+        {companyLeaveOff && <p className="mt-1">이 회사는 지금 연차 기능을 쓰지 않습니다. 고른 대로 기록을 정리해 두고, 회사가 연차를 켜면 그때부터 보입니다.</p>}
       </div>
       <fieldset className="space-y-2">
         <legend className="mb-1 text-sm font-medium">회사에 합류하면서 연차를</legend>
         {CHOICES.map((c) => (
           <label
             key={c.mode}
-            className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm ${
+            className={`flex cursor-pointer gap-3 rounded-lg border p-3 text-sm transition-colors ${
               mode === c.mode ? "border-brand-500 bg-brand-50" : "border-slate-200 hover:bg-slate-50"
             }`}
           >
@@ -77,7 +79,7 @@ export function JoinButton({ code, personal }: { code: string; personal: Persona
               value={c.mode}
               checked={mode === c.mode}
               onChange={() => setMode(c.mode)}
-              className="mt-0.5 accent-brand-600"
+              className="mt-[3px]"
             />
             <span>
               <span className="block font-medium">{c.title}</span>

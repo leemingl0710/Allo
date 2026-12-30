@@ -18,12 +18,12 @@ export function LeaveCard({ leave, isAdmin }: { leave: LeaveSummary; isAdmin: bo
     return (
       <Card className="p-4 sm:p-5">
         <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold">
-          <Plane size={16} /> 연차 현황
+          <Plane size={16} className="text-slate-400" /> 연차 현황
         </h2>
         <p className="text-sm text-slate-500">
           입사일이 등록되지 않아 연차가 지급되지 않았습니다.{" "}
           {leave.personal || isAdmin ? (
-            <Link href={leave.personal ? "/settings#personal-leave" : "/settings#company-admin"} className="text-brand-600 hover:underline">
+            <Link href={leave.personal ? "/settings#personal-leave" : "/settings#company-admin"} prefetch={false} className="text-brand-600 hover:underline">
               설정에서 입사일 입력하기
             </Link>
           ) : (
@@ -42,18 +42,18 @@ export function LeaveCard({ leave, isAdmin }: { leave: LeaveSummary; isAdmin: bo
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-label={`연차 현황: 사용 ${formatDays(leave.used)}, 잔여 ${formatDays(leave.remaining)}. 자세히 보기`}
-          className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-xl px-4 py-3 text-left hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand-500 sm:px-5"
+          className="group flex w-full flex-wrap items-center gap-x-4 gap-y-1 rounded-xl px-4 py-3 text-left transition-colors hover:bg-slate-50 sm:px-5"
         >
           <span className="flex items-center gap-2 text-sm font-semibold">
-            <Plane size={16} /> 연차
+            <Plane size={16} className="text-slate-400" /> 연차
           </span>
           <span className="text-sm text-slate-600">
-            사용 <strong className="text-slate-900">{formatDays(leave.used)}</strong>
+            사용 <strong className="font-semibold text-slate-900 tabular-nums">{formatDays(leave.used)}</strong>
             <span className="mx-1.5 text-slate-300">·</span>
-            잔여 <strong className="text-lg text-brand-600">{formatDays(leave.remaining)}</strong>
+            잔여 <strong className="font-semibold text-brand-600 tabular-nums">{formatDays(leave.remaining)}</strong>
           </span>
           <span className="ml-auto flex items-center gap-0.5 text-xs text-slate-500">
-            자세히 <ChevronRight size={14} />
+            자세히 <ChevronRight size={14} className="transition-transform group-hover:translate-x-0.5" />
           </span>
         </button>
       </Card>
@@ -70,7 +70,7 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
   const past = leave.usages.filter((u) => !u.canCancel);
   return (
     <div className="space-y-5 text-sm">
-      <dl className="grid grid-cols-3 gap-3 rounded-lg bg-slate-50 p-3">
+      <dl className="grid grid-cols-3 divide-x divide-slate-200 rounded-lg border border-slate-200 py-3 [&>div]:px-4">
         {[
           { label: "지급", value: leave.granted },
           { label: "사용", value: leave.used },
@@ -78,7 +78,7 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
         ].map((s) => (
           <div key={s.label}>
             <dt className="text-xs text-slate-500">{s.label}</dt>
-            <dd className={`mt-0.5 text-xl font-bold ${s.tone ?? ""}`} aria-label={`연차 ${s.label} ${formatDays(s.value)}`}>
+            <dd className={`mt-0.5 text-xl font-semibold tabular-nums ${s.tone ?? ""}`} aria-label={`연차 ${s.label} ${formatDays(s.value)}`}>
               {formatDays(s.value)}
             </dd>
           </div>
@@ -142,7 +142,7 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
 
       <p className="text-xs text-slate-400">
         연차는{" "}
-        <Link href="/calendar" className="text-brand-600 hover:underline">
+        <Link href="/calendar" prefetch={false} className="text-brand-600 hover:underline">
           달력
         </Link>
         에서 날짜를 눌러(여러 날은 끌어서) 바로 등록할 수 있습니다.
@@ -154,7 +154,7 @@ function LeaveDetail({ leave }: { leave: LeaveSummary }) {
 function Section({ title, count, empty, children }: { title: string; count: number; empty: string; children: React.ReactNode }) {
   return (
     <section aria-label={title}>
-      <h3 className="mb-1 text-xs font-semibold text-slate-700">
+      <h3 className="mb-1 text-label font-semibold text-slate-900">
         {title} <span className="font-normal text-slate-400">{count}</span>
       </h3>
       {count === 0 ? <p className="text-xs text-slate-400">{empty}</p> : <ul className="divide-y divide-slate-100">{children}</ul>}

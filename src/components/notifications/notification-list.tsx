@@ -24,15 +24,15 @@ export function NotificationList({ items, invites }: { items: N[]; invites: Invi
   }
 
   return (
-    <div className="space-y-4">
+    <div className="stagger space-y-4">
       {invites.length > 0 && (
-        <Card className="p-4">
+        <Card className="p-4 sm:p-5">
           <h2 className="mb-3 text-sm font-semibold">받은 초대</h2>
           <ul className="space-y-2">
             {invites.map((i) => (
               <li key={i.id} className="flex flex-wrap items-center gap-2 text-sm">
                 <ColorDot color={i.project.color} />
-                <span className="flex-1">
+                <span className="flex-1 wrap-anywhere">
                   <b>{i.inviter.name}</b>님이 <b>{i.project.name}</b>에 {ROLE_LABEL[i.role]}(으)로 초대했습니다.
                 </span>
                 <Button size="sm" onClick={() => respond(i.id, true)}>수락</Button>
@@ -52,7 +52,7 @@ export function NotificationList({ items, invites }: { items: N[]; invites: Invi
         </Button>
       </div>
 
-      <Card>
+      <Card className="overflow-hidden">
         {items.length === 0 ? (
           <Empty>알림이 없습니다.</Empty>
         ) : (
@@ -60,20 +60,20 @@ export function NotificationList({ items, invites }: { items: N[]; invites: Invi
             {items.map((n) => {
               const inner = (
                 <>
-                  <span className={clsx("mt-1.5 size-2 shrink-0 rounded-full", n.readAt ? "bg-transparent" : "bg-brand-500")} />
-                  <span className="min-w-0 flex-1">
+                  <span className={clsx("mt-[7px] size-2 shrink-0 rounded-full bg-brand-500 transition duration-300", n.readAt && "scale-0 opacity-0")} />
+                  <span className="min-w-0 flex-1 break-words">
                     <span className={clsx("block text-sm", !n.readAt && "font-medium")}>{n.title}</span>
-                    {n.body && <span className="block text-xs text-slate-500">{n.body}</span>}
-                    <span className="block text-xs text-slate-400">{formatDateTime(n.createdAt)}</span>
+                    {n.body && <span className="mt-0.5 block text-label text-slate-500">{n.body}</span>}
+                    <span className="mt-1 block text-xs text-slate-400 tabular-nums">{formatDateTime(n.createdAt)}</span>
                   </span>
                 </>
               );
-              const cls = "flex w-full gap-3 px-4 py-3 text-left hover:bg-slate-50";
+              const cls = "flex w-full gap-3 px-4 py-3.5 text-left transition-colors hover:bg-slate-50 focus-visible:-outline-offset-2 sm:px-5";
               const read = () => !n.readAt && markNotificationRead(n.id);
               return (
                 <li key={n.id}>
                   {n.link ? (
-                    <Link href={n.link} onClick={read} className={cls}>{inner}</Link>
+                    <Link href={n.link} prefetch={false} onClick={read} className={cls}>{inner}</Link>
                   ) : (
                     <button onClick={read} className={cls}>{inner}</button>
                   )}

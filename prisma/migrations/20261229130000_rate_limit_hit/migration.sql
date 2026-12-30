@@ -1,0 +1,14 @@
+-- 인증 메일 요청 제한(요청자별 · 전체 발송량)을 여러 서버 인스턴스가 함께 세기 위한 기록
+CREATE TABLE "RateLimitHit" (
+    "id" TEXT NOT NULL,
+    "key" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "RateLimitHit_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE INDEX "RateLimitHit_key_createdAt_idx" ON "RateLimitHit"("key", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "RateLimitHit_createdAt_idx" ON "RateLimitHit"("createdAt");

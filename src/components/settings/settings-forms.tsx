@@ -1,10 +1,27 @@
 "use client";
 
-import { useState } from "react";
-import { changePassword, deleteAccount, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
+import { useEffect, useRef, useState } from "react";
+import { changePassword, deleteAccount, emailChangeCodeStatus, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
 import { Button, Card, Field, Input, Select } from "@/components/ui";
-import { handleResult } from "@/components/toast";
+import { handleResult, toast } from "@/components/toast";
+import { SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
 import { ROLE_LABEL, type Role } from "@/lib/permissions";
+
+/** 주소 입력이 이만큼 멈추면 다 고친 것으로 본다 */
+const TYPING_PAUSE_MS = 800;
+
+type SendResult = Exclude<Awaited<ReturnType<typeof waitForSend>>, "stale">;
+
+/** 실패로 남았어도 메일은 왔을 수 있으니 번호 입력칸은 그대로 둔다 */
+function notifySendResult(status: SendResult) {
+  if (status === "failed") toast(SEND_FAILED_MESSAGE, "error");
+  else if (status === "sent") toast("새 이메일로 인증번호를 보냈습니다.");
+  else if (status === "unknown") toast(SEND_UNKNOWN_MESSAGE);
+  else if (status === "none") toast(SEND_MISSING_MESSAGE, "error");
+}
+
+/** 서버(emailSchema)와 같은 방식으로 정리한 주소 */
+const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 export function ProfileForm({ user }: { user: { name: string; email: string } }) {
   const [name, setName] = useState(user.name);
@@ -12,33 +29,64 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const emailChanged = email.trim().toLowerCase() !== user.email;
-  const codeSent = emailChanged && sentTo === email.trim().toLowerCase();
+  // 메일은 서버가 응답한 뒤에 보내므로 결과를 따로 확인한다. sendSeq가 바뀌면(새 요청·저장·화면 이동) 이전 확인은 버린다.
+  const sendSeq = useRef(0);
+  useEffect(() => () => void sendSeq.current++, []);
+  const [sendResult, setSendResult] = useState<{ to: string; status: SendResult } | null>(null);
+  const address = normalizeEmail(email);
+  const emailChanged = address !== user.email;
+  const codeSent = emailChanged && sentTo === address;
+
+  // 발송 결과는 입력칸이 보낸 주소일 때만 알린다. 고치는 도중에 나온 결과는 보낸 주소로 되돌렸을 때 알리고,
+  // 다른 주소를 치다가 보낸 주소를 잠깐 지나갈 때는 알리지 않도록 입력이 멈추기를 기다린다.
+  useEffect(() => {
+    if (sendResult?.to !== address) return;
+    const timer = setTimeout(() => {
+      setSendResult(null);
+      notifySendResult(sendResult.status);
+    }, TYPING_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [sendResult, address, email]);
+
+  function dropSendResult() {
+    setSendResult(null);
+    return ++sendSeq.current;
+  }
 
   async function sendCode() {
     setBusy(true);
-    if (handleResult(await requestEmailChangeCode(email), "새 이메일로 인증번호를 보냈습니다.")) {
-      setSentTo(email.trim().toLowerCase());
-      setCode("");
-    }
+    const before = sendSeq.current;
+    const to = address;
+    const res = await requestEmailChangeCode(email);
     setBusy(false);
+    if (!handleResult(res, "새 이메일로 인증번호를 보내는 중입니다…")) return;
+    setSentTo(to);
+    setCode("");
+    const id = res.ok ? res.data : undefined;
+    if (sendSeq.current !== before) return; // 요청하는 사이 화면을 떠났다
+    // 새 요청이 받아들여졌을 때만 이전 확인을 버린다
+    const seq = dropSendResult();
+    const status = id ? await waitForSend(() => emailChangeCodeStatus(id), () => sendSeq.current !== seq) : "unknown";
+    if (status !== "stale") setSendResult({ to, status });
   }
 
   return (
     <form
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
         const ok = handleResult(await updateProfile({ name, email, code: emailChanged ? code : undefined }), "개인정보를 수정했습니다.");
         setBusy(false);
         if (ok) {
+          // 저장하면 인증 기록이 지워지므로, 아직 돌고 있는 발송 확인이 '기록 없음'으로 알리지 않게 버린다
+          dropSendResult();
           setSentTo(null);
           setCode("");
         }
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="이름">
           <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} />
         </Field>
@@ -47,7 +95,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
         </Field>
       </div>
       {emailChanged && (
-        <div className="flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 p-3">
+        <div className="flex animate-fade-down flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-slate-50 p-4">
           <Button type="button" variant="secondary" onClick={sendCode} disabled={busy}>
             {codeSent ? "인증번호 다시 받기" : "인증번호 받기"}
           </Button>
@@ -79,7 +127,7 @@ export function PasswordForm() {
   const [confirmPw, setConfirmPw] = useState("");
   return (
     <form
-      className="space-y-3"
+      className="space-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
         if (next !== confirmPw) return handleResult({ ok: false, error: "새 비밀번호가 서로 다릅니다." });
@@ -90,7 +138,7 @@ export function PasswordForm() {
         }
       }}
     >
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-3">
         <Field label="현재 비밀번호">
           <Input type="password" value={cur} onChange={(e) => setCur(e.target.value)} required autoComplete="current-password" />
         </Field>
@@ -124,7 +172,7 @@ export function WithdrawForm({ shared }: { shared: Shared[] }) {
   const [busy, setBusy] = useState(false);
 
   return (
-    <Card className="border-red-200 p-5">
+    <Card className="border-red-200 p-4 sm:p-5">
       <h2 className="text-sm font-semibold text-red-700">회원 탈퇴</h2>
       <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600">
         <li>개인 일정·할 일·메모와 혼자 쓰던 프로젝트는 즉시 삭제되며 복구할 수 없습니다.</li>
@@ -142,13 +190,13 @@ export function WithdrawForm({ shared }: { shared: Shared[] }) {
         }}
       >
         {shared.length > 0 && (
-          <div className="space-y-2 rounded-lg bg-red-50 p-3">
+          <div className="space-y-2 rounded-lg bg-red-50 p-4">
             <p className="text-sm font-medium">내가 소유한 공유 프로젝트 처리</p>
             {shared.map((p) => (
               <div key={p.id} className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="min-w-32 flex-1 font-medium">{p.name}</span>
+                <span className="min-w-32 flex-1 font-medium wrap-anywhere">{p.name}</span>
                 <Select
-                  className="w-auto"
+                  className="w-auto max-w-full"
                   value={decisions[p.id]}
                   onChange={(e) => setDecisions((d) => ({ ...d, [p.id]: e.target.value }))}
                   aria-label={`${p.name} 처리`}
@@ -167,8 +215,8 @@ export function WithdrawForm({ shared }: { shared: Shared[] }) {
         <Field label="비밀번호 확인">
           <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required className="max-w-xs" autoComplete="current-password" />
         </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="size-4 accent-red-600" />
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="[--check:var(--color-red-600)]" />
           위 내용을 확인했으며 탈퇴에 동의합니다.
         </label>
         <Button type="submit" variant="danger" disabled={!agree || busy}>

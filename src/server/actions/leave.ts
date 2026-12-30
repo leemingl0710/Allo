@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireUser } from "@/auth";
@@ -11,7 +10,8 @@ import { canCancelLeave, planLeaveUsage, type LeaveRequest } from "@/lib/leave";
 import type { LeaveLedger } from "@/lib/leave-preview";
 import { leaveRequestSchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
-import { getDayOffChecker, loadLeaveBalance, recountLeaveDays, syncLeaveGrants } from "../leave";
+import { assertLeaveEnabled, getDayOffChecker, loadLeaveBalance, recountLeaveDays, requireLeaveEnabled, syncLeaveGrants } from "../leave";
+import { revalidateLeave, type RefreshOption } from "../revalidate";
 
 type Client = Prisma.TransactionClient | typeof db;
 
@@ -38,6 +38,7 @@ async function plan(client: Client, userId: string, companyId: string | null, re
 export async function getLeaveLedger() {
   return run(async (): Promise<LeaveLedger> => {
     const user = await requireUser();
+    assertLeaveEnabled(user);
     const companyId = user.companyId;
     const today = appToday();
     const closedDays = companyId
@@ -62,12 +63,13 @@ export async function getLeaveLedger() {
 }
 
 /** 본인 연차 등록 (승인 없이 바로 차감) */
-export async function registerLeave(input: unknown) {
+export async function registerLeave(input: unknown, opts?: RefreshOption) {
   return run(async () => {
     const user = await requireUser();
     const companyId = user.companyId;
     const req = leaveRequestSchema.parse(input);
     const today = appToday();
+    assertLeaveEnabled(user);
     await syncLeaveGrants(user.id, { today });
     try {
       const row = await db.$transaction(
@@ -76,6 +78,7 @@ export async function registerLeave(input: unknown) {
           // 확인한 뒤 회사에 들어가거나 나갔으면 등록하지 않는다
           const me = await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true } });
           if (me.companyId !== companyId) throw new UserError("회사 소속이 바뀌었습니다. 새로고침한 뒤 다시 시도하세요.");
+          await requireLeaveEnabled(user.id, tx);
           const result = await plan(tx, user.id, companyId, req, today);
           if (!result.ok) throw new UserError(result.error);
           return tx.leaveUsage.create({
@@ -91,7 +94,7 @@ export async function registerLeave(input: unknown) {
         },
         { isolationLevel: "Serializable" },
       );
-      revalidatePath("/", "layout");
+      revalidateLeave(opts);
       return { id: row.id, days: row.days };
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034")
@@ -102,9 +105,10 @@ export async function registerLeave(input: unknown) {
 }
 
 /** 본인 연차 취소 (아직 지나지 않은 것만). 줄은 남기고 CANCELED로 바꿔 차감을 되돌린다 */
-export async function cancelLeave(id: string) {
+export async function cancelLeave(id: string, opts?: RefreshOption) {
   return run(async () => {
     const user = await requireUser();
+    assertLeaveEnabled(user);
     const usage = await db.leaveUsage.findUnique({ where: { id: z.string().parse(id) } });
     if (!usage) throw new UserError("연차를 찾을 수 없습니다.");
     if (usage.userId !== user.id) throw new ForbiddenError("본인 연차만 취소할 수 있습니다.");
@@ -126,6 +130,6 @@ export async function cancelLeave(id: string) {
       },
       { isolationLevel: "Serializable" },
     );
-    revalidatePath("/", "layout");
+    revalidateLeave(opts);
   });
 }

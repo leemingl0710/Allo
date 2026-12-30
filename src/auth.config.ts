@@ -18,7 +18,11 @@ export const authConfig = {
       return !!auth?.user;
     },
     jwt({ token, user }) {
-      if (user?.id) token.uid = user.id;
+      if (user?.id) {
+        token.uid = user.id;
+        // 로그인마다 다른 세션 id. 로그아웃한 세션을 알아보는 데 쓴다 (src/lib/signed-out.ts)
+        token.sid = crypto.randomUUID();
+      }
       return token;
     },
     session({ session, token }) {

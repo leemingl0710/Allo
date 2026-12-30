@@ -1,0 +1,169 @@
+import { createHash, randomUUID } from "node:crypto";
+import { isIP } from "node:net";
+import type { Prisma } from "@prisma/client";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+
+type Window = { ms: number; max: number };
+
+/** 인증 메일 요청 제한. 값은 여기서만 바꾼다 (기록은 DAY까지만 남으므로 창은 하루를 넘기지 않는다) */
+export const MAIL_LIMITS = {
+  /** 요청자 IP 하나. 회사 초대 링크로 한 사무실(같은 IP)에서 여럿이 함께 가입할 수 있어 사용자 제한보다 넉넉히 둔다 */
+  ip: [{ ms: 10 * MIN, max: 10 }, { ms: DAY, max: 40 }],
+  /** 로그인한 사용자 하나 (이메일 변경) */
+  user: [{ ms: 10 * MIN, max: 5 }, { ms: DAY, max: 20 }],
+  /** 서비스 전체 발송량: Gmail 하루 발송 한도(개인 계정 500통)를 넘기지 않게 한다 */
+  total: [{ ms: HOUR, max: 60 }, { ms: DAY, max: 400 }],
+} satisfies Record<string, Window[]>;
+
+/**
+ * 발송 실패 제한. 확실히 실패한 요청은 위의 횟수에서 빼 주는 대신 여기에 따로 센다: 실패하는 주소로 요청을 쏟아붓지 못하게.
+ * 메일 장애가 풀린 뒤 오래 막히지 않도록 요청 제한보다 넉넉히 두고, 하루 단위로는 세지 않는다.
+ * 서비스 전체 상한은 두지 않는다: 장애 동안 쌓인 실패로 모든 사람이 다시 막힌다.
+ */
+export const MAIL_FAILURE_LIMITS = {
+  ip: [{ ms: 10 * MIN, max: 20 }, { ms: HOUR, max: 60 }],
+  user: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 30 }],
+  /** 받는 주소 하나. 요청자를 가리지 않고 세므로, 남이 채워도 주소 주인이 오래 막히지 않게 짧은 창만 둔다 */
+  email: [{ ms: 10 * MIN, max: 10 }],
+} satisfies Record<string, Window[]>;
+
+export const TOTAL_LIMIT_MESSAGE = "요청이 많아 잠시 후 다시 시도해 주세요.";
+
+export type RateRule = { key: string; windows: Window[]; message: (waitMs: number) => string };
+
+/**
+ * 요청자 IP. x-forwarded-for의 첫 값 → x-real-ip → x-vercel-forwarded-for 순으로 처음 나온 올바른 주소를 쓴다.
+ * Vercel은 이 헤더들을 직접 덮어쓰므로 요청자가 꾸밀 수 없다. 다른 곳에 배포하면 앞단 프록시가 덮어쓰게 해야 한다.
+ */
+export function clientIp(headers: { get(name: string): string | null }): string | null {
+  for (const name of ["x-forwarded-for", "x-real-ip", "x-vercel-forwarded-for"]) {
+    const first = headers.get(name)?.split(",")[0].trim();
+    if (!first) continue;
+    const ip = first.replace(/^::ffff:(?=\d+\.)/i, ""); // IPv4가 IPv6 표기로 온 경우
+    if (isIP(ip)) return ip;
+  }
+  return null;
+}
+
+/** IPv6는 한 사람이 /64 대역을 통째로 받아 주소를 마음대로 바꿀 수 있으므로 앞 64비트로 묶는다 */
+export function ipBucket(ip: string) {
+  if (isIP(ip) !== 6) return ip;
+  const [head, tail] = ip.split("%")[0].split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const tailSize = t.length + (tail?.includes(".") ? 1 : 0); // 끝에 IPv4 표기가 오면 두 칸을 차지한다
+  const groups = tail === undefined ? h : [...h, ...Array<string>(Math.max(0, 8 - h.length - tailSize)).fill("0"), ...t];
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":")}::/64`;
+}
+
+const isLoopback = (ip: string) => ip === "::1" || ip.startsWith("127.");
+
+/** IP와 사용자 id, 이메일 주소를 그대로 남기지 않는다 */
+const hashed = (kind: string, value: string) =>
+  `${kind}:${createHash("sha256").update(`${kind}:${value}:${process.env.AUTH_SECRET ?? ""}`).digest("hex").slice(0, 32)}`;
+
+type Requester = { ip: string | null; userId?: string; realMail: boolean };
+
+// IP를 알 수 없는 요청은 한 묶음으로 센다: 헤더를 비워 제한을 피하지 못하게
+const ipKeyValue = (ip: string | null) => (ip ? ipBucket(ip) : "unknown");
+const countsIp = ({ ip, realMail }: Requester) => realMail || !ip || !isLoopback(ip);
+
+/**
+ * 인증 메일 요청 하나에 적용할 제한.
+ * realMail이 false(개발용 메일함)면 메일이 실제로 나가지 않으므로 전체 상한은 세지 않고,
+ * 내 컴퓨터에서 온 요청은 IP 제한도 세지 않는다 (E2E가 localhost에서 가입을 되풀이한다).
+ */
+export function mailRules(by: Requester): RateRule[] {
+  const { ip, userId, realMail } = by;
+  const rules: RateRule[] = [];
+  if (countsIp(by)) rules.push({ key: hashed("ip", ipKeyValue(ip)), windows: MAIL_LIMITS.ip, message: waitMessage });
+  if (userId) rules.push({ key: hashed("user", userId), windows: MAIL_LIMITS.user, message: waitMessage });
+  if (realMail) rules.push({ key: "mail:total", windows: MAIL_LIMITS.total, message: () => TOTAL_LIMIT_MESSAGE });
+  return rules;
+}
+
+/** 인증 메일 요청 하나에 적용할 발송 실패 제한. IP를 세지 않는 경우는 mailRules와 같다 */
+export function mailFailureRules(by: Requester & { email: string }): RateRule[] {
+  const { ip, userId, email } = by;
+  const rules: RateRule[] = [];
+  if (countsIp(by)) rules.push({ key: hashed("fail-ip", ipKeyValue(ip)), windows: MAIL_FAILURE_LIMITS.ip, message: waitMessage });
+  if (userId) rules.push({ key: hashed("fail-user", userId), windows: MAIL_FAILURE_LIMITS.user, message: waitMessage });
+  rules.push({ key: hashed("fail-email", email.toLowerCase()), windows: MAIL_FAILURE_LIMITS.email, message: waitMessage });
+  return rules;
+}
+
+export function waitMessage(waitMs: number) {
+  const min = Math.max(1, Math.ceil(waitMs / MIN));
+  return `요청이 너무 많습니다. ${min < 60 ? `${min}분` : `${Math.ceil(min / 60)}시간`} 후에 다시 시도해 주세요.`;
+}
+
+/** 지금 요청하려면 더 기다려야 하는 시간(ms). 0이면 바로 가능. hits는 최근 것부터 */
+export function waitFor(hits: Date[], windows: Window[], now: Date) {
+  // 창마다 max번째로 최근인 기록이 창 밖으로 나가야 한 자리가 난다
+  return Math.max(0, ...windows.map((w) => (hits.length < w.max ? 0 : hits[w.max - 1].getTime() + w.ms - now.getTime())));
+}
+
+type HitClient = Pick<Prisma.TransactionClient, "rateLimitHit">;
+
+/** 제한 하나를 확인해, 걸리면 안내 문구를 돌려준다 */
+async function limitedBy(client: HitClient, { key, windows, message }: RateRule, now: Date) {
+  const hits = await client.rateLimitHit.findMany({
+    where: { key, createdAt: { gt: new Date(now.getTime() - Math.max(...windows.map((w) => w.ms))) } },
+    orderBy: { createdAt: "desc" },
+    take: Math.max(...windows.map((w) => w.max)),
+    select: { createdAt: true },
+  });
+  const wait = waitFor(hits.map((h) => h.createdAt), windows, now);
+  return wait > 0 ? message(wait) : null;
+}
+
+/**
+ * 제한을 모두 확인하고, 통과하면 이번 요청을 기록해 그 기록의 id를 돌려준다 (발송이 실패하면 refundRateLimit으로 지운다).
+ * 걸리면 기록하지 않고 안내 문구를 돌려준다 (거절된 요청까지 세면 계속 누르는 동안 영영 풀리지 않는다).
+ * key별 잠금을 트랜잭션이 끝날 때까지 쥐므로 여러 인스턴스의 동시 요청도 정확히 센다.
+ * 잠금은 항상 rules 순서(IP → 사용자 → 전체)로 잡아 서로 물리지 않고, IP에서 걸린 요청은 전체 잠금까지 가지 않는다.
+ */
+export async function takeRateLimit(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "rateLimitHit">,
+  rules: RateRule[],
+  now?: Date,
+): Promise<{ limited: string } | { limited: null; hitIds: string[] }> {
+  for (const rule of rules) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rate:${rule.key}`}))`;
+    const limited = await limitedBy(tx, rule, now ?? new Date()); // 잠금을 기다린 뒤의 시각
+    if (limited) return { limited };
+  }
+  const createdAt = now ?? new Date();
+  const data = rules.map(({ key }) => ({ id: randomUUID(), key, createdAt }));
+  await tx.rateLimitHit.createMany({ data });
+  return { limited: null, hitIds: data.map((h) => h.id) };
+}
+
+/**
+ * 실패 제한에 걸렸는지 확인만 한다. 실패는 발송이 끝난 뒤에 refundRateLimit이 기록한다.
+ * 잠그지 않으므로 아직 보내는 중인 요청만큼은 상한을 조금 넘을 수 있다 (그 수는 takeRateLimit의 요청 제한이 막는다).
+ */
+export async function checkFailureLimit(client: HitClient, rules: RateRule[], now = new Date()) {
+  for (const rule of rules) {
+    const limited = await limitedBy(client, rule, now);
+    if (limited) return limited;
+  }
+  return null;
+}
+
+/**
+ * 발송이 확실히 실패한 요청의 기록(hitIds)을 지우고, 대신 실패로 센다.
+ * 한 번에 커밋해야 한쪽만 남지 않으므로 트랜잭션에서 부른다. 자기 기록만 지우고 새로 더하므로 잠금은 필요 없다.
+ */
+export async function refundRateLimit(tx: HitClient, hitIds: string[], failureRules: RateRule[], createdAt = new Date()) {
+  await tx.rateLimitHit.deleteMany({ where: { id: { in: hitIds } } });
+  await tx.rateLimitHit.createMany({ data: failureRules.map(({ key }) => ({ key, createdAt })) });
+}
+
+/** 어느 창에도 들어가지 않는 하루 지난 기록을 지운다 */
+export async function pruneRateLimit(client: Pick<Prisma.TransactionClient, "rateLimitHit">, now = new Date()) {
+  await client.rateLimitHit.deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - DAY) } } });
+}

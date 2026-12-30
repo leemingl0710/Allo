@@ -41,7 +41,7 @@ export function EventList({
   return (
     <>
       {(title || addLabel) && (
-        <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="mb-2 flex min-h-8 items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold">{title}</h2>
           {addLabel && (
             <Button size="sm" onClick={() => setDialog({ mode: "create" })}>
@@ -53,7 +53,7 @@ export function EventList({
       {items.length === 0 ? (
         <Empty>{empty}</Empty>
       ) : (
-        <ul className="divide-y divide-slate-100">
+        <ul className="stagger -mx-2 [&>li+li]:relative [&>li+li]:before:absolute [&>li+li]:before:inset-x-2 [&>li+li]:before:top-0 [&>li+li]:before:h-px [&>li+li]:before:bg-slate-100">
           {items.map((it) => {
             const s = it.occurrenceStart ?? it.event.start;
             const e = displayEnd({ end: it.occurrenceEnd ?? it.event.end, allDay: it.event.allDay });
@@ -61,12 +61,12 @@ export function EventList({
             return (
               <li key={it.key}>
                 <button
-                  className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-slate-50"
+                  className="flex w-full items-center gap-3 rounded-md px-2 py-3 text-left transition-colors hover:bg-slate-50 focus-visible:-outline-offset-2"
                   onClick={() =>
                     setDialog({ mode: "edit", event: it.event, occurrenceStart: it.event.rrule ? it.occurrenceStart : undefined, readOnly: !it.canEdit })
                   }
                 >
-                  <span className="w-[5.5rem] shrink-0 text-xs leading-snug text-slate-500 sm:w-24">
+                  <span className="w-[5.5rem] shrink-0 text-xs text-slate-500 tabular-nums sm:w-36">
                     {mode === "time" &&
                       (multiDay ? (
                         <>
@@ -82,18 +82,18 @@ export function EventList({
                       <>
                         {formatDate(e)}
                         <br />
-                        <span className="font-semibold text-amber-600">{dday(e)}</span>
+                        <span className="font-medium text-amber-700">{dday(e)}</span>
                       </>
                     )}
                     {mode === "routine" && (it.event.allDay ? "종일" : formatTime(it.event.start))}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{it.event.title}</span>
-                    <span className="flex items-center gap-1.5 text-xs text-slate-400">
+                    <span className="mt-0.5 flex items-center gap-x-1.5 text-xs text-slate-500 max-sm:flex-wrap">
                       {it.project ? (
-                        <>
-                          <ColorDot color={it.project.color} className="size-2" /> {it.project.name}
-                        </>
+                        <span className="flex max-w-full items-center gap-1.5">
+                          <ColorDot color={it.project.color} className="size-2" /> <span className="max-sm:truncate">{it.project.name}</span>
+                        </span>
                       ) : (
                         "개인"
                       )}

@@ -25,6 +25,8 @@ model User {
   isCompanyAdmin  Boolean   @default(false)
   /// 입사일 (연차 계산 기준). 회사 소속이면 관리자가, 개인 계정이면 본인이 입력한다. 회사를 나가면 지운다
   hireDate        DateTime? @db.Date
+  /// 연차 기능 사용 여부 (개인 계정일 때만 쓴다. 회사 소속이면 Company.leaveEnabled를 따른다)
+  leaveEnabled    Boolean   @default(true)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -50,12 +52,14 @@ model User {
 
 /// 회사(조직). 회사로 가입하면 만들어지고 가입한 사람이 관리자가 된다. 구성원은 초대 링크로 합류
 model Company {
-  id         String   @id @default(cuid())
-  name       String
+  id           String   @id @default(cuid())
+  name         String
   /// 초대 링크 코드 (/join/<코드>). null이면 초대가 꺼져 있다
-  inviteCode String?  @unique
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  inviteCode   String?  @unique
+  /// 연차 기능 사용 여부 (모든 구성원에게 적용, 관리자가 정한다). 꺼도 연차 기록은 지우지 않는다
+  leaveEnabled Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   members     User[]
   leavePolicy LeavePolicy?
@@ -123,6 +127,7 @@ model ProjectInvite {
   invitee User    @relation("Invitee", fields: [inviteeId], references: [id], onDelete: Cascade)
 
   @@index([inviteeId, status])
+  @@index([projectId])
 }
 
 /// 시작 전 / 진행 중 / QA / 완료
@@ -161,6 +166,7 @@ model Event {
   @@index([projectId])
   @@index([ownerId])
   @@index([start])
+  @@index([assigneeId])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "event_title_trgm")
 }
 
@@ -193,6 +199,8 @@ model Todo {
   @@index([projectId])
   @@index([createdById])
   @@index([dueDate])
+  @@index([eventId])
+  @@index([assigneeId])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "todo_title_trgm")
 }
 
@@ -222,6 +230,7 @@ model Memo {
 
   @@index([ownerId])
   @@index([projectId])
+  @@index([eventId])
   @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "memo_title_trgm")
   @@index([content(ops: raw("gin_trgm_ops"))], type: Gin, map: "memo_content_trgm")
 }
@@ -237,21 +246,37 @@ model Notification {
   dedupKey  String?   @unique
   readAt    DateTime?
   createdAt DateTime  @default(now())
+  /// 푸시를 맡은 시각. null이면 아직 보내지 않아 다음 알림 실행이 이어 보낸다 (src/lib/push.ts)
+  /// 기본값이 now()라, 이 칸을 모르는 코드가 만든 알림은 이미 보낸 것으로 친다
+  pushedAt  DateTime? @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt])
+  @@index([pushedAt, createdAt])
 }
 
 model PushSubscription {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   userId    String
-  endpoint  String   @unique
+  endpoint  String    @unique
   p256dh    String
   auth      String
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
+  /// 마지막 전송이 시간 초과로 끝난 시각. 있으면 다른 구독을 먼저 보내고, 다시 성공하면 비운다
+  stalledAt DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// 알림 작업별 마지막 처리 시각. 할 일 알림이 매분 전체를 다시 읽지 않게 한다 (src/lib/reminders.ts)
+model ReminderRun {
+  /// 작업 이름 ("todo")
+  job    String   @id
+  /// 이 시각까지의 할 일은 처리를 마쳤다
+  doneAt DateTime
 }
 
 enum VerificationPurpose {
@@ -261,17 +286,33 @@ enum VerificationPurpose {
 
 /// 이메일 인증번호 (가입 전 / 이메일 변경 시)
 model EmailVerification {
-  id        String              @id @default(cuid())
-  email     String
-  purpose   VerificationPurpose
+  id           String              @id @default(cuid())
+  email        String
+  purpose      VerificationPurpose
   /// 이메일 변경일 때 요청한 사용자
-  userId    String?
-  codeHash  String
-  attempts  Int                 @default(0)
-  expiresAt DateTime
-  createdAt DateTime            @default(now())
+  userId       String?
+  codeHash     String
+  attempts     Int                 @default(0)
+  expiresAt    DateTime
+  createdAt    DateTime            @default(now())
+  /// 응답 뒤 메일 발송이 끝난 시각 (둘 다 없으면 보내는 중)
+  sentAt       DateTime?
+  /// 응답 뒤 메일 발송이 실패한 시각. 있으면 다시 요청하라고 알리고, 재요청 대기를 짧게 한다
+  /// sentAt과 둘 다 있으면 메일이 갔는지 알 수 없는 상태 (본문을 보낸 뒤 응답을 받지 못함)
+  sendFailedAt DateTime?
 
   @@index([email, purpose])
+}
+
+/// 요청 제한 기록: 인증 메일을 요청할 때마다 key별로 한 줄. 하루 지난 기록은 요청 때 지운다 (src/lib/rate-limit.ts)
+model RateLimitHit {
+  id        String   @id @default(cuid())
+  /// "ip:해시" / "user:해시" / "mail:total"
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+  @@index([createdAt])
 }
 
 /// 회사 공유일 종류: 휴무(창립기념일 등) / 행사(워크숍 등)

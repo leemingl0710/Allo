@@ -1,11 +1,11 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { requireItemAccess, requireProject } from "@/lib/authz";
 import { todoSchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
+import { revalidateTodos } from "../revalidate";
 
 async function loadEditable(userId: string, id: string) {
   const t = await db.todo.findUnique({ where: { id } });
@@ -37,7 +37,7 @@ export async function createTodo(input: unknown) {
     await validateLinks(user.id, data);
     const max = await db.todo.aggregate({ _max: { order: true }, where: { projectId: data.projectId } });
     await db.todo.create({ data: { ...data, createdById: user.id, order: (max._max.order ?? 0) + 1 } });
-    revalidatePath("/", "layout");
+    revalidateTodos([data.projectId]);
   });
 }
 
@@ -50,24 +50,24 @@ export async function updateTodo(id: string, input: unknown) {
       throw new UserError("다른 사람의 할 일을 개인 할 일로 옮길 수 없습니다.");
     await validateLinks(user.id, data);
     await db.todo.update({ where: { id }, data });
-    revalidatePath("/", "layout");
+    revalidateTodos([t.projectId, data.projectId]);
   });
 }
 
 export async function toggleTodo(id: string, done: boolean) {
   return run(async () => {
     const user = await requireUser();
-    await loadEditable(user.id, id);
+    const t = await loadEditable(user.id, id);
     await db.todo.update({ where: { id }, data: { done, doneAt: done ? new Date() : null } });
-    revalidatePath("/", "layout");
+    revalidateTodos([t.projectId]);
   });
 }
 
 export async function deleteTodo(id: string) {
   return run(async () => {
     const user = await requireUser();
-    await loadEditable(user.id, id);
+    const t = await loadEditable(user.id, id);
     await db.todo.delete({ where: { id } });
-    revalidatePath("/", "layout");
+    revalidateTodos([t.projectId]);
   });
 }
