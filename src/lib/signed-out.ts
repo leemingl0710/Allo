@@ -32,7 +32,9 @@ export const isSecureCookie = (name: string) => name.startsWith(SECURE_PREFIX);
 /** 요청의 세션 id. 로그인할 때 정해져 연장해도 바뀌지 않는다. 세션이 없거나 풀 수 없으면 null */
 export async function sessionId(headers: Headers) {
   const secureCookie = (headers.get("cookie") ?? "").includes(`${SECURE_PREFIX}authjs.session-token`);
-  const token = await getToken({ req: { headers }, secret: process.env.AUTH_SECRET, secureCookie });
+  // Auth.js처럼 예전 이름(NEXTAUTH_SECRET)도 받는다. 없으면 getToken이 오류를 내 로그아웃이 막힌다
+  const secret = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET;
+  const token = await getToken({ req: { headers }, secret, secureCookie });
   if (!token) return null;
   // sid를 넣기 전에 로그인한 세션은 사용자 id로 구분한다 (새로 로그인하면 sid가 생겨 섞이지 않는다)
   return typeof token.sid === "string" ? token.sid : `legacy:${token.uid}`;

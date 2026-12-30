@@ -26,6 +26,12 @@ describe("sessionId", () => {
     expect(await sessionId(await cookie({ uid: "u" }))).toBe("legacy:u");
   });
 
+  it("AUTH_SECRET 대신 예전 이름 NEXTAUTH_SECRET만 있어도 읽는다", async () => {
+    vi.stubEnv("AUTH_SECRET", undefined);
+    vi.stubEnv("NEXTAUTH_SECRET", SECRET);
+    expect(await sessionId(await cookie({ uid: "u", sid: "s3" }))).toBe("s3");
+  });
+
   it("세션이 없거나 풀 수 없으면 null", async () => {
     expect(await sessionId(new Headers())).toBeNull();
     expect(await sessionId(new Headers({ cookie: `${NAME}=broken` }))).toBeNull();
