@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import {
   checkFailureLimit,
@@ -24,17 +25,27 @@ const HOUR = 60 * MIN;
 const T0 = new Date("2026-12-29T00:00:00Z").getTime();
 const at = (ms: number) => new Date(T0 + ms);
 
-type Tx = Parameters<typeof takeHits>[0];
+type Tx = Pick<Prisma.TransactionClient, "$queryRaw" | "rateLimitHit">;
 type Hit = { id?: string; key: string; createdAt: Date };
 
 /** 걸렸을 때의 안내 문구만 (통과하면 null) */
 const takeRateLimit = async (tx: Tx, rules: RateRule[], now: Date) => (await takeHits(tx, rules, now)).limited;
 
-/** 기록을 메모리에 두는 가짜 트랜잭션 */
+/** 기록을 메모리에 두는 가짜 트랜잭션. $queryRaw는 DB 함수 take_rate_limit을 흉내 낸다 (진짜 함수는 rate-limit.db.test.ts에서 확인) */
 function fakeTx() {
   const rows: Hit[] = [];
   const tx = {
-    $executeRaw: async () => 0,
+    $queryRaw: async (_sql: TemplateStringsArray, rulesJson: string, now: string) => {
+      const t = new Date(now);
+      const rules: (Pick<RateRule, "key" | "windows"> & { id: string })[] = JSON.parse(rulesJson);
+      for (const [rule_index, { key, windows }] of rules.entries()) {
+        const hits = rows.filter((r) => r.key === key).map((r) => r.createdAt);
+        const wait_ms = waitFor(hits.sort((a, b) => b.getTime() - a.getTime()), windows, t);
+        if (wait_ms > 0) return [{ rule_index, wait_ms }];
+      }
+      rows.push(...rules.map(({ id, key }) => ({ id, key, createdAt: t })));
+      return [];
+    },
     rateLimitHit: {
       findMany: async ({ where, take }: { where: { key: string; createdAt: { gt: Date } }; take: number }) =>
         rows

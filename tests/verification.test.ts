@@ -28,7 +28,20 @@ vi.mock("@/lib/db", () => {
       if (where.id) state.hits = state.hits.filter((h) => !where.id!.in.includes(h.id!));
     },
   };
-  const tx = { emailVerification, rateLimitHit, $executeRaw: async () => 0 };
+  // DB 함수 take_rate_limit을 흉내 낸다 (진짜 함수는 rate-limit.db.test.ts에서 확인)
+  const $queryRaw = async (_sql: TemplateStringsArray, rulesJson: string) => {
+    const { waitFor } = await import("@/lib/rate-limit");
+    const createdAt = new Date();
+    const rules: { id: string; key: string; windows: Parameters<typeof waitFor>[1] }[] = JSON.parse(rulesJson);
+    for (const [rule_index, { key, windows }] of rules.entries()) {
+      const hits = state.hits.filter((h) => h.key === key).map((h) => h.createdAt).reverse();
+      const wait_ms = waitFor(hits, windows, createdAt);
+      if (wait_ms > 0) return [{ rule_index, wait_ms }];
+    }
+    state.hits.push(...rules.map(({ id, key }) => ({ id, key, createdAt })));
+    return [];
+  };
+  const tx = { emailVerification, rateLimitHit, $queryRaw, $executeRaw: async () => 0 };
   return { db: { ...tx, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
 });
 vi.mock("@/lib/email", () => ({

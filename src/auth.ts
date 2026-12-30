@@ -44,7 +44,7 @@ const nextAuth = NextAuth({
         // 계정이 있든 없든 같은 일을 한다
         const ok = await bcrypt.compare(parsed.data.password, user?.passwordHash ?? DUMMY_HASH);
         if (!user || !ok) return null;
-        await attempt.refund();
+        attempt.refund();
         await rememberDevice(user);
         return { id: user.id, email: user.email, name: user.name, sessionVersion: user.sessionVersion };
       },

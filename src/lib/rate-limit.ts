@@ -174,23 +174,21 @@ async function limitedBy(client: HitClient, { key, windows, message }: RateRule,
 /**
  * 제한을 모두 확인하고, 통과하면 이번 요청을 기록해 그 기록의 id를 돌려준다 (발송이 실패하면 refundRateLimit으로 지운다).
  * 걸리면 기록하지 않고 안내 문구를 돌려준다 (거절된 요청까지 세면 계속 누르는 동안 영영 풀리지 않는다).
- * key별 잠금을 트랜잭션이 끝날 때까지 쥐므로 여러 인스턴스의 동시 요청도 정확히 센다.
+ * 확인과 기록을 DB 함수(take_rate_limit) 호출 한 번으로 끝내 DB 왕복이 한 번이고, 트랜잭션 밖에서 불러도 된다.
+ * 함수가 key별 잠금을 트랜잭션이 끝날 때까지(밖에서 부르면 호출이 끝날 때까지) 쥐므로 여러 인스턴스의 동시 요청도 정확히 센다.
  * 잠금은 항상 rules 순서(IP → 사용자 → 전체)로 잡아 서로 물리지 않고, IP에서 걸린 요청은 전체 잠금까지 가지 않는다.
  */
 export async function takeRateLimit(
-  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "rateLimitHit">,
+  client: Pick<Prisma.TransactionClient, "$queryRaw">,
   rules: RateRule[],
   now?: Date,
 ): Promise<{ limited: string } | { limited: null; hitIds: string[] }> {
-  for (const rule of rules) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rate:${rule.key}`}))`;
-    const limited = await limitedBy(tx, rule, now ?? new Date()); // 잠금을 기다린 뒤의 시각
-    if (limited) return { limited };
-  }
-  const createdAt = now ?? new Date();
-  const data = rules.map(({ key }) => ({ id: randomUUID(), key, createdAt }));
-  await tx.rateLimitHit.createMany({ data });
-  return { limited: null, hitIds: data.map((h) => h.id) };
+  const hits = rules.map(({ key, windows }) => ({ id: randomUUID(), key, windows }));
+  // now를 넘기지 않으면 함수가 잠금을 기다린 뒤의 시각을 쓴다
+  const [blocked] = await client.$queryRaw<{ rule_index: number; wait_ms: number }[]>`
+    SELECT rule_index, wait_ms FROM take_rate_limit(${JSON.stringify(hits)}::text::jsonb, ${now?.toISOString() ?? null}::text::timestamp)`;
+  if (blocked) return { limited: rules[blocked.rule_index].message(blocked.wait_ms) };
+  return { limited: null, hitIds: hits.map((h) => h.id) };
 }
 
 /**
