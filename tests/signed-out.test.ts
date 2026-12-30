@@ -26,10 +26,15 @@ describe("sessionId", () => {
     expect(await sessionId(await cookie({ uid: "u" }))).toBe("legacy:u");
   });
 
-  it("AUTH_SECRET 대신 예전 이름 NEXTAUTH_SECRET만 있어도 읽는다", async () => {
+  it.each(["NEXTAUTH_SECRET", "AUTH_SECRET_1", "AUTH_SECRET_3"])("AUTH_SECRET 대신 %s만 있어도 읽는다", async (name) => {
     vi.stubEnv("AUTH_SECRET", undefined);
-    vi.stubEnv("NEXTAUTH_SECRET", SECRET);
+    vi.stubEnv(name, SECRET);
     expect(await sessionId(await cookie({ uid: "u", sid: "s3" }))).toBe("s3");
+  });
+
+  it("비밀값이 없어도 오류를 내지 않는다", async () => {
+    vi.stubEnv("AUTH_SECRET", undefined);
+    expect(await sessionId(await cookie({ uid: "u", sid: "s4" }))).toBeNull();
   });
 
   it("세션이 없거나 풀 수 없으면 null", async () => {

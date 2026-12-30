@@ -29,11 +29,18 @@ export function isSessionCookie(name: string) {
 
 export const isSecureCookie = (name: string) => name.startsWith(SECURE_PREFIX);
 
+/** Auth.js가 쓰는 비밀값. 예전 이름(NEXTAUTH_SECRET)과, 둘 다 없을 때 쓰는 교체용 이름(AUTH_SECRET_1~3)도 받는다 */
+function authSecrets() {
+  const main = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET;
+  if (main) return [main];
+  return [process.env.AUTH_SECRET_3, process.env.AUTH_SECRET_2, process.env.AUTH_SECRET_1].filter((s) => s !== undefined && s !== "") as string[];
+}
+
 /** 요청의 세션 id. 로그인할 때 정해져 연장해도 바뀌지 않는다. 세션이 없거나 풀 수 없으면 null */
 export async function sessionId(headers: Headers) {
   const secureCookie = (headers.get("cookie") ?? "").includes(`${SECURE_PREFIX}authjs.session-token`);
-  // Auth.js처럼 예전 이름(NEXTAUTH_SECRET)도 받는다. 없으면 getToken이 오류를 내 로그아웃이 막힌다
-  const secret = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET;
+  const secret = authSecrets();
+  if (secret.length === 0) return null; // getToken이 오류를 내 로그아웃까지 막히지 않게 한다
   const token = await getToken({ req: { headers }, secret, secureCookie });
   if (!token) return null;
   // sid를 넣기 전에 로그인한 세션은 사용자 id로 구분한다 (새로 로그인하면 sid가 생겨 섞이지 않는다)
