@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { requireProject } from "@/lib/authz";
+import { addDays, startOfAppDay } from "@/lib/dates";
 import { canManageMember, ROLE_LABEL, type Role } from "@/lib/permissions";
 import { notify } from "@/lib/push";
 import { inviteSchema, ROLES } from "@/lib/validators";
@@ -106,10 +107,16 @@ export async function removeMember(projectId: string, userId: string) {
 
 /** 멤버십 삭제 + 그 사람에게 걸린 담당자 지정 해제 */
 async function removeMembership(projectId: string, userId: string) {
+  const today = startOfAppDay();
   await db.$transaction([
     db.projectMember.delete({ where: { projectId_userId: { projectId, userId } } }),
     db.event.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } }),
     db.todo.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } }),
+    // 만든 사람이 나가면 마감 알림 받을 사람이 바뀐다. 알림 작업은 고친 할 일만 다시 보므로 고친 것으로 표시한다
+    db.todo.updateMany({
+      where: { projectId, createdById: userId, done: false, dueDate: { gte: today, lt: addDays(today, 2) } },
+      data: { updatedAt: new Date() },
+    }),
   ]);
 }
 
