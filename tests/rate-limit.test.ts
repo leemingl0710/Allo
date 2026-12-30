@@ -94,12 +94,20 @@ describe("사용자별 제한", () => {
 describe("로그인 · 현재 비밀번호 제한", () => {
   const login = (ip: string, account: string, realMail = true) => loginRules({ ip, account, realMail });
 
-  it("계정은 IP가 달라도 10분에 10번까지, 다른 계정은 영향이 없다", async () => {
+  it("한 IP에서 한 계정에 10분에 10번까지, 다른 계정과 다른 IP는 영향이 없다", async () => {
     const { tx } = fakeTx();
-    for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, login(ipOf(i), "u1"), at(0))).toBeNull();
-    expect(await takeRateLimit(tx, login(ipOf(50), "u1"), at(MIN))).toBe("로그인 시도가 너무 많습니다. 9분 후에 다시 시도해 주세요.");
-    expect(await takeRateLimit(tx, login(ipOf(50), "u2"), at(MIN))).toBeNull();
-    expect(await takeRateLimit(tx, login(ipOf(50), "u1"), at(10 * MIN))).toBeNull();
+    for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, login(ipOf(1), "u1"), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(1), "u1"), at(MIN))).toBe("로그인 시도가 너무 많습니다. 9분 후에 다시 시도해 주세요.");
+    expect(await takeRateLimit(tx, login(ipOf(1), "u2"), at(MIN))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(2), "u1"), at(MIN))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(1), "u1"), at(10 * MIN))).toBeNull();
+  });
+
+  it("계정 전체로는 IP가 달라도 한 시간에 50번까지 받는다", async () => {
+    const { tx } = fakeTx();
+    for (let i = 0; i < 50; i++) expect(await takeRateLimit(tx, login(ipOf(i), "u1"), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(60), "u1"), at(0))).toMatch(/^로그인 시도가 너무 많습니다/);
+    expect(await takeRateLimit(tx, login(ipOf(60), "u1"), at(HOUR))).toBeNull();
   });
 
   it("IP는 계정이 달라도 10분에 30번까지 받는다", async () => {
@@ -109,8 +117,8 @@ describe("로그인 · 현재 비밀번호 제한", () => {
   });
 
   it("개발용 메일함의 localhost 요청은 IP로 세지 않고 계정으로만 센다", () => {
-    expect(login("127.0.0.1", "u1", false).map((r) => r.key.split(":")[0])).toEqual(["login-account"]);
-    expect(login("127.0.0.1", "u1").map((r) => r.key.split(":")[0])).toEqual(["login-ip", "login-account"]);
+    expect(login("127.0.0.1", "u1", false).map((r) => r.key.split(":")[0])).toEqual(["login-account-ip", "login-account"]);
+    expect(login("127.0.0.1", "u1").map((r) => r.key.split(":")[0])).toEqual(["login-ip", "login-account-ip", "login-account"]);
   });
 
   it("아이디 중복 확인은 IP별로 10분에 30번까지 받고, 개발용 메일함의 localhost는 세지 않는다", async () => {

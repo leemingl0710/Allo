@@ -33,12 +33,13 @@ export const MAIL_FAILURE_LIMITS = {
 
 /**
  * 비밀번호 확인 · 아이디 중복 확인 제한. 비밀번호는 틀린 횟수만 센다 (맞으면 기록을 지운다).
- * 계정 제한은 남이 채워도 주인이 오래 막히지 않게 한 시간 안에 풀리는 창만 두고,
- * IP 제한은 한 사무실이 IP 하나를 함께 쓸 수 있어 넉넉히 둔다.
+ * 로그인은 한 곳(IP)에서 한 계정에 시도하는 횟수를 가장 좁게 잡고, 계정 전체는 다른 곳에서 쌓인 실패로
+ * 주인이 막히지 않게 더 넉넉히, 한 시간 안에 풀리는 창으로 둔다. IP 전체도 한 사무실이 함께 쓸 수 있어 넉넉히 둔다.
  */
 export const ATTEMPT_LIMITS = {
   loginIp: [{ ms: 10 * MIN, max: 30 }, { ms: DAY, max: 200 }],
-  loginAccount: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
+  loginAccountIp: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
+  loginAccount: [{ ms: HOUR, max: 50 }],
   /** 로그인한 사용자의 현재 비밀번호 확인 (비밀번호 변경 · 탈퇴 등을 합쳐서) */
   currentPassword: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
   /** 가입 화면의 아이디 중복 확인 */
@@ -120,6 +121,7 @@ export function loginRules(by: Requester & { account: string }): RateRule[] {
   const message = (ms: number) => waitMessage(ms, "로그인 시도가 너무 많습니다.");
   const rules: RateRule[] = [];
   if (countsIp(by)) rules.push({ key: hashed("login-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.loginIp, message });
+  rules.push({ key: hashed("login-account-ip", `${by.account}|${ipKeyValue(by.ip)}`), windows: ATTEMPT_LIMITS.loginAccountIp, message });
   rules.push({ key: hashed("login-account", by.account), windows: ATTEMPT_LIMITS.loginAccount, message });
   return rules;
 }
