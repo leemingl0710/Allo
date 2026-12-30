@@ -268,7 +268,11 @@ export async function deleteCompanyDay(dayId: string) {
       },
       { isolationLevel: "Serializable" },
     );
-    const overdrawn = await findOverdrawn(companyId, changed, today);
+    // 휴무일은 이미 지웠으므로, 잔여를 세지 못해도 삭제가 실패한 것으로 알리지 않는다
+    const overdrawn = await findOverdrawn(companyId, changed, today).catch((e) => {
+      console.error(e);
+      return [];
+    });
     revalidatePath("/", "layout");
     return { overdrawn };
   });

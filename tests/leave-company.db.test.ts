@@ -275,6 +275,18 @@ describe.skipIf(!url)("회사 연차 처리 (DB)", () => {
     await expectGrantsMatchPolicy();
   });
 
+  it("휴무일을 지운 뒤 잔여를 세지 못해도 삭제는 성공으로 알린다", async () => {
+    const day = await closed("2027-01-12", "2027-01-14");
+    if (!day.ok) throw new Error(day.error);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const spy = vi.spyOn(db.leaveGrant, "findMany").mockRejectedValue(new Error("연결이 끊겼습니다"));
+    const result = await actions.deleteCompanyDay(day.data!.id);
+    spy.mockRestore();
+    log.mockRestore();
+    expect(await db.companyDay.count({ where: { companyId: CO } })).toBe(0);
+    expect(result).toEqual({ ok: true, data: { overdrawn: [] } });
+  });
+
   it("휴무일 둘을 동시에 추가해도 저장된 휴무일과 차감 일수가 맞는다", async () => {
     const results = await Promise.all([closed("2027-01-12", "2027-01-12"), closed("2027-01-14", "2027-01-14")]);
     expect(results.some((r) => r.ok)).toBe(true);
