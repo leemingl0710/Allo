@@ -167,6 +167,29 @@ test("달력: 저장이 끝나기 전에 떠나도 옮긴 화면에 반영되고
   release();
   await expect(page.getByText(`떠난일정${id}`)).toBeVisible();
 
+  // 달력에서 저장하는 사이 떠났다가 돌아와도 저장한 내용이 보인다
+  await page.unroute("**/calendar");
+  await go(page, "/calendar");
+  const held2 = new Promise<void>((r) => (release = r));
+  await page.route("**/calendar", async (route) => {
+    if (route.request().method() === "POST" && route.request().postData()?.includes("고친일정")) await held2;
+    await route.continue();
+  });
+  await page.locator(".fc-event", { hasText: `떠난일정${id}` }).click();
+  await expect(dialog.getByRole("button", { name: "저장" })).toBeEnabled();
+  await dialog.getByLabel("제목").fill(`고친일정${id}`);
+  await dialog.getByRole("button", { name: "저장" }).click();
+  await page.keyboard.press("Escape");
+  const side = page.getByRole("complementary");
+  await side.getByRole("link", { name: "오늘" }).evaluate((a: HTMLElement) => a.click());
+  await expect(page).toHaveURL(/\/today/);
+  await side.getByRole("link", { name: "달력" }).click();
+  await expect(page.locator(".fc-event", { hasText: `떠난일정${id}` })).toBeVisible();
+  release();
+  await expect(page.locator(".fc-event", { hasText: `고친일정${id}` })).toBeVisible();
+  await page.unroute("**/calendar");
+  await db.event.updateMany({ where: { title: `고친일정${id}` }, data: { title: `떠난일정${id}` } });
+
   // 그사이 다른 곳에서 지운 일정을 저장하면 거절되고, 달력에서도 사라진다
   await go(page, "/calendar");
   const event = page.locator(".fc-event", { hasText: `떠난일정${id}` });
@@ -193,6 +216,15 @@ test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오�
   await page.evaluate((name) => window.dispatchEvent(new Event(name)), "allo:events-changed");
   await expect(page.getByText("일정을 불러오지 못했습니다.", { exact: false })).toBeVisible();
   await expect(event).toBeVisible();
+  // 주로 바꾸면 달에서 받아 둔 일정을 그대로 쓴다. 이때 실패해도 마찬가지다
+  await page.getByRole("button", { name: "주", exact: true }).click();
+  await expect(event).toBeVisible();
+  const failed = page.waitForResponse("**/api/calendar*");
+  await page.evaluate((name) => window.dispatchEvent(new Event(name)), "allo:events-changed");
+  await failed;
+  await page.waitForTimeout(500);
+  await expect(event).toBeVisible();
+  await page.getByRole("button", { name: "월", exact: true }).click();
   await page.unroute("**/api/calendar*");
   await db.event.deleteMany({ where: { ownerId: me.id } });
   await event.click();

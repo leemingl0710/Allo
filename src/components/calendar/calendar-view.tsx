@@ -215,21 +215,22 @@ export function CalendarView({
   // 이 화면에서 일정 · 연차를 바꾼 뒤: 액션은 화면을 다시 계산하지 않으므로(refresh: false) 달력만 다시 불러온다
   const changed = useCallback(() => {
     markPagesStale(router.refresh);
-    refetch();
-  }, [refetch, router]);
+    // 저장하는 사이 달력을 떠났다가 돌아왔으면 지금 떠 있는 달력이 받는다
+    window.dispatchEvent(new Event(EVENTS_CHANGED));
+  }, [router]);
   const closeLeaveSel = useCallback(() => {
     setLeaveSel(null);
     ref.current?.getApi().unselect();
   }, []);
-  // 상단 '일정 등록'처럼 이 컴포넌트 밖에서 일정을 만들면 다시 불러온다
+  // 여기서 바꿨거나 상단 '일정 등록'처럼 이 컴포넌트 밖에서 일정을 만들면 다시 불러온다
   useEffect(() => {
-    window.addEventListener(EVENTS_CHANGED, changed);
-    return () => window.removeEventListener(EVENTS_CHANGED, changed);
-  }, [changed]);
+    window.addEventListener(EVENTS_CHANGED, refetch);
+    return () => window.removeEventListener(EVENTS_CHANGED, refetch);
+  }, [refetch]);
 
   const latest = useRef(0);
-  /** 지금 그려 둔 응답 */
-  const drawn = useRef<{ key: string; companyDays: CalendarHoliday[]; leaves: CalendarLeave[] } | null>(null);
+  /** 지금 그려 둔 응답의 필터와 기간 */
+  const drawn = useRef<{ filters: string; start: Date; end: Date; companyDays: CalendarHoliday[]; leaves: CalendarLeave[] } | null>(null);
   const source = useCallback(async (arg: EventSourceFuncArg): Promise<EventInput[]> => {
     const f = applied.current;
     if (!f) return [];
@@ -241,6 +242,12 @@ export function CalendarView({
       // 실패한 응답은 남겨 두지 않는다
       entry.data.catch(() => received.current === entry && (received.current = null));
     }
+    // 같은 필터로 이 기간을 이미 그려 두었는가. 월에서 주로 바꾸면 FullCalendar가 묻지 않고 받아 둔 일정을 쓰므로 기간은 더 넓을 수 있다
+    const params = new URLSearchParams(key);
+    params.delete("start");
+    params.delete("end");
+    const filterKey = params.toString();
+    const before = drawn.current?.filters === filterKey && drawn.current.start <= arg.start && drawn.current.end >= arg.end ? drawn.current : null;
     let data: CalendarData;
     try {
       data = await received.current!.data;
@@ -250,18 +257,17 @@ export function CalendarView({
       }
     } catch (e) {
       if (request === latest.current) toast("일정을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
-      // 같은 조건으로 그려 둔 것이 있으면 FullCalendar가 지금 화면(방금 옮긴 일정 포함)을 그대로 둔다
-      if (drawn.current?.key === key) throw e;
+      // 그려 둔 것이 있으면 FullCalendar가 지금 화면(방금 옮긴 일정 포함)을 그대로 둔다
+      if (before) throw e;
       // 처음 여는 달이면 빈 달로 보이지 않게 법정 공휴일은 그린다
       console.error(e);
       data = { events: [], companyDays: [], leaves: [] };
     }
-    // 읽지 못한 공유일 · 연차는 같은 조건으로 그려 둔 것을 쓴다
-    const before = drawn.current?.key === key ? drawn.current : null;
+    // 읽지 못한 공유일 · 연차는 그려 둔 것을 쓴다
     const events = data.events;
     const companyDays = data.companyDays ?? before?.companyDays ?? [];
     const leaves = data.leaves ?? before?.leaves ?? [];
-    if (request === latest.current) drawn.current = { key, companyDays, leaves };
+    if (request === latest.current) drawn.current = { filters: filterKey, start: arg.start, end: arg.end, companyDays, leaves };
     // 공휴일 · 회사 공유일: 공휴일은 모두, 회사 공유일은 같은 회사 구성원에게만 보이고, 범위·상태 필터와 무관하게 '공휴일' 체크만 따른다
     const holidays = f.holidays ? [...statutoryHolidays(arg.start, arg.end), ...companyDays] : [];
     // 그사이 다른 달로 넘겼거나 필터를 바꿨으면 늦게 온 응답으로 날짜를 칠하지 않는다 (일정은 FullCalendar가 버린다)
