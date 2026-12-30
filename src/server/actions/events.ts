@@ -64,9 +64,9 @@ export async function updateEvent(id: string, input: unknown, opts?: RefreshOpti
     const projectChanged = data.projectId !== ev.projectId;
     await db.$transaction(async (tx) => {
       if (data.rrule && (!ev.rrule || projectChanged)) await assertRecurringRoom(tx, data.projectId, ev.ownerId);
-      // 권한 확인·연결 해제 판단은 읽어 둔 projectId 기준이므로, 그사이 다른 요청이 프로젝트를 바꿨으면 저장하지 않는다
+      // 권한 확인·연결 해제 판단은 읽어 둔 프로젝트와 작성자 기준이므로, 그사이 다른 요청이 바꿨으면 저장하지 않는다
       const { count } = await tx.event.updateMany({
-        where: { id, projectId: ev.projectId },
+        where: { id, projectId: ev.projectId, ownerId: ev.ownerId },
         data: { ...data, exdates: data.rrule && data.rrule === ev.rrule ? ev.exdates : [] },
       });
       if (count === 0) throw new UserError("일정이 그사이 변경되었습니다. 새로고침한 뒤 다시 시도하세요.");

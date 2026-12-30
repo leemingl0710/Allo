@@ -320,8 +320,8 @@ export async function getNotifications(userId: string) {
 }
 
 /** 탈퇴 전, 다른 멤버가 있는 내 소유 프로젝트 목록 */
-export async function getOwnedSharedProjects(userId: string) {
-  return db.project.findMany({
+export async function getOwnedSharedProjects(userId: string, client: Prisma.TransactionClient = db) {
+  return client.project.findMany({
     where: { ownerId: userId, members: { some: { userId: { not: userId } } } },
     select: {
       id: true,

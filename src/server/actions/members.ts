@@ -9,6 +9,7 @@ import { canManageMember, ROLE_LABEL, type Role } from "@/lib/permissions";
 import { pushNotifications, saveNotifications, type NotifyInput } from "@/lib/push";
 import { markDueTodosChanged } from "@/lib/reminders";
 import { inviteSchema, ROLES } from "@/lib/validators";
+import { handOverProjectItems } from "../authorship";
 import { run, UserError } from "../action-utils";
 import { ForbiddenError } from "@/lib/authz";
 import { z } from "zod";
@@ -116,13 +117,13 @@ export async function removeMember(projectId: string, userId: string) {
   });
 }
 
-/** 멤버십 삭제 + 그 사람에게 걸린 담당자 지정 해제 */
+/** 멤버십 삭제 + 그 사람에게 걸린 담당자 지정 해제 + 그 사람이 만든 자료의 작성자를 프로젝트 소유자로 */
 async function removeMembership(projectId: string, userId: string) {
   await db.$transaction(async (tx) => {
     await tx.projectMember.delete({ where: { projectId_userId: { projectId, userId } } });
     await tx.event.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } });
     await tx.todo.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } });
-    await markDueTodosChanged(tx, projectId, userId);
+    await handOverProjectItems(tx, userId, projectId);
   });
 }
 
