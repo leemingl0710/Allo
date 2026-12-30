@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { normalizeRrule } from "@/lib/recurrence";
+import { fromLocalInput } from "@/lib/dates";
+import { maxOccurrenceDays, normalizeRrule } from "@/lib/recurrence";
 import { MEMO_PAGE_MAX } from "@/lib/memo-list";
 
 export const loginSchema = z.object({
@@ -87,6 +88,24 @@ export const projectSchema = z.object({
 export const STATUSES = ["TODO", "IN_PROGRESS", "QA", "DONE"] as const;
 export const ROLES = ["OWNER", "ADMIN", "EDITOR", "VIEWER"] as const;
 
+/** 일정 날짜 범위: 앱 시간대로 1900년 1월 1일 0시부터 2100년 말까지 (종일 일정의 끝은 다음 날 0시라 2101년 0시까지) */
+const EVENT_MIN = fromLocalInput("1900-01-01");
+const EVENT_MAX = fromLocalInput("2101-01-01");
+/** 반복하지 않는 일정의 최대 길이 (윤일을 더한 10년) */
+const MAX_EVENT_DAYS = 3653;
+
+/** 일정 기간이 저장할 수 있는 범위인지. 문제가 있으면 안내 문구 (일정 저장과 드래그 이동이 함께 쓴다) */
+export function eventPeriodIssue(e: { start: Date; end: Date; rrule: string | null }): string | null {
+  if (isNaN(e.start.getTime()) || isNaN(e.end.getTime())) return "잘못된 시간입니다.";
+  if (e.end < e.start) return "종료가 시작보다 빠를 수 없습니다.";
+  if (e.start < EVENT_MIN || e.start >= EVENT_MAX || e.end > EVENT_MAX) return "일정 날짜는 1900~2100년 사이로 입력하세요.";
+  const days = (e.end.getTime() - e.start.getTime()) / 86_400_000;
+  const max = e.rrule ? maxOccurrenceDays(e.rrule) : Infinity;
+  if (days > max) return `이 반복 일정 한 번의 길이는 ${max}일을 넘을 수 없습니다.`;
+  if (days > MAX_EVENT_DAYS) return "일정 기간은 10년을 넘을 수 없습니다.";
+  return null;
+}
+
 export const eventSchema = z
   .object({
     title: z.string().trim().min(1, "제목을 입력하세요.").max(200),
@@ -98,6 +117,7 @@ export const eventSchema = z
     rrule: z
       .string()
       .trim()
+      .max(500, "반복 규칙이 올바르지 않습니다.")
       .optional()
       .nullable()
       .transform((v, ctx) => {
@@ -119,7 +139,10 @@ export const eventSchema = z
     projectId: optionalId,
     assigneeId: optionalId,
   })
-  .refine((e) => e.end >= e.start, { message: "종료가 시작보다 빠를 수 없습니다.", path: ["end"] });
+  .superRefine((e, ctx) => {
+    const message = eventPeriodIssue(e);
+    if (message) ctx.addIssue({ code: "custom", message, path: ["end"] });
+  });
 
 export const todoSchema = z.object({
   title: z.string().trim().min(1, "할 일을 입력하세요.").max(300),
