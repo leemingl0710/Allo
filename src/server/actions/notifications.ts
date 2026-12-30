@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { auth, requireUser } from "@/auth";
 import { db } from "@/lib/db";
-import { deleteUnknownPushSubscriptions, isPushEndpoint, trimPushSubscriptions } from "@/lib/push-endpoint";
+import { deleteUnknownPushSubscriptions, isPushEndpoint, lockPushSubscriptions, trimPushSubscriptions } from "@/lib/push-endpoint";
 import { takeRateLimit, testPushRules } from "@/lib/rate-limit";
 import { run, UserError } from "../action-utils";
 import { z } from "zod";
@@ -47,8 +47,7 @@ export async function savePushSubscription(input: unknown) {
     const user = await requireUser();
     const s = newSubSchema.parse(input);
     return db.$transaction(async (tx) => {
-      // 같은 계정의 동시 저장을 줄 세워 구독 수 상한을 지킨다
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`push:${user.id}`}))`;
+      await lockPushSubscriptions(tx, user.id);
       // 이미 있는 구독은 내 것이거나 키(p256dh·auth)까지 같을 때만 고친다.
       // 키는 구독한 브라우저만 알기 때문에 endpoint만 아는 다른 사용자는 구독을 가로챌 수 없다.
       // 연결되면 true, 같은 endpoint가 다른 사용자에게 다른 키로 남아 있어 연결할 수 없으면 false
@@ -118,7 +117,10 @@ export async function sendTestPush() {
     const user = await requireUser();
     const { sendPush } = await import("@/lib/push");
     await deleteUnknownPushSubscriptions();
-    await trimPushSubscriptions(db, user.id);
+    await db.$transaction(async (tx) => {
+      await lockPushSubscriptions(tx, user.id);
+      await trimPushSubscriptions(tx, user.id);
+    });
     const n = await db.pushSubscription.count({ where: { userId: user.id } });
     if (!n) throw new UserError("이 계정에 등록된 푸시 구독이 없습니다.");
     const { limited } = await db.$transaction((tx) => takeRateLimit(tx, testPushRules(user.id)));

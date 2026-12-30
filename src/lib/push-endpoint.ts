@@ -26,17 +26,19 @@ const VALID = new RegExp(PATTERN);
 
 export const isPushEndpoint = (endpoint: string) => VALID.test(endpoint);
 
-type Client = Pick<Prisma.TransactionClient, "pushSubscription">;
+/** 한 계정의 구독 저장과 정리를 트랜잭션이 끝날 때까지 줄 세운다. 정리가 방금 다시 연결된 구독을 지우지 않게 한다 */
+export const lockPushSubscriptions = (tx: Pick<Prisma.TransactionClient, "$executeRaw">, userId: string) =>
+  tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`push:${userId}`}))`;
 
-/** 계정의 구독을 최근에 연결한 것(createdAt)부터 상한만큼만 남긴다. keep(방금 저장한 주소)은 늘 남긴다 */
-export async function trimPushSubscriptions(client: Client, userId: string, keep?: string) {
-  const extra = await client.pushSubscription.findMany({
+/** lockPushSubscriptions로 잠근 트랜잭션에서 부른다. 계정의 구독을 최근에 연결한 것(createdAt)부터 상한만큼만 남긴다. keep(방금 저장한 주소)은 늘 남긴다 */
+export async function trimPushSubscriptions(tx: Pick<Prisma.TransactionClient, "pushSubscription">, userId: string, keep?: string) {
+  const extra = await tx.pushSubscription.findMany({
     where: { userId, endpoint: { not: keep } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     skip: MAX_PUSH_SUBSCRIPTIONS - (keep ? 1 : 0),
     select: { id: true },
   });
-  if (extra.length) await client.pushSubscription.deleteMany({ where: { id: { in: extra.map((s) => s.id) } } });
+  if (extra.length) await tx.pushSubscription.deleteMany({ where: { id: { in: extra.map((s) => s.id) } } });
 }
 
 /** 주소를 검사하기 전에 저장된 구독 중 알려진 푸시 서비스가 아닌 것을 지운다. 알림을 보내기 전에 부른다 */
