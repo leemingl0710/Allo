@@ -180,7 +180,7 @@ export function LogoutAllForm({ userId }: { userId: string }) {
         if (!confirm("이 기기를 포함해 모든 기기에서 로그아웃할까요?")) return;
         setBusy(true);
         const res = await endSession(userId, logoutAllDevices).finally(() => setBusy(false));
-        if (res) handleResult(res);
+        handleResult(res);
       }}
     >
       <p className="text-sm text-slate-500">이 기기를 포함해 이 계정으로 로그인한 모든 기기에서 로그아웃합니다.</p>

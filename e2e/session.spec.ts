@@ -1,4 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
+import { randomBytes } from "node:crypto";
+import { makeInviteCode } from "../src/lib/company";
 import { db } from "./db";
 import { go, logout, signup, submitLogin, uid } from "./helpers";
 
@@ -98,15 +100,16 @@ test("끝난 세션으로 초대 링크를 열어도 로그인하면 초대로 �
   const id = uid();
   const email = `i${id}@e2e.test`;
   await signup(page, `초대${id}`, email);
-  const company = await db.company.create({ data: { name: `회사${id}`, inviteCode: `inv${id}` } });
+  const code = makeInviteCode(randomBytes);
+  const company = await db.company.create({ data: { name: `회사${id}`, inviteCode: code } });
   const other = await otherDevice(browser, email);
   const { id: userId } = await db.user.update({ where: { email }, data: { sessionVersion: { increment: 1 } } });
-  await go(other, `/join/inv${id}`);
-  await expect(other).toHaveURL(new RegExp(`/join/inv${id}$`));
+  await go(other, `/join/${code}`);
+  await expect(other).toHaveURL(new RegExp(`/join/${code}$`));
   await other.getByRole("link", { name: "로그인하고 합류" }).click();
   await expect(other).toHaveURL(/\/login\?next=/);
   await submitLogin(other, email, "password123!");
-  await expect(other).toHaveURL(new RegExp(`/join/inv${id}$`));
+  await expect(other).toHaveURL(new RegExp(`/join/${code}$`));
   await db.user.delete({ where: { id: userId } });
   await db.company.delete({ where: { id: company.id } });
 });
