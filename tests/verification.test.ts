@@ -115,7 +115,7 @@ describe("인증 메일 발송 결과", () => {
   });
 
   it("같은 주소로 실패가 되풀이되면 실패 상한에서 막는다", async () => {
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 10; i++) {
       await issue(new Error("x"));
       passCooldown();
     }

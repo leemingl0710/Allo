@@ -112,6 +112,26 @@ afterEach(async () => {
 
 const failure = () => sendMail(mail).then(() => null, (e: unknown) => e);
 
+describe("Resend 발송 오류", () => {
+  beforeEach(() => {
+    vi.stubEnv("GMAIL_USER", "");
+    vi.stubEnv("RESEND_API_KEY", "re_fake");
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const reject = (status: number) => async () => Response.json({ name: "x", message: "x", statusCode: status }, { status });
+
+  it.each([
+    ["응답을 받지 못하면 알 수 없음", async () => { throw new TypeError("fetch failed"); }, true],
+    ["5xx면 알 수 없음", reject(500), true],
+    ["4xx면 확실한 실패", reject(422), false],
+  ] as const)("%s으로 알린다", async (_, fetch, uncertain) => {
+    vi.stubGlobal("fetch", vi.fn(fetch)); // 실제로 보내지 않는다
+    const e = await failure();
+    expect(e).toBeInstanceOf(Error);
+    expect(e instanceof MailUncertainError).toBe(uncertain);
+  });
+});
+
 describe("Gmail 발송: 오류가 난 단계별 다시 보내기", () => {
   it("정상이면 한 번만 보내고, 공유 풀 설정을 지킨다", async () => {
     await sendMail(mail);

@@ -20,14 +20,14 @@ export const MAIL_LIMITS = {
 
 /**
  * 발송 실패 제한. 확실히 실패한 요청은 위의 횟수에서 빼 주는 대신 여기에 따로 센다: 실패하는 주소로 요청을 쏟아붓지 못하게.
- * 메일 장애가 풀린 뒤 바로 다시 요청할 수 있도록 요청 제한보다 넉넉히 둔다.
+ * 메일 장애가 풀린 뒤 오래 막히지 않도록 요청 제한보다 넉넉히 두고, 하루 단위로는 세지 않는다.
  * 서비스 전체 상한은 두지 않는다: 장애 동안 쌓인 실패로 모든 사람이 다시 막힌다.
  */
 export const MAIL_FAILURE_LIMITS = {
-  ip: [{ ms: 10 * MIN, max: 20 }, { ms: DAY, max: 100 }],
-  user: [{ ms: 10 * MIN, max: 10 }, { ms: DAY, max: 50 }],
-  /** 받는 주소 하나 */
-  email: [{ ms: 10 * MIN, max: 5 }, { ms: DAY, max: 30 }],
+  ip: [{ ms: 10 * MIN, max: 20 }, { ms: HOUR, max: 60 }],
+  user: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 30 }],
+  /** 받는 주소 하나. 요청자를 가리지 않고 세므로, 남이 채워도 주소 주인이 오래 막히지 않게 짧은 창만 둔다 */
+  email: [{ ms: 10 * MIN, max: 10 }],
 } satisfies Record<string, Window[]>;
 
 export const TOTAL_LIMIT_MESSAGE = "요청이 많아 잠시 후 다시 시도해 주세요.";

@@ -196,6 +196,11 @@ async function sendViaResend(mail: Mail, key: string) {
     text: mail.text,
   });
   if (error) {
+    // 응답을 받지 못했거나(statusCode 없음) 5xx면 Resend가 이미 받았을 수 있다. 확실한 실패는 4xx 거절뿐이다
+    if (!(typeof error.statusCode === "number" && error.statusCode < 500)) {
+      console.error("메일 발송 결과를 알 수 없음 (Resend)", error);
+      throw new MailUncertainError(error.message);
+    }
     console.error("메일 발송 실패 (Resend)", error);
     throw new Error(error.message);
   }

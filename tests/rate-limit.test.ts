@@ -126,23 +126,28 @@ describe("발송 실패 되돌리기", () => {
 
   it("실패가 상한만큼 쌓이면 막고, 창이 지나면 풀린다", async () => {
     const { tx } = fakeTx();
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 10; i++) {
       expect(await checkFailureLimit(tx, fails, at(0))).toBeNull();
       await failOnce(tx, 0);
     }
-    expect(await checkFailureLimit(tx, fails, at(MIN))).toMatch(/9분 후/);
-    // 다른 주소는 IP·사용자 상한까지 받는다
-    const other = (n: number) => mailFailureRules({ ...by, email: `b${n}@example.test` });
-    expect(await checkFailureLimit(tx, other(0), at(MIN))).toBeNull();
-    for (let i = 0; i < 5; i++) await failOnce(tx, 0, other(i));
-    expect(await checkFailureLimit(tx, other(9), at(MIN))).toMatch(/9분 후/); // 사용자 10번
-    expect(await checkFailureLimit(tx, mailFailureRules({ ...by, userId: "u2", email: "c@example.test" }), at(MIN))).toBeNull();
+    const rules = (o: object) => mailFailureRules({ ip: "203.0.113.8", realMail: true, email: "b@example.test", ...o });
+    const limited = /9분 후/;
+    expect(await checkFailureLimit(tx, rules({ email: "a@example.test" }), at(MIN))).toMatch(limited); // 주소 10번
+    expect(await checkFailureLimit(tx, rules({ userId: "u1" }), at(MIN))).toMatch(limited); // 사용자 10번
+    expect(await checkFailureLimit(tx, rules({ ip: by.ip }), at(MIN))).toBeNull(); // IP는 20번까지
+    for (let i = 0; i < 10; i++) await failOnce(tx, 0, rules({ ip: by.ip, email: `c${i}@example.test` }));
+    expect(await checkFailureLimit(tx, rules({ ip: by.ip }), at(MIN))).toMatch(limited);
     expect(await checkFailureLimit(tx, fails, at(10 * MIN))).toBeNull();
   });
 
-  it("실패 상한은 요청 제한보다 넉넉해 장애 뒤 먼저 걸리지 않는다", () => {
-    for (const kind of ["ip", "user"] as const)
-      MAIL_FAILURE_LIMITS[kind].forEach((w, i) => expect(w.max).toBeGreaterThan(MAIL_LIMITS[kind][i].max));
+  it("장애 내내 다시 눌러도 마지막 실패에서 한 시간(주소는 10분)이 지나면 풀린다", () => {
+    const longest = (w: { ms: number }[]) => Math.max(...w.map((x) => x.ms));
+    expect(longest(MAIL_FAILURE_LIMITS.ip)).toBe(HOUR);
+    expect(longest(MAIL_FAILURE_LIMITS.user)).toBe(HOUR);
+    expect(longest(MAIL_FAILURE_LIMITS.email)).toBe(10 * MIN);
+    // 10분 상한은 같은 요청자의 요청 제한보다 먼저 걸리지 않는다
+    for (const [fail, take] of [[MAIL_FAILURE_LIMITS.ip, MAIL_LIMITS.ip], [MAIL_FAILURE_LIMITS.user, MAIL_LIMITS.user], [MAIL_FAILURE_LIMITS.email, MAIL_LIMITS.ip]])
+      expect(fail[0].max).toBeGreaterThanOrEqual(take[0].max);
   });
 
   it("개발용 메일함의 localhost 요청은 IP로 세지 않고, 주소는 대소문자를 가리지 않으며 그대로 남기지 않는다", () => {
