@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkFailureLimit,
   clientIp,
   ipBucket,
+  MAIL_FAILURE_LIMITS,
   MAIL_LIMITS,
+  mailFailureRules,
   mailRules,
   pruneRateLimit,
-  takeRateLimit,
+  type RateRule,
+  refundRateLimit,
+  takeRateLimit as takeHits,
   TOTAL_LIMIT_MESSAGE,
   waitFor,
   waitMessage,
@@ -16,8 +21,11 @@ const HOUR = 60 * MIN;
 const T0 = new Date("2026-12-29T00:00:00Z").getTime();
 const at = (ms: number) => new Date(T0 + ms);
 
-type Tx = Parameters<typeof takeRateLimit>[0];
-type Hit = { key: string; createdAt: Date };
+type Tx = Parameters<typeof takeHits>[0];
+type Hit = { id?: string; key: string; createdAt: Date };
+
+/** 걸렸을 때의 안내 문구만 (통과하면 null) */
+const takeRateLimit = async (tx: Tx, rules: RateRule[], now: Date) => (await takeHits(tx, rules, now)).limited;
 
 /** 기록을 메모리에 두는 가짜 트랜잭션 */
 function fakeTx() {
@@ -31,8 +39,8 @@ function fakeTx() {
           .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
           .slice(0, take),
       createMany: async ({ data }: { data: Hit[] }) => void rows.push(...data),
-      deleteMany: async ({ where }: { where: { createdAt: { lt: Date } } }) => {
-        const keep = rows.filter((r) => r.createdAt >= where.createdAt.lt);
+      deleteMany: async ({ where }: { where: { createdAt?: { lt: Date }; id?: { in: string[] } } }) => {
+        const keep = rows.filter((r) => (where.id ? !where.id.in.includes(r.id!) : r.createdAt >= where.createdAt!.lt));
         rows.splice(0, rows.length, ...keep);
       },
     },
@@ -95,6 +103,53 @@ describe("전체 발송량 상한", () => {
     for (let i = 0; i < 400; i++) expect(await send(tx, i, i * 2 * MIN)).toBeNull();
     expect(await send(tx, 400, 800 * MIN)).toBe(TOTAL_LIMIT_MESSAGE);
     expect(await send(tx, 400, 24 * HOUR)).toBeNull();
+  });
+});
+
+describe("발송 실패 되돌리기", () => {
+  const by = { ip: "203.0.113.7", userId: "u1", realMail: true };
+  const fails = mailFailureRules({ ...by, email: "a@example.test" });
+  const failOnce = async (tx: Tx, ms: number, failureRules = fails) => {
+    const taken = await takeHits(tx, mailRules(by), at(ms));
+    if (taken.limited === null) await refundRateLimit(tx, taken.hitIds, failureRules, at(ms));
+    return taken.limited;
+  };
+
+  it("그 요청의 기록만 지우고 실패로 센다", async () => {
+    const { tx, rows } = fakeTx();
+    await takeRateLimit(tx, mailRules(by), at(0));
+    const before = rows.map((r) => r.id);
+    await failOnce(tx, 0);
+    expect(rows.slice(0, 3).map((r) => r.id)).toEqual(before);
+    expect(rows.slice(3).map((r) => r.key.split(":")[0])).toEqual(["fail-ip", "fail-user", "fail-email"]);
+  });
+
+  it("실패가 상한만큼 쌓이면 막고, 창이 지나면 풀린다", async () => {
+    const { tx } = fakeTx();
+    for (let i = 0; i < 5; i++) {
+      expect(await checkFailureLimit(tx, fails, at(0))).toBeNull();
+      await failOnce(tx, 0);
+    }
+    expect(await checkFailureLimit(tx, fails, at(MIN))).toMatch(/9분 후/);
+    // 다른 주소는 IP·사용자 상한까지 받는다
+    const other = (n: number) => mailFailureRules({ ...by, email: `b${n}@example.test` });
+    expect(await checkFailureLimit(tx, other(0), at(MIN))).toBeNull();
+    for (let i = 0; i < 5; i++) await failOnce(tx, 0, other(i));
+    expect(await checkFailureLimit(tx, other(9), at(MIN))).toMatch(/9분 후/); // 사용자 10번
+    expect(await checkFailureLimit(tx, mailFailureRules({ ...by, userId: "u2", email: "c@example.test" }), at(MIN))).toBeNull();
+    expect(await checkFailureLimit(tx, fails, at(10 * MIN))).toBeNull();
+  });
+
+  it("실패 상한은 요청 제한보다 넉넉해 장애 뒤 먼저 걸리지 않는다", () => {
+    for (const kind of ["ip", "user"] as const)
+      MAIL_FAILURE_LIMITS[kind].forEach((w, i) => expect(w.max).toBeGreaterThan(MAIL_LIMITS[kind][i].max));
+  });
+
+  it("개발용 메일함의 localhost 요청은 IP로 세지 않고, 주소는 대소문자를 가리지 않으며 그대로 남기지 않는다", () => {
+    const keys = (email: string) => mailFailureRules({ ip: "127.0.0.1", realMail: false, email }).map((r) => r.key);
+    expect(keys("A@example.test")).toEqual(keys("a@example.test"));
+    expect(keys("a@example.test")).toHaveLength(1);
+    expect(keys("a@example.test")[0]).not.toContain("example");
   });
 });
 
