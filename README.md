@@ -143,7 +143,7 @@ npm run typecheck && npm run lint
 ## 구조
 
 ```
-prisma/schema.prisma        데이터 모델 (User, Project, ProjectMember, ProjectInvite, Event, Todo, Memo, Notification, PushSubscription,
+prisma/schema.prisma        데이터 모델 (User, Project, ProjectMember, ProjectInvite, Event, Todo, Memo, Notification, PushSubscription, PushDelivery,
                             CompanyDay, LeavePolicy, LeaveGrant, LeaveUsage)
 src/auth.ts                 Auth.js 설정 + requireUser()
 src/lib/permissions.ts      역할별 권한 규칙 (순수 함수)

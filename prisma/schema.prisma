@@ -246,11 +246,12 @@ model Notification {
   dedupKey  String?   @unique
   readAt    DateTime?
   createdAt DateTime  @default(now())
-  /// 푸시를 맡은 시각. null이면 아직 보내지 않아 다음 알림 실행이 이어 보낸다 (src/lib/push.ts)
+  /// 모든 기기의 푸시를 마친 시각. null이면 보낼 기기가 남아 다음 알림 실행이 이어 보낸다 (src/lib/push.ts)
   /// 기본값이 now()라, 이 칸을 모르는 코드가 만든 알림은 이미 보낸 것으로 친다
   pushedAt  DateTime? @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries PushDelivery[]
 
   @@index([userId, readAt])
   @@index([pushedAt, createdAt])
@@ -266,9 +267,26 @@ model PushSubscription {
   /// 마지막 전송이 시간 초과로 끝난 시각. 있으면 다른 구독을 먼저 보내고, 다시 성공하면 비운다
   stalledAt DateTime?
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries PushDelivery[]
 
   @@index([userId])
+}
+
+/// 푸시를 맡은 기록: 알림 × 기기마다 한 줄. 알림의 모든 기기가 끝나면(pushedAt) 지운다 (src/lib/push-delivery.ts)
+model PushDelivery {
+  notificationId String
+  subscriptionId String
+  /// 이 시각부터 다시 보낼 수 있다. 보내는 동안에는 조금 뒤 시각이고, null이면 이 기기는 끝났다
+  retryAt        DateTime?
+  /// 지금까지 맡은 횟수
+  attempts       Int       @default(1)
+
+  notification Notification     @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  subscription PushSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, subscriptionId])
+  @@index([subscriptionId])
 }
 
 /// 알림 작업별 마지막 처리 시각. 할 일 알림이 매분 전체를 다시 읽지 않게 한다 (src/lib/reminders.ts)
