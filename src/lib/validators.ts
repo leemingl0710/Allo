@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { normalizeRrule } from "@/lib/recurrence";
+import { MEMO_PAGE_MAX } from "@/lib/memo-list";
 
 export const loginSchema = z.object({
   /** 아이디 또는 이메일 */
@@ -136,6 +137,18 @@ export const memoSchema = z.object({
   pinned: z.boolean().default(false),
   projectId: optionalId,
   eventId: optionalId,
+});
+
+/** 메모 목록 '더 보기' 요청 (memo-list.ts의 MemoFilter · MemoCursor) */
+export const memoPageSchema = z.object({
+  filter: z.object({
+    q: z.string().optional(),
+    kind: z.enum(["NOTE", "WORKLOG", "RETRO", "LINK"]).optional(),
+    projectId: z.string().optional(),
+    link: z.enum(["standalone", "linked"]).optional(),
+  }),
+  cursor: z.object({ pinned: z.boolean(), updatedAt: z.iso.datetime(), id: z.string() }),
+  take: z.number().int().min(1).max(MEMO_PAGE_MAX),
 });
 
 export const inviteSchema = z.object({

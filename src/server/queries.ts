@@ -4,7 +4,8 @@ import { db } from "@/lib/db";
 import { accessibleProjectIds, getRole } from "@/lib/authz";
 import { expandEvents } from "@/lib/recurrence";
 import { addDays, fromDateOnly, startOfAppDay, toDateOnly } from "@/lib/dates";
-import type { EventStatus, MemoKind, Prisma } from "@prisma/client";
+import { afterMemoCursor, MEMO_PAGE_SIZE, memoOrder, splitMemoPage, type MemoCursor, type MemoFilter } from "@/lib/memo-list";
+import type { EventStatus, Prisma } from "@prisma/client";
 
 export const getSidebarProjects = cache(async (userId: string) => {
   const rows = await db.projectMember.findMany({
@@ -112,10 +113,9 @@ export async function getProjectDetail(userId: string, projectId: string) {
   };
 }
 
-export async function getMemos(
-  userId: string,
-  opts: { q?: string; kind?: MemoKind; projectId?: string; eventId?: string; link?: "standalone" | "linked" } = {},
-) {
+/** 메모 목록 한 페이지. cursor를 주면 그다음부터 읽는다. 더 있으면 next에 이어 읽을 자리를 준다. */
+export async function getMemoPage(userId: string, opts: MemoFilter, page: { cursor?: MemoCursor; take?: number } = {}) {
+  const take = page.take ?? MEMO_PAGE_SIZE;
   const projectIds = await accessibleProjectIds(userId);
   const and: Prisma.MemoWhereInput[] = [
     { OR: [{ projectId: null, ownerId: userId }, { projectId: { in: projectIds } }] },
@@ -130,19 +130,27 @@ export async function getMemos(
   }
   if (opts.kind) and.push({ kind: opts.kind });
   if (opts.projectId) and.push({ projectId: opts.projectId });
-  if (opts.eventId) and.push({ eventId: opts.eventId });
   if (opts.link === "standalone") and.push({ projectId: null, eventId: null });
   if (opts.link === "linked") and.push({ OR: [{ projectId: { not: null } }, { eventId: { not: null } }] });
-  return db.memo.findMany({
+  if (page.cursor) and.push(afterMemoCursor(page.cursor));
+  const rows = await db.memo.findMany({
     where: { AND: and },
-    include: {
-      project: { select: { id: true, name: true, color: true } },
-      event: { select: { id: true, title: true } },
-      owner: { select: { id: true, name: true } },
+    select: {
+      id: true,
+      title: true,
+      content: true,
+      kind: true,
+      pinned: true,
+      updatedAt: true,
+      ownerId: true,
+      projectId: true,
+      project: { select: { name: true, color: true } },
+      event: { select: { title: true } },
     },
-    orderBy: [{ pinned: "desc" }, { updatedAt: "desc" }],
-    take: 300,
+    orderBy: memoOrder,
+    take: take + 1,
   });
+  return splitMemoPage(rows, take);
 }
 
 /** 메모/Todo 폼에서 연결할 일정 목록 */

@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/auth";
-import { getMemos, getProjectDetail, getSidebarProjects } from "@/server/queries";
-import { toMemoDTOs } from "@/server/dto";
+import { getMemoPage, getProjectDetail, getSidebarProjects } from "@/server/queries";
+import { toMemoPage } from "@/server/dto";
+import { parseMemoFilter } from "@/lib/memo-list";
 import { can } from "@/lib/permissions";
-import { MEMO_KIND_META, STATUS_META, STATUS_ORDER } from "@/lib/constants";
+import { STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import { dday, displayEnd, formatRange } from "@/lib/dates";
 import { Card, ColorDot, Empty, PageHeader, ProgressBar } from "@/components/ui";
 import { Kanban } from "@/components/project/kanban";
@@ -25,8 +26,6 @@ const TABS = [
   { key: "members", label: "멤버" },
 ] as const;
 
-const MEMO_KINDS = Object.keys(MEMO_KIND_META) as (keyof typeof MEMO_KIND_META)[];
-
 export default async function ProjectPage({
   params,
   searchParams,
@@ -39,10 +38,11 @@ export default async function ProjectPage({
   // 예전 '달력' 탭 링크는 간트차트로 보낸다
   const wanted = sp.tab === "calendar" ? "gantt" : sp.tab;
   const tab = TABS.some((t) => t.key === wanted) ? wanted! : "overview";
+  const memoFilter = { ...parseMemoFilter({ q: sp.q, kind: sp.kind }), projectId: id };
   const [detail, projects, memos] = await Promise.all([
     getProjectDetail(user.id, id),
     getSidebarProjects(user.id),
-    tab === "memos" ? getMemos(user.id, { projectId: id, q: sp.q, kind: MEMO_KINDS.find((k) => k === sp.kind) }) : [],
+    tab === "memos" ? getMemoPage(user.id, memoFilter) : null,
   ]);
   if (!detail) notFound();
   const { project, role, stats } = detail;
@@ -166,14 +166,11 @@ export default async function ProjectPage({
         </Card>
       )}
 
-      {tab === "memos" && (
+      {memos && (
         <MemoBoard
           userId={user.id}
-          memos={toMemoDTOs(
-            memos,
-            user.id,
-            new Map(projects.map((p) => [p.id, p.role])),
-          )}
+          page={toMemoPage(memos, user.id, new Map(projects.map((p) => [p.id, p.role])))}
+          filter={memoFilter}
           projects={projects}
           events={eventOpts}
           fixedProjectId={id}
