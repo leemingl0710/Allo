@@ -4,6 +4,9 @@ import { createProject, go, signup, uid } from "./helpers";
 
 test.afterAll(() => db.$disconnect());
 
+/** 월 화면에서 일정을 끌어다 놓을, 오늘과 겹치지 않는 칸 (15일 전이면 넷째 줄, 뒤면 둘째 줄) */
+const freeCell = () => (new Date(Date.now() + 9 * 3_600_000).getUTCDate() < 15 ? 22 : 8);
+
 /** 이번 달 달력에서 날짜 칸 (항상 보이는 10~20일만 쓴다) */
 const cell = (page: Page, day: number) => {
   const month = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 7);
@@ -204,6 +207,7 @@ test("달력: 저장이 끝나기 전에 떠나도 옮긴 화면에 반영되고
 test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오지 못해도 공휴일은 보이고 알린다", async ({ page }) => {
   const id = uid();
   const email = `gone${id}@e2e.test`;
+  await page.setViewportSize({ width: 1280, height: 1400 });
   await signup(page, `지움${id}`, email);
   const me = await db.user.findUniqueOrThrow({ where: { email } });
   const start = new Date();
@@ -227,7 +231,7 @@ test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오�
   await page.getByRole("button", { name: "월", exact: true }).click();
   // 표시 방법은 서버가 답하지 않아도 바뀌고, 옮긴 일정은 옮긴 자리에 남는다
   const from = (await event.boundingBox())!;
-  const target = page.locator(".fc-daygrid-day").nth(9);
+  const target = page.locator(".fc-daygrid-day").nth(freeCell());
   const to = (await target.boundingBox())!;
   await page.mouse.move(from.x + 10, from.y + from.height / 2);
   await page.mouse.down();
@@ -266,12 +270,17 @@ test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오�
 test("달력: 두 일정을 연달아 옮겨도 먼저 저장한 응답 때문에 나중 일정이 되돌아가지 않는다", async ({ page }) => {
   const id = uid();
   const email = `two${id}@e2e.test`;
+  await page.setViewportSize({ width: 1280, height: 1400 });
   await signup(page, `연달아${id}`, email);
   const me = await db.user.findUniqueOrThrow({ where: { email } });
   const start = new Date();
   const end = new Date(start.getTime() + 60_000);
   await db.event.createMany({ data: ["가", "나"].map((n) => ({ title: `${n}일정${id}`, start, end, ownerId: me.id })) });
+  const kst = new Date(start.getTime() + 9 * 3_600_000);
+  const later = new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth() + 1, 15, 3));
+  await db.event.create({ data: { title: `다음달${id}`, start: later, end: new Date(later.getTime() + 60_000), ownerId: me.id } });
   await go(page, "/calendar");
+  const cell = freeCell();
   const day = (n: number) => page.locator(".fc-daygrid-day").nth(n);
   const drag = async (name: string, to: number) => {
     const from = (await page.locator(".fc-event", { hasText: `${name}일정${id}` }).boundingBox())!;
@@ -291,21 +300,27 @@ test("달력: 두 일정을 연달아 옮겨도 먼저 저장한 응답 때문�
     if (route.request().method() === "POST") await (++posts === 1 ? first : second);
     await route.continue();
   });
-  await drag("가", 8);
-  await drag("나", 9);
+  await drag("가", cell);
+  await drag("나", cell + 1);
   const saved = page.waitForResponse((r) => r.request().method() === "POST");
   releaseFirst();
   await saved;
   // 첫 저장이 끝난 뒤 다시 그릴 시간을 준다
   await page.waitForTimeout(1000);
-  await expect(day(8).locator(".fc-event", { hasText: `가일정${id}` })).toBeVisible();
-  await expect(day(9).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
+  await expect(day(cell).locator(".fc-event", { hasText: `가일정${id}` })).toBeVisible();
+  await expect(day(cell + 1).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
+  // 저장하는 동안 다음 달로 넘겨도 바로 그린다
+  await page.locator(".fc-next-button").click();
+  await expect(page.locator(".fc-event", { hasText: `다음달${id}` })).toBeVisible();
+  const back = page.waitForResponse("**/api/calendar*");
+  await page.locator(".fc-prev-button").click();
+  await back;
   const reload = page.waitForResponse("**/api/calendar*");
   releaseSecond();
   await reload;
   await expect(page.locator(".fc-event", { hasText: id })).toHaveCount(2);
-  await expect(day(8).locator(".fc-event", { hasText: `가일정${id}` })).toBeVisible();
-  await expect(day(9).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
+  await expect(day(cell).locator(".fc-event", { hasText: `가일정${id}` })).toBeVisible();
+  await expect(day(cell + 1).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
 });
 
 test("GET /api/calendar: 로그인이 필요하고, 볼 수 없는 프로젝트의 일정은 나오지 않는다", async ({ browser }) => {

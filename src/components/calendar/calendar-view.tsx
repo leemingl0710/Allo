@@ -298,8 +298,8 @@ export function CalendarView({
       console.error(e);
       data = { events: sameFilters ? shownItems(ref.current) : [], companyDays: null, leaves: null };
     }
-    // 받는 사이 일정을 옮기고 있으면 지금 화면을 그대로 둔다 (저장이 끝나면 saveMove가 다시 불러온다)
-    if (moving.current > 0) throw new Error("일정을 옮기는 중입니다.");
+    // 받는 사이 일정을 옮기고 있으면 지금 화면을 그대로 둔다. 다른 달이나 필터로 바꿨으면 그린다 (저장이 끝나면 saveMove가 다시 불러온다)
+    if (moving.current > 0 && sameFilters) throw new Error("일정을 옮기는 중입니다.");
     // 읽지 못한 공유일 · 연차는 그려 둔 것을 쓴다 (필터와 상관없다)
     const events = data.events;
     const companyDays = data.companyDays ?? before?.companyDays ?? [];
