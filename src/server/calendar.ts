@@ -66,10 +66,10 @@ async function calendarItems(userId: string, q: Query) {
     canEdit: o.projectId ? roleOf.get(o.projectId) !== "VIEWER" : o.ownerId === userId,
     project: o.project,
     assignee: o.assignee,
+    // 설명은 길어서 뺀다. 일정 창이 열 때 따로 읽는다
     event: {
       id: o.id,
       title: o.title,
-      description: o.description,
       start: o.start.toISOString(),
       end: o.end.toISOString(),
       allDay: o.allDay,
