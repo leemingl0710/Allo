@@ -287,6 +287,28 @@ test("설정에서 다시 요청이 거절되어도 먼저 보낸 메일의 결�
   await expect(page.getByRole("status").filter({ hasText: "인증 메일을 보내지 못했습니다." })).toBeVisible();
 });
 
+test("설정에서 메일이 갔는지 알 수 없으면 기다렸다 다시 요청하라고 알리고, 온 번호는 쓸 수 있다", async ({ page }) => {
+  const id = uid();
+  await signup(page, `불확실${id}`, `k${id}@e2e.test`);
+  await go(page, "/settings");
+  const next = `k2${id}@e2e.test`;
+  const status = page.getByRole("status");
+  await holdSendStatus(page, async () => {
+    await readCode(next); // 발송이 끝난 뒤에 바꿔야 서버가 덮어쓰지 않는다
+    await expect.poll(async () => (await db.emailVerification.findFirst({ where: { email: next } }))?.sentAt).toBeTruthy();
+    await db.emailVerification.updateMany({ where: { email: next }, data: { sendFailedAt: new Date() } });
+  });
+  await page.getByLabel("이메일 (로그인 ID)").fill(next);
+  await page.getByRole("button", { name: "인증번호 받기" }).click();
+  await expect(status.filter({ hasText: "메일이 보내졌는지 확인하지 못했습니다. 메일이 오지 않았다면 잠시 후 다시 요청해 주세요." })).toBeVisible();
+  // 확실한 실패(10초)와 달리 60초를 기다리게 한다
+  await page.getByRole("button", { name: "인증번호 다시 받기" }).click();
+  await expect(status.filter({ hasText: /^[1-6]\d초 후에 다시 요청할 수 있습니다/ })).toBeVisible();
+  await page.getByLabel("이메일 변경 인증번호").fill(await readCode(next));
+  await page.getByRole("button", { name: "저장" }).first().click();
+  await expect(page.getByText("개인정보를 수정했습니다.")).toBeVisible();
+});
+
 test("이메일 변경은 새 주소 인증 필요", async ({ page }) => {
   const id = uid();
   await signup(page, `변경${id}`, `c${id}@e2e.test`);
