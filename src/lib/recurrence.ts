@@ -1,11 +1,12 @@
 import { RRule, rrulestr, type Weekday } from "rrule";
+import { TZ_OFFSET_MIN } from "./timezone";
+
+export { TZ_OFFSET_MIN };
 
 /**
  * 반복 규칙은 "앱 기준 시간대의 벽시계 시각"으로 계산해야 요일/날짜가 어긋나지 않는다.
  * rrule 라이브러리는 UTC로 계산하므로 오프셋만큼 밀어서(floating time) 계산한 뒤 되돌린다.
- * 기본값: 한국 표준시(+09:00, DST 없음)
  */
-export const TZ_OFFSET_MIN = Number(process.env.NEXT_PUBLIC_TZ_OFFSET_MINUTES ?? 540);
 const toFloating = (d: Date) => new Date(d.getTime() + TZ_OFFSET_MIN * 60_000);
 const fromFloating = (d: Date) => new Date(d.getTime() - TZ_OFFSET_MIN * 60_000);
 

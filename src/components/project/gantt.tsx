@@ -9,7 +9,7 @@ import { Button, ColorDot } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
 import { STATUS_META } from "@/lib/constants";
 import { addDays, displayEnd, formatRange, startOfAppDay } from "@/lib/dates";
-import { TZ_OFFSET_MIN } from "@/lib/recurrence";
+import { TZ_OFFSET_MIN } from "@/lib/timezone";
 import { EventDialog, type EventDialogState } from "@/components/event/event-dialog";
 import type { EventDTO, ProjectOption } from "@/components/event/types";
 

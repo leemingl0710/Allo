@@ -2,14 +2,23 @@
 
 import clsx from "clsx";
 import { Bell, LogOut, Plus, Settings } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { logoutAction } from "@/server/actions/auth";
 import { unlinkPushOnLogout } from "@/components/notifications/push-sync";
-import { EVENTS_CHANGED, EventDialog, type EventDialogState } from "@/components/event/event-dialog";
+import type { EventDialogState } from "@/components/event/event-dialog";
 import type { ProjectOption } from "@/components/event/types";
+import { toast } from "@/components/toast";
+import { EVENTS_CHANGED } from "@/lib/events-changed";
 import { arePagesStale, markPagesStale } from "@/lib/stale-pages";
+
+// 일정 창은 rrule까지 가져와 무겁다. 모든 화면에 뜨는 머리글이므로 창을 열 때 불러온다
+const loadEventDialog = () => import("@/components/event/event-dialog").then((m) => m.EventDialog);
+const EventDialog = dynamic(loadEventDialog, { ssr: false });
+/** 누르기 직전(마우스를 올리거나 초점이 올 때)에 미리 받아 둔다. 실패하면 누를 때 다시 받는다 */
+const preloadEventDialog = () => void loadEventDialog().catch(() => {});
 
 /** 상단 오른쪽: 일정 등록, 알림 기록 바로가기, 프로필 메뉴 */
 export function HeaderActions({
@@ -25,6 +34,8 @@ export function HeaderActions({
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
+  /** 한 번 연 뒤로는 계속 그려 둔다. 닫힐 때의 움직임이 보이게 */
+  const [dialogReady, setDialogReady] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   // 바깥을 누르거나 Esc를 누르면 프로필 메뉴를 닫는다
@@ -50,27 +61,43 @@ export function HeaderActions({
     return () => window.removeEventListener("popstate", onPop);
   }, [router]);
 
+  async function openDialog() {
+    try {
+      // 다 받은 뒤에 연다. 받지 못했을 때 그리면 화면 전체가 오류 화면으로 바뀐다
+      await loadEventDialog();
+    } catch {
+      toast("일정 창을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
+      return;
+    }
+    setDialogReady(true);
+    setDialog({ mode: "create" });
+  }
+
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1">
       <button
-        onClick={() => setDialog({ mode: "create" })}
+        onClick={openDialog}
+        onPointerEnter={preloadEventDialog}
+        onFocus={preloadEventDialog}
         className="mr-2 flex h-9 items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 text-sm font-medium text-white shadow-control transition hover:bg-brand-700 active:scale-[0.97] sm:px-3.5"
         aria-label="일정 등록"
       >
         <Plus size={16} />
         <span className="max-sm:hidden">일정 등록</span>
       </button>
-      <EventDialog
-        state={dialog}
-        onClose={() => setDialog(null)}
-        // 달력은 일정을 직접 불러오므로 다시 불러오게 알리고, 화면 전체는 다시 계산하지 않는다
-        onSaved={() => {
-          window.dispatchEvent(new Event(EVENTS_CHANGED));
-          if (path === "/calendar") markPagesStale(router.refresh);
-        }}
-        skipRefresh={path === "/calendar"}
-        projects={projects}
-      />
+      {dialogReady && (
+        <EventDialog
+          state={dialog}
+          onClose={() => setDialog(null)}
+          // 달력은 일정을 직접 불러오므로 다시 불러오게 알리고, 화면 전체는 다시 계산하지 않는다
+          onSaved={() => {
+            window.dispatchEvent(new Event(EVENTS_CHANGED));
+            if (path === "/calendar") markPagesStale(router.refresh);
+          }}
+          skipRefresh={path === "/calendar"}
+          projects={projects}
+        />
+      )}
       <Link
         href="/notifications"
         prefetch={false} // 이유는 사이드바 메뉴와 같다
