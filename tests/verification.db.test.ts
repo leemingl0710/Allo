@@ -1,0 +1,82 @@
+import { PrismaClient } from "@prisma/client";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * 인증 메일 요청 제한이 실제 DB의 잠금·트랜잭션에서도 맞는지 확인한다 (메일은 보내지 않는다).
+ * 요청 제한 기록을 모두 지우므로 TEST_DATABASE_URL을 직접 준 때만, 그리고 로컬 DB에서만 돈다.
+ *   TEST_DATABASE_URL=postgresql://allo:allo@localhost:5433/<DB> npx vitest run tests/verification.db.test.ts
+ */
+const url = process.env.TEST_DATABASE_URL;
+if (url && !["localhost", "127.0.0.1"].includes(new URL(url).hostname)) throw new Error("TEST_DATABASE_URL은 로컬 DB만 쓸 수 있습니다.");
+
+const state = vi.hoisted(() => ({ ip: "", after: [] as (() => Promise<unknown>)[] }));
+vi.mock("server-only", () => ({}));
+vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": state.ip }) }));
+vi.mock("next/server", () => ({ after: (fn: () => Promise<unknown>) => void state.after.push(fn) }));
+vi.mock("@/lib/email", () => ({
+  MailUncertainError: class extends Error {},
+  mailConfigured: () => true,
+  sendsRealMail: () => true,
+  sendMail: vi.fn(),
+  verificationMail: () => ({}),
+}));
+
+describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
+  let db: PrismaClient;
+  let issueCode: typeof import("@/lib/verification").issueCode;
+  let email: typeof import("@/lib/email");
+
+  beforeAll(async () => {
+    db = new PrismaClient({ datasourceUrl: url });
+    (globalThis as unknown as { prisma?: PrismaClient }).prisma = db;
+    ({ issueCode } = await import("@/lib/verification"));
+    email = await import("@/lib/email");
+  });
+  const clean = async () => {
+    await db.rateLimitHit.deleteMany();
+    await db.emailVerification.deleteMany({ where: { email: { endsWith: "@vdt.test" } } });
+  };
+  beforeEach(async () => {
+    await clean();
+    state.after = [];
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterAll(async () => {
+    if (!db) return;
+    await clean();
+    await db.$disconnect();
+  });
+
+  /** 서로 다른 IP와 주소에서 한꺼번에 n번 요청하고, 받아들인 수를 돌려준다 */
+  const burst = async (tag: string, n: number) => {
+    const results = [];
+    for (let i = 0; i < n; i++) {
+      state.ip = `203.0.113.${i + 1}`;
+      results.push(issueCode(`${tag}${i}@vdt.test`, "SIGNUP"));
+      await Promise.resolve(); // headers()를 읽은 뒤 다음 IP로 바꾼다
+    }
+    return (await Promise.allSettled(results)).filter((r) => r.status === "fulfilled").length;
+  };
+  const flush = () => Promise.all(state.after.splice(0).map((fn) => fn()));
+  const total = () => db.rateLimitHit.count({ where: { key: "mail:total" } });
+
+  it("장애 동안 전체 한도까지 찬 요청이 모두 실패하면 자리가 돌아와 바로 다시 받는다", async () => {
+    vi.mocked(email.sendMail).mockRejectedValue(new Error("down"));
+    expect(await burst("a", 70)).toBe(60);
+    expect(await total()).toBe(60);
+    await flush();
+    expect(await db.rateLimitHit.count({ where: { NOT: { key: { startsWith: "fail-" } } } })).toBe(0);
+    expect(await db.rateLimitHit.count({ where: { key: { startsWith: "fail-" } } })).toBe(120);
+    vi.mocked(email.sendMail).mockResolvedValue(undefined);
+    expect(await burst("b", 5)).toBe(5);
+    await flush();
+    expect(await total()).toBe(5);
+  }, 60_000);
+
+  it("결과를 알 수 없으면 자리를 돌려주지 않는다", async () => {
+    vi.mocked(email.sendMail).mockRejectedValue(new email.MailUncertainError("?"));
+    expect(await burst("c", 3)).toBe(3);
+    await flush();
+    expect(await total()).toBe(3);
+  });
+});

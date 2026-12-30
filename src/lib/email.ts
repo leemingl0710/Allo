@@ -78,6 +78,16 @@ export function definitelyNotAccepted(e: unknown, bodyStarted: boolean) {
   return code === "EENVELOPE" || (typeof responseCode === "number" && responseCode >= 400 && responseCode < 600);
 }
 
+/**
+ * 서버가 연결을 닫겠다고 알린 응답인지. Gmail은 한동안 쉰 연결을 421이나 451 4.4.2로 닫는데,
+ * 이 안내가 다음 메일의 MAIL FROM 응답으로 읽히면 EENVELOPE, 기다리던 응답이 없을 때 읽히면 EPROTOCOL이 된다.
+ * 메일이 아니라 연결의 문제이므로 새 연결로는 보낼 수 있다. (451의 다른 세부 코드는 일시적인 거절이라 제외)
+ */
+export function isClosingNotice(e: unknown) {
+  const { code, responseCode, response } = (e ?? {}) as { code?: unknown; responseCode?: unknown; response?: unknown };
+  return code === "EPROTOCOL" || responseCode === 421 || (typeof response === "string" && /^451[ -]4\.4\.2\b/.test(response));
+}
+
 const GMAIL_SMTP = {
   host: "smtp.gmail.com",
   port: 465,
@@ -152,8 +162,11 @@ async function sendViaGmail(mail: Mail, user: string, pass: string) {
       await gmailTransporter(user, pass).sendMail(message);
     } catch (e) {
       // 본문을 보내기 시작한 뒤라면 Gmail이 이미 받았을 수 있으므로 다시 보내지 않는다 (같은 메일이 두 통 간다)
-      if (bodyStarted || !isConnectionError(e)) throw e;
-      // 쉬는 동안(서버 일시 정지 등) 끊긴 연결을 다시 썼을 수 있다: 이 메일만 따로 새 연결로 한 번 다시 보낸다.
+      // (EENVELOPE는 본문 전 단계의 거절이다. bodyStarted가 참이어도 버리려고 읽은 것이다: definitelyNotAccepted 참고)
+      const beforeBody = !bodyStarted || (e as { code?: unknown } | null)?.code === "EENVELOPE";
+      if (!beforeBody || !(isConnectionError(e) || isClosingNotice(e))) throw e;
+      bodyStarted = false; // 버리려고 읽은 표시가 남아 있으면 다시 보낸 결과를 잘못 판단한다
+      // 쉬는 동안(서버 일시 정지, 유휴 시간 초과 등) 끊긴 연결을 다시 썼을 수 있다: 이 메일만 따로 새 연결로 한 번 다시 보낸다.
       // 공유 풀은 닫지 않는다(다른 요청의 메일이 줄 서 있을 수 있고, 풀은 끊긴 연결을 스스로 버린다).
       console.warn("Gmail SMTP 연결 오류, 새 연결로 다시 보냅니다", e);
       const once = trackBody(nodemailer.createTransport({ ...GMAIL_SMTP, auth: { user, pass } }));
@@ -183,6 +196,11 @@ async function sendViaResend(mail: Mail, key: string) {
     text: mail.text,
   });
   if (error) {
+    // 응답을 받지 못했거나(statusCode 없음) 5xx면 Resend가 이미 받았을 수 있다. 확실한 실패는 4xx 거절뿐이다
+    if (!(typeof error.statusCode === "number" && error.statusCode < 500)) {
+      console.error("메일 발송 결과를 알 수 없음 (Resend)", error);
+      throw new MailUncertainError(error.message);
+    }
     console.error("메일 발송 실패 (Resend)", error);
     throw new Error(error.message);
   }
