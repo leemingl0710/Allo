@@ -92,19 +92,45 @@ test("아이디로 로그인", async ({ page }) => {
   await expect(page).toHaveURL(/\/today/);
 });
 
-test("뒤에서 도는 요청은 세션 쿠키를 다시 심지 않는다 (로그아웃 뒤 되살아남 방지)", async ({ page }) => {
+const isSession = (c: { name: string }) => c.name.includes("authjs.session-token");
+
+test("로그아웃 뒤 늦게 온 응답이 세션 쿠키를 되살려도 로그아웃 상태를 지킨다", async ({ page, context }) => {
   const id = uid();
-  await signup(page, `쿠키${id}`, `k${id}@e2e.test`);
-  const setsSession = async (headers: Record<string, string>) => {
-    const res = await page.request.get("/memos", { headers });
-    expect(res.status()).toBe(200);
-    expect(res.url()).toMatch(/\/memos$/); // 로그인 화면으로 넘어가지 않았는지
-    return res.headersArray().some((h) => h.name.toLowerCase() === "set-cookie" && /session-token[^=]*=[^;]/.test(h.value));
-  };
-  expect(await setsSession({ accept: "*/*", rsc: "1", "next-router-prefetch": "1" })).toBe(false);
-  expect(await setsSession({ accept: "*/*", rsc: "1" })).toBe(false);
-  // 화면을 열 때는 지금처럼 세션이 연장된다
-  expect(await setsSession({ accept: "text/html" })).toBe(true);
+  await signup(page, `되살림${id}`, `r${id}@e2e.test`);
+  // 로그아웃 전에 출발한 요청의 응답이 심을 쿠키
+  const late = (await context.cookies()).filter(isSession);
+  expect(late.length).toBeGreaterThan(0);
+  await go(page, "/logout");
+  await expect(page).toHaveURL(/\/login/);
+
+  await context.addCookies(late);
+  await go(page, "/today");
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByLabel("아이디 또는 이메일")).toBeVisible();
+  expect((await context.cookies()).filter(isSession)).toEqual([]);
+
+  // 같은 계정으로 다시 로그인하면 정상으로 쓴다
+  await page.getByLabel("아이디 또는 이메일").fill(`ur${id}`);
+  await page.getByLabel("비밀번호").fill("password123!");
+  await page.getByRole("button", { name: "로그인" }).click();
+  await expect(page).toHaveURL(/\/today/);
+  await page.reload();
+  await expect(page).toHaveURL(/\/today/);
+});
+
+test("새로고침 없이 앱 안에서 이동해도 세션이 연장된다", async ({ page, context }) => {
+  const id = uid();
+  await signup(page, `연장${id}`, `x${id}@e2e.test`);
+  await page.waitForLoadState("networkidle");
+  // 만료가 얼마 남지 않은 것처럼 바꾼다
+  const soon = Math.floor(Date.now() / 1000) + 3600;
+  await context.addCookies((await context.cookies()).filter(isSession).map((c) => ({ ...c, expires: soon })));
+  let documents = 0;
+  page.on("request", (r) => r.isNavigationRequest() && documents++);
+  await page.getByRole("link", { name: "메모", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/memos/);
+  await expect.poll(async () => (await context.cookies()).find(isSession)?.expires ?? 0).toBeGreaterThan(soon + 86400);
+  expect(documents).toBe(0);
 });
 
 test("이메일 변경은 새 주소 인증 필요", async ({ page }) => {

@@ -1,15 +1,22 @@
 import NextAuth from "next-auth";
-import type { NextFetchEvent, NextMiddleware, NextRequest } from "next/server";
+import { NextResponse, type NextFetchEvent, type NextMiddleware, type NextRequest } from "next/server";
 import { authConfig } from "./auth.config";
-import { dropSessionRefresh, keepSessionRefresh } from "@/lib/session-cookie";
+import { isSecureCookie, isSessionCookie, sessionId, SIGNED_OUT_COOKIE } from "@/lib/signed-out";
 
 // auth는 미들웨어로 바로 쓸 수 있지만 타입 정의에는 그 호출 형태가 빠져 있다
 const auth = NextAuth(authConfig).auth as unknown as NextMiddleware;
 
 export default async function middleware(req: NextRequest, ev: NextFetchEvent) {
-  const res = await auth(req, ev);
-  if (res && !keepSessionRefresh(req.nextUrl.pathname, req.headers.get("accept"))) dropSessionRefresh(res.headers);
-  return res;
+  const signedOut = req.cookies.get(SIGNED_OUT_COOKIE)?.value;
+  // 로그아웃한 세션이 늦게 온 응답으로 되살아났으면 쿠키를 지우고 같은 주소를 다시 연다
+  if (signedOut && (await sessionId(req.headers)) === signedOut) {
+    const res = NextResponse.redirect(req.nextUrl, 307);
+    for (const { name } of req.cookies.getAll())
+      if (isSessionCookie(name))
+        res.cookies.set(name, "", { path: "/", maxAge: 0, httpOnly: true, sameSite: "lax", secure: isSecureCookie(name) });
+    return res;
+  }
+  return auth(req, ev);
 }
 
 export const config = {
