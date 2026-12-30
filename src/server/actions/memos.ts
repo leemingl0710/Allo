@@ -1,12 +1,12 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { ForbiddenError, requireItemAccess, requireProject } from "@/lib/authz";
 import { memoSchema } from "@/lib/validators";
 import { toMemoDTOs } from "@/server/dto";
 import { run, UserError } from "../action-utils";
+import { revalidateMemos } from "../revalidate";
 
 const editableInclude = {
   project: { select: { id: true, name: true, color: true } },
@@ -54,7 +54,7 @@ export async function createMemo(input: unknown) {
     const data = memoSchema.parse(input);
     const links = await resolveLinks(user.id, data);
     const m = await db.memo.create({ data: { ...data, ...links, ownerId: user.id } });
-    revalidatePath("/", "layout");
+    revalidateMemos([links.projectId]);
     return { id: m.id };
   });
 }
@@ -67,24 +67,24 @@ export async function updateMemo(id: string, input: unknown) {
     const links = await resolveLinks(user.id, data);
     if (!links.projectId && m.ownerId !== user.id) throw new UserError("다른 사람의 메모를 개인 메모로 옮길 수 없습니다.");
     await db.memo.update({ where: { id }, data: { ...data, ...links } });
-    revalidatePath("/", "layout");
+    revalidateMemos([m.projectId, links.projectId]);
   });
 }
 
 export async function toggleMemoPin(id: string, pinned: boolean) {
   return run(async () => {
     const user = await requireUser();
-    await loadEditable(user.id, id);
+    const { memo } = await loadEditable(user.id, id);
     await db.memo.update({ where: { id }, data: { pinned } });
-    revalidatePath("/", "layout");
+    revalidateMemos([memo.projectId]);
   });
 }
 
 export async function deleteMemo(id: string) {
   return run(async () => {
     const user = await requireUser();
-    await loadEditable(user.id, id);
+    const { memo } = await loadEditable(user.id, id);
     await db.memo.delete({ where: { id } });
-    revalidatePath("/", "layout");
+    revalidateMemos([memo.projectId]);
   });
 }
