@@ -225,6 +225,14 @@ test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오�
   await page.waitForTimeout(500);
   await expect(event).toBeVisible();
   await page.getByRole("button", { name: "월", exact: true }).click();
+  // 공휴일 표시는 서버가 답하지 않아도 바뀐다 (공휴일이 없는 달이면 건너뛴다)
+  const holidays = page.locator(".allo-holiday");
+  if (await holidays.count()) {
+    await page.getByRole("checkbox", { name: /공휴일/ }).uncheck();
+    await expect(holidays).toHaveCount(0);
+    await expect(event).toBeVisible();
+    await page.getByRole("checkbox", { name: /공휴일/ }).check();
+  }
   await page.unroute("**/api/calendar*");
   await db.event.deleteMany({ where: { ownerId: me.id } });
   await event.click();
