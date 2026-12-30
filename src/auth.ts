@@ -1,28 +1,44 @@
 import { cache } from "react";
-import NextAuth from "next-auth";
+import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { authConfig } from "./auth.config";
 import { db } from "@/lib/db";
+import { sendsRealMail } from "@/lib/email";
+import { clientIp, loginRules } from "@/lib/rate-limit";
 import { addSignedOut, sessionId, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
+import { takeAttempt } from "@/server/attempts";
+
+/** 로그인 시도 횟수를 넘겼다. notice는 화면에 보여 줄 안내 */
+export class LoginLimitedError extends CredentialsSignin {
+  code = "limited";
+  constructor(readonly notice: string) {
+    super();
+  }
+}
 
 const nextAuth = NextAuth({
   ...authConfig,
   providers: [
     Credentials({
       credentials: { login: {}, password: {} },
-      async authorize(raw) {
+      async authorize(raw, request) {
         const parsed = loginSchema.safeParse(raw);
         if (!parsed.success) return null;
         // '@'가 있으면 이메일, 없으면 아이디로 찾는다
         const { login } = parsed.data;
         const user = await db.user.findUnique({ where: login.includes("@") ? { email: login } : { username: login } });
+        // 로그인 화면과 /api/auth 어느 쪽으로 와도 여기를 지난다
+        const by = { ip: clientIp(request.headers), realMail: sendsRealMail() };
+        const attempt = await takeAttempt(loginRules({ ...by, account: user?.id ?? login }));
+        if (attempt.limited !== null) throw new LoginLimitedError(attempt.limited);
         if (!user) return null;
         const ok = await bcrypt.compare(parsed.data.password, user.passwordHash);
         if (!ok) return null;
+        await attempt.refund();
         return { id: user.id, email: user.email, name: user.name };
       },
     }),

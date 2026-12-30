@@ -2,7 +2,7 @@
 
 import bcrypt from "bcryptjs";
 import { AuthError } from "next-auth";
-import { signIn, signOut } from "@/auth";
+import { LoginLimitedError, signIn, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { codeSchema, emailSchema, signupSchema, usernameSchema } from "@/lib/validators";
@@ -95,7 +95,12 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
     throw e;
   }
   // ?welcome=1 → 첫 화면에서 가입 완료 안내를 띄운다 (WelcomeNotice)
-  await signIn("credentials", { login: email, password, redirectTo: "/today?welcome=1" });
+  try {
+    await signIn("credentials", { login: email, password, redirectTo: "/today?welcome=1" });
+  } catch (e) {
+    if (e instanceof AuthError) return { error: "가입은 완료되었습니다. 잠시 후 로그인 화면에서 로그인해 주세요." };
+    throw e;
+  }
 }
 
 export async function loginAction(_: FormState, form: FormData): Promise<FormState> {
@@ -106,6 +111,7 @@ export async function loginAction(_: FormState, form: FormData): Promise<FormSta
       redirectTo: isJoinPath(String(form.get("next") ?? "")) ? String(form.get("next")) : "/today",
     });
   } catch (e) {
+    if (e instanceof LoginLimitedError) return { error: e.notice };
     if (e instanceof AuthError) return { error: "아이디(이메일) 또는 비밀번호가 올바르지 않습니다." };
     throw e;
   }

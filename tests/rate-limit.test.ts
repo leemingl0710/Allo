@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   checkFailureLimit,
   clientIp,
+  currentPasswordRules,
   ipBucket,
+  loginRules,
   MAIL_FAILURE_LIMITS,
   MAIL_LIMITS,
   mailFailureRules,
@@ -85,6 +87,37 @@ describe("사용자별 제한", () => {
     for (let i = 0; i < 5; i++) expect(await takeRateLimit(tx, mailRules({ ip: ipOf(i), userId: "u1", realMail: true }), at(0))).toBeNull();
     expect(await takeRateLimit(tx, mailRules({ ip: ipOf(9), userId: "u1", realMail: true }), at(0))).toMatch(/10분 후/);
     expect(await takeRateLimit(tx, mailRules({ ip: ipOf(9), userId: "u2", realMail: true }), at(0))).toBeNull();
+  });
+});
+
+describe("로그인 · 현재 비밀번호 제한", () => {
+  const login = (ip: string, account: string, realMail = true) => loginRules({ ip, account, realMail });
+
+  it("계정은 IP가 달라도 10분에 10번까지, 다른 계정은 영향이 없다", async () => {
+    const { tx } = fakeTx();
+    for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, login(ipOf(i), "u1"), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(50), "u1"), at(MIN))).toBe("로그인 시도가 너무 많습니다. 9분 후에 다시 시도해 주세요.");
+    expect(await takeRateLimit(tx, login(ipOf(50), "u2"), at(MIN))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(50), "u1"), at(10 * MIN))).toBeNull();
+  });
+
+  it("IP는 계정이 달라도 10분에 30번까지 받는다", async () => {
+    const { tx } = fakeTx();
+    for (let i = 0; i < 30; i++) expect(await takeRateLimit(tx, login("203.0.113.7", `u${i}`), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, login("203.0.113.7", "u99"), at(0))).toMatch(/^로그인 시도가 너무 많습니다\. 10분 후/);
+  });
+
+  it("개발용 메일함의 localhost 요청은 IP로 세지 않고 계정으로만 센다", () => {
+    expect(login("127.0.0.1", "u1", false).map((r) => r.key.split(":")[0])).toEqual(["login-account"]);
+    expect(login("127.0.0.1", "u1").map((r) => r.key.split(":")[0])).toEqual(["login-ip", "login-account"]);
+  });
+
+  it("현재 비밀번호는 사용자별로 10분에 10번까지, 로그인과 따로 센다", async () => {
+    const { tx } = fakeTx();
+    for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, currentPasswordRules("u1"), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, currentPasswordRules("u1"), at(0))).toBe("비밀번호를 여러 번 잘못 입력했습니다. 10분 후에 다시 시도해 주세요.");
+    expect(await takeRateLimit(tx, currentPasswordRules("u2"), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, login("203.0.113.7", "u1"), at(0))).toBeNull();
   });
 });
 

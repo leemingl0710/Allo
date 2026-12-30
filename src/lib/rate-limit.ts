@@ -30,6 +30,18 @@ export const MAIL_FAILURE_LIMITS = {
   email: [{ ms: 10 * MIN, max: 10 }],
 } satisfies Record<string, Window[]>;
 
+/**
+ * 비밀번호 확인 · 아이디 중복 확인 제한. 비밀번호는 틀린 횟수만 센다 (맞으면 기록을 지운다).
+ * 계정 제한은 남이 채워도 주인이 오래 막히지 않게 한 시간 안에 풀리는 창만 두고,
+ * IP 제한은 한 사무실이 IP 하나를 함께 쓸 수 있어 넉넉히 둔다.
+ */
+export const ATTEMPT_LIMITS = {
+  loginIp: [{ ms: 10 * MIN, max: 30 }, { ms: DAY, max: 200 }],
+  loginAccount: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
+  /** 로그인한 사용자의 현재 비밀번호 확인 (비밀번호 변경 · 탈퇴 등을 합쳐서) */
+  currentPassword: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
+} satisfies Record<string, Window[]>;
+
 export const TOTAL_LIMIT_MESSAGE = "요청이 많아 잠시 후 다시 시도해 주세요.";
 
 export type RateRule = { key: string; windows: Window[]; message: (waitMs: number) => string };
@@ -95,9 +107,24 @@ export function mailFailureRules(by: Requester & { email: string }): RateRule[] 
   return rules;
 }
 
-export function waitMessage(waitMs: number) {
+/** 로그인 한 번에 적용할 제한. account는 사용자 id, 없는 계정이면 입력한 아이디·이메일 */
+export function loginRules(by: Requester & { account: string }): RateRule[] {
+  const message = (ms: number) => waitMessage(ms, "로그인 시도가 너무 많습니다.");
+  const rules: RateRule[] = [];
+  if (countsIp(by)) rules.push({ key: hashed("login-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.loginIp, message });
+  rules.push({ key: hashed("login-account", by.account), windows: ATTEMPT_LIMITS.loginAccount, message });
+  return rules;
+}
+
+/** 현재 비밀번호 확인 한 번에 적용할 제한 */
+export function currentPasswordRules(userId: string): RateRule[] {
+  const message = (ms: number) => waitMessage(ms, "비밀번호를 여러 번 잘못 입력했습니다.");
+  return [{ key: hashed("password", userId), windows: ATTEMPT_LIMITS.currentPassword, message }];
+}
+
+export function waitMessage(waitMs: number, reason = "요청이 너무 많습니다.") {
   const min = Math.max(1, Math.ceil(waitMs / MIN));
-  return `요청이 너무 많습니다. ${min < 60 ? `${min}분` : `${Math.ceil(min / 60)}시간`} 후에 다시 시도해 주세요.`;
+  return `${reason} ${min < 60 ? `${min}분` : `${Math.ceil(min / 60)}시간`} 후에 다시 시도해 주세요.`;
 }
 
 /** 지금 요청하려면 더 기다려야 하는 시간(ms). 0이면 바로 가능. hits는 최근 것부터 */

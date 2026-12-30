@@ -8,6 +8,7 @@ import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
 import { checkCode, consumeCode, issueCode, sendStatus } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
+import { verifyCurrentPassword } from "../attempts";
 import { leaveCompanyBlock } from "@/lib/company";
 import { markDueTodosChanged } from "@/lib/reminders";
 import { getOwnedSharedProjects } from "../queries";
@@ -62,8 +63,7 @@ export async function changePassword(input: unknown) {
   return run(async () => {
     const user = await requireUser();
     const { currentPassword, newPassword } = changePasswordSchema.parse(input);
-    const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
-    if (!(await bcrypt.compare(currentPassword, u.passwordHash))) throw new UserError("현재 비밀번호가 올바르지 않습니다.");
+    await verifyCurrentPassword(user.id, currentPassword, "현재 비밀번호가 올바르지 않습니다.");
     await db.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(newPassword, 10) } });
   });
 }
@@ -78,8 +78,7 @@ export async function deleteAccount(input: unknown) {
   const res = await run(async () => {
     const user = await requireUser();
     const { password, decisions } = withdrawSchema.parse(input);
-    const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
-    if (!(await bcrypt.compare(password, u.passwordHash))) throw new UserError("비밀번호가 올바르지 않습니다.");
+    await verifyCurrentPassword(user.id, password, "비밀번호가 올바르지 않습니다.");
 
     const shared = await getOwnedSharedProjects(user.id);
     await db.$transaction(async (tx) => {

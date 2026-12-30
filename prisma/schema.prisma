@@ -304,10 +304,10 @@ model EmailVerification {
   @@index([email, purpose])
 }
 
-/// 요청 제한 기록: 인증 메일을 요청할 때마다 key별로 한 줄. 하루 지난 기록은 요청 때 지운다 (src/lib/rate-limit.ts)
+/// 요청 제한 기록: 인증 메일 요청 · 비밀번호 확인 등 제한하는 요청마다 key별로 한 줄. 하루 지난 기록은 요청 때 지운다 (src/lib/rate-limit.ts)
 model RateLimitHit {
   id        String   @id @default(cuid())
-  /// "ip:해시" / "user:해시" / "mail:total"
+  /// "<종류>:해시" 또는 "mail:total"
   key       String
   createdAt DateTime @default(now())
 

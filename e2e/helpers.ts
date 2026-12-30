@@ -70,6 +70,15 @@ export async function signup(
   await expect(page).toHaveURL(/\/today/);
 }
 
+/** 로그인 화면에서 로그인을 누른다 (결과는 부르는 쪽에서 확인) */
+export async function submitLogin(page: Page, login: string, password: string) {
+  await page.getByLabel("아이디 또는 이메일").fill(login);
+  await page.getByLabel("비밀번호").fill(password);
+  const done = page.waitForResponse((r) => r.request().method() === "POST");
+  await page.getByRole("button", { name: "로그인" }).click();
+  await done;
+}
+
 export async function createProject(page: Page, name: string) {
   await page.getByRole("button", { name: "프로젝트 추가" }).click();
   const dialog = page.getByRole("dialog");
