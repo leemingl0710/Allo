@@ -64,6 +64,18 @@ describe.skipIf(!url)("요청 제한 함수 (DB)", () => {
     expect(await count(open)).toBe(0);
   });
 
+  it("잠금이 풀리지 않으면 끝없이 기다리지 않고 오류로 끝난다", { timeout: 40_000 }, async () => {
+    const r = rule("stuck", { ms: MIN, max: 10 });
+    await db.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rate:${r.key}`}))`;
+        await expect(takeRateLimit(db, [r])).rejects.toThrow(/lock timeout/);
+      },
+      { timeout: 30_000 },
+    );
+    expect((await takeRateLimit(db, [r])).limited).toBeNull();
+  });
+
   it("돌려준 id로 기록을 지우면 그만큼 다시 받는다", async () => {
     const r = rule("refund", { ms: MIN, max: 1 });
     const taken = await takeRateLimit(db, [r]);

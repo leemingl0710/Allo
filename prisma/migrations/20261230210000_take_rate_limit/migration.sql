@@ -3,11 +3,14 @@
 -- 통과하면 모두 기록하고 행을 돌려주지 않는다. 걸리면 기록하지 않고, 걸린 rule의 순번(0부터)과 기다릴 시간(ms)을 돌려준다.
 --
 -- 잠금은 트랜잭션 잠금만 쓰므로 pgbouncer의 transaction 모드에서도 된다.
+-- lock_timeout은 이 함수 안에서만 적용된다. 잠금이 풀리지 않으면 연결을 붙잡고 있지 말고 오류로 끝낸다.
+-- 15초는 인증번호 발송 트랜잭션(verification.ts)이 줄을 서서 기다리는 상한과 같다.
 -- VOLATILE이어야 한다: 그래야 안쪽 SELECT가 잠금을 기다리는 동안 커밋된 기록까지 본다.
 CREATE OR REPLACE FUNCTION take_rate_limit(rules jsonb, at_time timestamp(3) DEFAULT NULL)
 RETURNS TABLE (rule_index integer, wait_ms integer)
 LANGUAGE plpgsql
 VOLATILE
+SET lock_timeout = '15s'
 AS $$
 DECLARE
   rule jsonb;
