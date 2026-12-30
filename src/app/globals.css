@@ -425,6 +425,17 @@
 .fc .fc-dayGridMonth-view .fc-daygrid-day-frame {
   min-height: 4.5rem;
 }
+/*
+ * 끌어서 고른 날짜의 바탕색을 칸 전체에 채운다.
+ * FullCalendar는 이 색을 칸(td) 안쪽 상자(frame)의 높이만큼만 칠하는데, 같은 주에 일정이 많은 날이 있으면
+ * td만 늘어나고 frame은 그대로라 위쪽만 칠해진다. frame 대신 td를 위치 기준으로 삼으면 td 높이만큼 채워진다.
+ */
+.fc td.fc-daygrid-day {
+  position: relative;
+}
+.fc td.fc-daygrid-day .fc-daygrid-day-frame {
+  position: static;
+}
 .fc .fc-daygrid-day {
   transition: background-color var(--duration-fast) var(--ease-soft);
 }
