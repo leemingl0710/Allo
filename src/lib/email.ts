@@ -106,8 +106,7 @@ const GMAIL_SMTP = {
   socketTimeout: 10_000,
 };
 
-// maxRequeues는 nodemailer가 지원하지만 타입 정의(@types/nodemailer)에 빠져 있어 덧붙인다
-function poolOptions(user: string, pass: string): SMTPPool.Options & { maxRequeues: number } {
+function poolOptions(user: string, pass: string): SMTPPool.Options {
   return { ...GMAIL_SMTP, auth: { user, pass }, pool: true, maxConnections: 3, maxRequeues: 1 };
 }
 
