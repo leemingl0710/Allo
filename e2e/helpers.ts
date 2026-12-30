@@ -70,6 +70,14 @@ export async function signup(
   await expect(page).toHaveURL(/\/today/);
 }
 
+/** 프로필 메뉴에서 로그아웃하고 로그인 화면까지 기다린다 */
+export async function logout(page: Page) {
+  await page.getByRole("button", { name: "프로필 메뉴" }).click();
+  await page.getByRole("menuitem", { name: "로그아웃" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  await page.waitForLoadState("networkidle");
+}
+
 /** 로그인 화면에서 로그인을 누른다 (결과는 부르는 쪽에서 확인) */
 export async function submitLogin(page: Page, login: string, password: string) {
   await page.getByLabel("아이디 또는 이메일").fill(login);

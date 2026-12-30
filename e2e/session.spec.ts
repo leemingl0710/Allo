@@ -62,3 +62,17 @@ test("모든 기기에서 로그아웃하면 이 기기와 다른 기기가 모�
   await submitLogin(page, email, "password123!");
   await expect(page).toHaveURL(/\/today/);
 });
+
+test("/logout 주소를 열어도 쓸 수 있는 세션은 그대로 두고, 계정이 없으면 세션을 지운다", async ({ page }) => {
+  const id = uid();
+  const email = `o${id}@e2e.test`;
+  await signup(page, `주소${id}`, email);
+  await go(page, "/logout");
+  await expect(page).toHaveURL(/\/today/);
+  expect((await sessionCookies(page)).length).toBeGreaterThan(0);
+
+  await db.user.delete({ where: { email } });
+  await go(page, "/today");
+  await expect(page).toHaveURL(/\/login/);
+  expect(await sessionCookies(page)).toEqual([]);
+});

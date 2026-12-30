@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { db } from "./db";
-import { go, readCode, requestCode, signup, signupField, uid } from "./helpers";
+import { go, logout, readCode, requestCode, signup, signupField, uid } from "./helpers";
 
 test("가입 이메일 인증: 틀린 번호 · 중복 이메일 · 인증 전 가입 불가", async ({ page }) => {
   const id = uid();
@@ -85,7 +85,7 @@ test("가입 유형 선택 → 정보 입력 → 뒤로 가기 → 다시 선택
 test("아이디로 로그인", async ({ page }) => {
   const id = uid();
   await signup(page, `아이디${id}`, `l${id}@e2e.test`);
-  await go(page, "/logout");
+  await logout(page);
   await go(page, "/login");
   await page.getByLabel("아이디 또는 이메일").fill(`ul${id}`);
   await page.getByLabel("비밀번호").fill("password123!");
@@ -101,8 +101,7 @@ test("로그아웃 뒤 늦게 온 응답이 세션 쿠키를 되살려도 로그
   // 로그아웃 전에 출발한 요청의 응답이 심을 쿠키
   const late = (await context.cookies()).filter(isSession);
   expect(late.length).toBeGreaterThan(0);
-  await go(page, "/logout");
-  await expect(page).toHaveURL(/\/login/);
+  await logout(page);
 
   await context.addCookies(late);
   await go(page, "/today");
@@ -123,11 +122,9 @@ test("다른 계정으로 로그인했다 로그아웃한 뒤에도 먼저 로�
   const id = uid();
   await signup(page, `먼저${id}`, `f${id}@e2e.test`);
   const late = (await context.cookies()).filter(isSession);
-  await go(page, "/logout");
-  await expect(page).toHaveURL(/\/login/);
+  await logout(page);
   await signup(page, `나중${id}`, `g${id}@e2e.test`);
-  await go(page, "/logout");
-  await expect(page).toHaveURL(/\/login/);
+  await logout(page);
 
   await context.addCookies(late);
   await go(page, "/today");
