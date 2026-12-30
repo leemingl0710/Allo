@@ -7,6 +7,9 @@ import { handleResult, toast } from "@/components/toast";
 import { SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
 import { ROLE_LABEL, type Role } from "@/lib/permissions";
 
+/** 주소 입력이 이만큼 멈추면 다 고친 것으로 본다 */
+const TYPING_PAUSE_MS = 800;
+
 type SendResult = Exclude<Awaited<ReturnType<typeof waitForSend>>, "stale">;
 
 /** 실패로 남았어도 메일은 왔을 수 있으니 번호 입력칸은 그대로 둔다 */
@@ -29,31 +32,31 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
   // 메일은 서버가 응답한 뒤에 보내므로 결과를 따로 확인한다. sendSeq가 바뀌면(새 요청·저장·화면 이동) 이전 확인은 버린다.
   const sendSeq = useRef(0);
   useEffect(() => () => void sendSeq.current++, []);
-  // 지금 입력칸의 주소. 발송 결과는 보낸 주소와 같을 때만 알린다
-  const address = useRef(user.email);
-  // 주소를 고치는 도중에 나온 결과. 보낸 주소로 되돌리면 그때 알린다
-  const heldResult = useRef<{ to: string; status: SendResult } | null>(null);
-  const emailChanged = normalizeEmail(email) !== user.email;
-  const codeSent = emailChanged && sentTo === normalizeEmail(email);
+  const [sendResult, setSendResult] = useState<{ to: string; status: SendResult } | null>(null);
+  const address = normalizeEmail(email);
+  const emailChanged = address !== user.email;
+  const codeSent = emailChanged && sentTo === address;
+
+  // 발송 결과는 입력칸이 보낸 주소일 때만 알린다. 고치는 도중에 나온 결과는 보낸 주소로 되돌렸을 때 알리고,
+  // 다른 주소를 치다가 보낸 주소를 잠깐 지나갈 때는 알리지 않도록 입력이 멈추기를 기다린다.
+  useEffect(() => {
+    if (sendResult?.to !== address) return;
+    const timer = setTimeout(() => {
+      setSendResult(null);
+      notifySendResult(sendResult.status);
+    }, TYPING_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [sendResult, address, email]);
 
   function dropSendResult() {
-    heldResult.current = null;
+    setSendResult(null);
     return ++sendSeq.current;
-  }
-
-  function changeEmail(value: string) {
-    setEmail(value);
-    address.current = normalizeEmail(value);
-    const held = heldResult.current;
-    if (held?.to !== address.current) return;
-    heldResult.current = null;
-    notifySendResult(held.status);
   }
 
   async function sendCode() {
     setBusy(true);
     const before = sendSeq.current;
-    const to = normalizeEmail(email);
+    const to = address;
     const res = await requestEmailChangeCode(email);
     setBusy(false);
     if (!handleResult(res, "새 이메일로 인증번호를 보내는 중입니다…")) return;
@@ -64,9 +67,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
     // 새 요청이 받아들여졌을 때만 이전 확인을 버린다
     const seq = dropSendResult();
     const status = id ? await waitForSend(() => emailChangeCodeStatus(id), () => sendSeq.current !== seq) : "unknown";
-    if (status === "stale") return;
-    if (address.current === to) notifySendResult(status);
-    else heldResult.current = { to, status };
+    if (status !== "stale") setSendResult({ to, status });
   }
 
   return (
@@ -90,7 +91,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
           <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} />
         </Field>
         <Field label="이메일 (로그인 ID)" hint={emailChanged ? "이메일을 바꾸려면 새 주소로 받은 인증번호가 필요합니다." : undefined}>
-          <Input type="email" value={email} onChange={(e) => changeEmail(e.target.value)} required />
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </Field>
       </div>
       {emailChanged && (

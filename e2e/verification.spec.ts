@@ -253,8 +253,20 @@ test("설정에서 이메일을 고쳤다가 되돌리면 발송 실패를 그�
   await expect(field).toHaveValue(`${second}x`);
   await expect.poll(() => checked).toBeTruthy();
   await expect(failed).toHaveCount(0);
+  // 다른 주소를 치다가 보낸 주소를 잠깐 지나가는 동안에는 알리지 않는다
+  await page.evaluate(() => {
+    const w = window as unknown as { toasts: number };
+    w.toasts = 0;
+    window.addEventListener("allo:toast", () => w.toasts++);
+  });
+  const toasts = () => page.evaluate(() => (window as unknown as { toasts: number }).toasts);
+  await field.press("Backspace");
+  await field.press("y");
+  await expect(field).toHaveValue(`${second}y`);
+  expect(await toasts()).toBe(0);
   await field.fill(second.toUpperCase());
   await expect(failed).toBeVisible();
+  expect(await toasts()).toBe(1);
 });
 
 test("설정에서 다시 요청이 거절되어도 먼저 보낸 메일의 결과는 알린다", async ({ page }) => {
