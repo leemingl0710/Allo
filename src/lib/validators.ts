@@ -8,9 +8,10 @@ export const loginSchema = z.object({
   password: z.string().min(1, "비밀번호를 입력하세요."),
 });
 
-export const passwordSchema = z.string().min(8, "비밀번호는 8자 이상이어야 합니다.").max(100);
-
-/** 가입용 비밀번호: 문자·숫자·특수문자를 모두 포함한 8~20자 */
+/**
+ * 새로 정하는 비밀번호(가입 · 변경): 문자·숫자·특수문자를 모두 포함한 8~20자.
+ * 한글처럼 한 글자가 3바이트여도 bcrypt가 쓰는 72바이트를 넘지 않는다
+ */
 export const signupPasswordSchema = z
   .string()
   .regex(
@@ -59,7 +60,7 @@ export const profileSchema = z.object({
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "현재 비밀번호를 입력하세요."),
-  newPassword: passwordSchema,
+  newPassword: signupPasswordSchema,
 });
 
 const optionalId = z

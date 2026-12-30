@@ -62,18 +62,25 @@ test("개인정보 수정 · 회원 탈퇴", async ({ page }) => {
   await expect(page.getByLabel("이름")).toHaveValue(`새이름${id}`);
 
   await page.getByLabel("현재 비밀번호").fill("password123!");
-  await page.getByLabel("새 비밀번호 (8자 이상)").fill("newpassword1");
-  await page.getByLabel("새 비밀번호 확인").fill("newpassword1");
-  await page.getByRole("button", { name: "비밀번호 변경" }).click();
+  const nextPassword = page.getByLabel("새 비밀번호").first();
+  const change = async (password: string) => {
+    await nextPassword.fill(password);
+    await page.getByLabel("새 비밀번호 확인").fill(password);
+    await page.getByRole("button", { name: "비밀번호 변경" }).click();
+  };
+  // 새 비밀번호도 가입과 같은 규칙을 지켜야 한다
+  await change("newpassword1");
+  await expect(page.getByText("비밀번호는 문자, 숫자, 특수문자를 포함해 8~20자로 입력하세요.")).toBeVisible();
+  await change("newpassword1!");
   await expect(page.getByText("비밀번호를 변경했습니다.")).toBeVisible();
 
-  await page.getByLabel("비밀번호 확인", { exact: true }).fill("newpassword1");
+  await page.getByLabel("비밀번호 확인", { exact: true }).fill("newpassword1!");
   await page.getByLabel("위 내용을 확인했으며 탈퇴에 동의합니다.").check();
   await page.getByRole("button", { name: "탈퇴하기" }).click();
   await expect(page).toHaveURL(/\/login\?withdrawn=1/);
 
   await page.getByLabel("아이디 또는 이메일").fill(`w${id}@e2e.test`);
-  await page.getByLabel("비밀번호").fill("newpassword1");
+  await page.getByLabel("비밀번호").fill("newpassword1!");
   await page.getByRole("button", { name: "로그인" }).click();
   await expect(page.getByText("아이디(이메일) 또는 비밀번호가 올바르지 않습니다.")).toBeVisible();
 });

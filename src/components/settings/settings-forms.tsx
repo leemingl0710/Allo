@@ -142,7 +142,7 @@ export function PasswordForm() {
         <Field label="현재 비밀번호">
           <Input type="password" value={cur} onChange={(e) => setCur(e.target.value)} required autoComplete="current-password" />
         </Field>
-        <Field label="새 비밀번호 (8자 이상)">
+        <Field label="새 비밀번호" hint="문자, 숫자, 특수문자 포함 8~20자">
           <Input type="password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} autoComplete="new-password" />
         </Field>
         <Field label="새 비밀번호 확인">
