@@ -148,6 +148,14 @@ async function sendPushes(items: PushItem[]) {
     });
     return rows.map((r) => r.id);
   });
+  // 전송이 밀린 사이 구독이 지워지거나 다른 계정으로 넘어갔으면(같은 브라우저에서 계정 전환) 앞 사람의 알림을 보내지 않는다
+  const stillMine = batched(async (keys) => {
+    const rows = await db.pushSubscription.findMany({
+      where: { id: { in: keys.map((k) => k.split(" ")[0]) } },
+      select: { id: true, userId: true },
+    });
+    return rows.map((r) => `${r.id} ${r.userId}`);
+  });
   const markStalled = batched(async (ids) => {
     await db.pushSubscription.updateMany({ where: { id: { in: ids } }, data: { stalledAt: new Date() } });
     return ids;
@@ -155,7 +163,8 @@ async function sendPushes(items: PushItem[]) {
   const claims = new Map<string, Promise<boolean>>();
 
   const deadline = Date.now() + PUSH_BATCH_TIMEOUT_MS;
-  const gone = new Set<string>();
+  const gone = new Set<string>(); // 더 보내지 않을 구독
+  const expired = new Set<string>(); // 그중 푸시 서비스가 만료됐다고 답해 지울 구독
   const stalled = new Set<string>();
   const recovered = new Set<string>();
   const count = { failed: 0, timedOut: 0, skipped: 0 };
@@ -176,6 +185,10 @@ async function sendPushes(items: PushItem[]) {
         claims.set(item.id, mine);
         if (!(await mine)) return; // 겹친 실행이 맡았다
       }
+      if (!(await stillMine(`${sub.id} ${sub.userId}`))) {
+        gone.add(sub.id);
+        return;
+      }
       const timeout = Math.max(1, Math.min(PUSH_TIMEOUT_MS, deadline - Date.now()));
       await withTimeout(
         webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(item.payload), {
@@ -187,7 +200,10 @@ async function sendPushes(items: PushItem[]) {
       if (sub.stalledAt) recovered.add(sub.id);
     } catch (e) {
       const code = (e as { statusCode?: number }).statusCode;
-      if (code === 404 || code === 410) gone.add(sub.id);
+      if (code === 404 || code === 410) {
+        gone.add(sub.id);
+        expired.add(sub.id);
+      }
       else if (e instanceof PushTimeout || (e as Error).message === "Socket timeout") {
         stalled.add(sub.id);
         recovered.delete(sub.id);
@@ -220,7 +236,7 @@ async function sendPushes(items: PushItem[]) {
   }
   if (count.timedOut || count.skipped) console.error("push incomplete", count);
   await Promise.all([
-    gone.size ? db.pushSubscription.deleteMany({ where: { id: { in: [...gone] } } }) : null,
+    expired.size ? db.pushSubscription.deleteMany({ where: { id: { in: [...expired] } } }) : null,
     recovered.size ? db.pushSubscription.updateMany({ where: { id: { in: [...recovered] } }, data: { stalledAt: null } }) : null,
   ]).catch((e) => console.error("push error", e));
 }

@@ -69,9 +69,9 @@ vi.mock("@/lib/db", () => {
         },
       },
       pushSubscription: {
-        findMany: async ({ where }: { where: { userId: { in: string[] } } }) => {
-          mem.calls.push("push.findMany");
-          return mem.subs.filter((s) => where.userId.in.includes(s.userId)).map((s) => ({ ...s }));
+        findMany: async ({ where }: { where: { userId?: { in: string[] }; id?: { in: string[] } } }) => {
+          mem.calls.push(where.id ? "push.recheck" : "push.findMany");
+          return mem.subs.filter((s) => where.userId?.in.includes(s.userId) ?? where.id!.in.includes(s.id)).map((s) => ({ ...s }));
         },
         updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: Row }) => {
           for (const s of mem.subs) if (where.id.in.includes(s.id)) Object.assign(s, data);
@@ -282,6 +282,33 @@ describe("푸시 전송 제한", () => {
     send.mockImplementation((s: { endpoint: string }) => Promise.reject({ statusCode: s.endpoint.endsWith("gone") ? 410 : 500 }));
     await pushNotifications(await saved(1));
     expect(mem.subs.map((s) => s.id)).toEqual(["bad"]);
+  });
+});
+
+describe("전송 중에 구독의 주인이 바뀜", () => {
+  // 첫 전송들이 끝나기 전에 change를 실행하고, 그 뒤에 보낸 것만 센다
+  const sentAfter = async (change: () => void) => {
+    mem.subs = [sub("a", "shared"), sub("c")];
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    send.mockImplementation(() => gate);
+    const list = [...(await saved(PUSH_CONCURRENCY + 5, "a")), ...(await saved(2, "c"))];
+    const done = pushNotifications(list);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(PUSH_CONCURRENCY));
+    change();
+    release();
+    await done;
+    return send.mock.calls.slice(PUSH_CONCURRENCY).map(([s, payload]) => [s.endpoint, JSON.parse(payload).title]);
+  };
+  const toC = [["https://push.test/s-c", "c-0"], ["https://push.test/s-c", "c-1"]];
+
+  it("같은 브라우저에서 다른 계정으로 바꾸면 앞 사람의 알림을 보내지 않고 구독은 남긴다", async () => {
+    expect(await sentAfter(() => (mem.subs[0].userId = "b"))).toEqual(toC);
+    expect(mem.subs.map((s) => [s.id, s.userId])).toEqual([["shared", "b"], ["s-c", "c"]]);
+  });
+
+  it("로그아웃해 구독이 지워지면 보내지 않는다", async () => {
+    expect(await sentAfter(() => mem.subs.shift())).toEqual(toC);
   });
 });
 
