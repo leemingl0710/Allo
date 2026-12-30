@@ -857,6 +857,7 @@ exports[`회사 연차 처리 (DB) > 휴무일을 추가 · 삭제하면 겹치�
         "remaining": -1,
       },
     ],
+    "overdrawnUnknown": false,
   },
   "ok": true,
 }

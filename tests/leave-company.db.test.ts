@@ -168,7 +168,7 @@ describe.skipIf(!url)("회사 연차 처리 (DB)", () => {
     const before = await dump();
     const r = await actions.createCompanyDay({ title: "행사", kind: "EVENT", startDate: "2027-01-12", endDate: "2027-01-14", description: "" });
     expect(await dump()).toEqual(before);
-    if (r.ok) expect(await actions.deleteCompanyDay(r.data!.id)).toEqual({ ok: true, data: { overdrawn: [] } });
+    if (r.ok) expect(await actions.deleteCompanyDay(r.data!.id)).toEqual({ ok: true, data: { overdrawn: [], overdrawnUnknown: false } });
     expect(await dump()).toEqual(before);
   });
 
@@ -275,7 +275,7 @@ describe.skipIf(!url)("회사 연차 처리 (DB)", () => {
     await expectGrantsMatchPolicy();
   });
 
-  it("휴무일을 지운 뒤 잔여를 세지 못해도 삭제는 성공으로 알린다", async () => {
+  it("휴무일을 지운 뒤 잔여를 세지 못하면 삭제는 성공으로, 잔여는 확인하지 못했다고 알린다", async () => {
     const day = await closed("2027-01-12", "2027-01-14");
     if (!day.ok) throw new Error(day.error);
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -284,7 +284,7 @@ describe.skipIf(!url)("회사 연차 처리 (DB)", () => {
     spy.mockRestore();
     log.mockRestore();
     expect(await db.companyDay.count({ where: { companyId: CO } })).toBe(0);
-    expect(result).toEqual({ ok: true, data: { overdrawn: [] } });
+    expect(result).toEqual({ ok: true, data: { overdrawn: [], overdrawnUnknown: true } });
   });
 
   it("휴무일 둘을 동시에 추가해도 저장된 휴무일과 차감 일수가 맞는다", async () => {
