@@ -1,11 +1,13 @@
 import "server-only";
+import { cache } from "react";
 import { db } from "@/lib/db";
-import { accessibleProjectIds, getRole } from "@/lib/authz";
+import { accessibleProjectIds } from "@/lib/authz";
 import { expandEvents } from "@/lib/recurrence";
 import { addDays, fromDateOnly, startOfAppDay, toDateOnly } from "@/lib/dates";
-import type { EventStatus, MemoKind, Prisma } from "@prisma/client";
+import { afterMemoCursor, MEMO_PAGE_SIZE, memoOrder, splitMemoPage, type MemoCursor, type MemoFilter } from "@/lib/memo-list";
+import type { EventStatus, Prisma } from "@prisma/client";
 
-export async function getSidebarProjects(userId: string) {
+export const getSidebarProjects = cache(async (userId: string) => {
   const rows = await db.projectMember.findMany({
     where: { userId },
     select: {
@@ -15,7 +17,7 @@ export async function getSidebarProjects(userId: string) {
     orderBy: { project: { createdAt: "asc" } },
   });
   return rows.map((r) => ({ ...r.project, role: r.role, memberCount: r.project._count.members }));
-}
+});
 
 export async function getUnreadCount(userId: string) {
   return db.notification.count({ where: { userId, readAt: null } });
@@ -67,52 +69,117 @@ export async function getCalendarEvents(userId: string, f: CalendarFilter) {
   return expandEvents(events, f.start, f.end);
 }
 
-export async function getProjectDetail(userId: string, projectId: string) {
-  const role = await getRole(userId, projectId);
-  if (!role) return null;
-  const project = await db.project.findUnique({
+/*
+ * 프로젝트 화면: 탭마다 필요한 것만 읽는다.
+ * 아래 함수는 권한을 확인하지 않는다. 반드시 getRole로 볼 권한을 확인한 뒤에 부른다.
+ */
+
+/** 모든 탭에 보이는 제목 줄과 멤버 수 */
+export async function getProjectHeader(projectId: string) {
+  return db.project.findUnique({
     where: { id: projectId },
-    include: {
-      members: {
-        include: { user: { select: { id: true, name: true, email: true } } },
-        orderBy: { joinedAt: "asc" },
-      },
-      invites: {
-        where: { status: "PENDING" },
-        include: { invitee: { select: { name: true, email: true } } },
-        orderBy: { createdAt: "desc" },
-      },
-      events: { include: eventInclude, orderBy: { start: "asc" } },
-      todos: {
-        include: { assignee: { select: { id: true, name: true } }, event: { select: { id: true, title: true } } },
-        orderBy: [{ done: "asc" }, { order: "asc" }],
-      },
-    },
+    select: { id: true, name: true, description: true, color: true, _count: { select: { members: true } } },
   });
-  if (!project) return null;
-  const todoDone = project.todos.filter((t) => t.done).length;
-  const statusCount = { TODO: 0, IN_PROGRESS: 0, QA: 0, DONE: 0 } as Record<EventStatus, number>;
-  for (const e of project.events) statusCount[e.status]++;
-  const eventsDone = statusCount.DONE;
-  const totalItems = project.todos.length + project.events.length;
-  const progress = totalItems ? Math.round(((todoDone + eventsDone) / totalItems) * 100) : 0;
-  return {
-    project,
-    role,
-    stats: {
-      progress,
-      todoDone,
-      todoTotal: project.todos.length,
-      statusCount,
-      eventTotal: project.events.length,
-    },
-  };
 }
 
-export async function getMemos(
-  userId: string,
-  opts: { q?: string; kind?: MemoKind; projectId?: string; eventId?: string; link?: "standalone" | "linked" } = {},
-) {
+/** 개요 탭: 상태별 일정 수, 다가오는 일정 5건, 마감이 지난 미완료 일정 수 */
+export async function getProjectOverview(projectId: string, now = new Date()) {
+  const open: Prisma.EventWhereInput = { projectId, rrule: null, status: { not: "DONE" } };
+  const [groups, upcoming, overdueCount] = await Promise.all([
+    db.event.groupBy({ by: ["status"], where: { projectId }, _count: true }),
+    db.event.findMany({
+      where: { ...open, end: { gte: now } },
+      select: { id: true, title: true, start: true, end: true, allDay: true, status: true },
+      orderBy: [{ start: "asc" }, { id: "asc" }],
+      take: 5,
+    }),
+    db.event.count({ where: { ...open, end: { lt: now } } }),
+  ]);
+  const statusCount: Record<EventStatus, number> = { TODO: 0, IN_PROGRESS: 0, QA: 0, DONE: 0 };
+  for (const g of groups) statusCount[g.status] = g._count;
+  return { statusCount, eventTotal: groups.reduce((n, g) => n + g._count, 0), upcoming, overdueCount };
+}
+
+// 설명(description)은 일정 창을 열 때 읽는다 (getEventDescription)
+const projectEventSelect = {
+  id: true,
+  title: true,
+  start: true,
+  end: true,
+  allDay: true,
+  status: true,
+  rrule: true,
+  remindMinutesBefore: true,
+  projectId: true,
+  assigneeId: true,
+  assignee: { select: { name: true } },
+} satisfies Prisma.EventSelect;
+
+/** 보드 탭: 진행 중인 일정 전체와 완료된 일정 최근 doneLimit건. 방금 완료로 옮긴 카드가 맨 위에 오게 수정한 순서로 자른다. */
+export async function getProjectBoard(projectId: string, doneLimit: number) {
+  const [open, done, doneTotal] = await Promise.all([
+    db.event.findMany({ where: { projectId, status: { not: "DONE" } }, select: projectEventSelect, orderBy: [{ start: "asc" }, { id: "asc" }] }),
+    db.event.findMany({ where: { projectId, status: "DONE" }, select: projectEventSelect, orderBy: [{ updatedAt: "desc" }, { id: "desc" }], take: doneLimit }),
+    db.event.count({ where: { projectId, status: "DONE" } }),
+  ]);
+  return { events: [...open, ...done], doneTotal };
+}
+
+/** 간트 탭: 반복하지 않는 일정 전체와 반복 일정 수 */
+export async function getProjectGantt(projectId: string) {
+  const [events, recurringCount] = await Promise.all([
+    db.event.findMany({ where: { projectId, rrule: null }, select: projectEventSelect, orderBy: [{ start: "asc" }, { id: "asc" }] }),
+    db.event.count({ where: { projectId, rrule: { not: null } } }),
+  ]);
+  return { events, recurringCount };
+}
+
+/** 할 일·메모에 연결할 수 있는 이 프로젝트의 일정 */
+export async function getProjectEventOptions(projectId: string) {
+  return db.event.findMany({ where: { projectId }, select: { id: true, title: true }, orderBy: [{ start: "asc" }, { id: "asc" }] });
+}
+
+/** 할 일: 남은 것 전체와 완료된 것 최근 doneLimit건 */
+export async function getProjectTodos(projectId: string, doneLimit: number) {
+  const select = {
+    id: true,
+    title: true,
+    done: true,
+    dueDate: true,
+    priority: true,
+    projectId: true,
+    eventId: true,
+    assigneeId: true,
+    assignee: { select: { id: true, name: true } },
+  } satisfies Prisma.TodoSelect;
+  const [open, done, doneTotal] = await Promise.all([
+    db.todo.findMany({ where: { projectId, done: false }, select, orderBy: [{ order: "asc" }, { id: "asc" }] }),
+    db.todo.findMany({ where: { projectId, done: true }, select, orderBy: [{ doneAt: { sort: "desc", nulls: "last" } }, { id: "desc" }], take: doneLimit }),
+    db.todo.count({ where: { projectId, done: true } }),
+  ]);
+  return { todos: [...open, ...done], openTotal: open.length, doneTotal };
+}
+
+/** 멤버 탭 */
+export async function getProjectMembers(projectId: string) {
+  const [members, invites] = await Promise.all([
+    db.projectMember.findMany({
+      where: { projectId },
+      select: { role: true, user: { select: { id: true, name: true, email: true } } },
+      orderBy: { joinedAt: "asc" },
+    }),
+    db.projectInvite.findMany({
+      where: { projectId, status: "PENDING" },
+      select: { id: true, role: true, createdAt: true, invitee: { select: { name: true, email: true } } },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
+  return { members, invites };
+}
+
+/** 메모 목록 한 페이지. cursor를 주면 그다음부터 읽는다. 더 있으면 next에 이어 읽을 자리를 준다. */
+export async function getMemoPage(userId: string, opts: MemoFilter, page: { cursor?: MemoCursor; take?: number } = {}) {
+  const take = page.take ?? MEMO_PAGE_SIZE;
   const projectIds = await accessibleProjectIds(userId);
   const and: Prisma.MemoWhereInput[] = [
     { OR: [{ projectId: null, ownerId: userId }, { projectId: { in: projectIds } }] },
@@ -127,19 +194,27 @@ export async function getMemos(
   }
   if (opts.kind) and.push({ kind: opts.kind });
   if (opts.projectId) and.push({ projectId: opts.projectId });
-  if (opts.eventId) and.push({ eventId: opts.eventId });
   if (opts.link === "standalone") and.push({ projectId: null, eventId: null });
   if (opts.link === "linked") and.push({ OR: [{ projectId: { not: null } }, { eventId: { not: null } }] });
-  return db.memo.findMany({
+  if (page.cursor) and.push(afterMemoCursor(page.cursor));
+  const rows = await db.memo.findMany({
     where: { AND: and },
-    include: {
-      project: { select: { id: true, name: true, color: true } },
-      event: { select: { id: true, title: true } },
-      owner: { select: { id: true, name: true } },
+    select: {
+      id: true,
+      title: true,
+      content: true,
+      kind: true,
+      pinned: true,
+      updatedAt: true,
+      ownerId: true,
+      projectId: true,
+      project: { select: { name: true, color: true } },
+      event: { select: { title: true } },
     },
-    orderBy: [{ pinned: "desc" }, { updatedAt: "desc" }],
-    take: 300,
+    orderBy: memoOrder,
+    take: take + 1,
   });
+  return splitMemoPage(rows, take);
 }
 
 /** 메모/Todo 폼에서 연결할 일정 목록 */

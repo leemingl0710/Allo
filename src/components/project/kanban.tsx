@@ -11,11 +11,24 @@ import { dday, displayEnd, formatRange } from "@/lib/dates";
 import { describeRrule } from "@/lib/recurrence";
 import { EventDialog, type EventDialogState } from "@/components/event/event-dialog";
 import type { EventDTO, ProjectOption } from "@/components/event/types";
+import { MoreDone } from "./more-done";
 
 type Item = EventDTO & { assignee: { name: string } | null };
 
-/** 상태별 칸반: 카드를 끌어서 상태 변경 */
-export function Kanban({ events, projects, projectId, canEdit }: { events: Item[]; projects: ProjectOption[]; projectId: string; canEdit: boolean }) {
+/** 상태별 칸반: 카드를 끌어서 상태 변경. '완료' 열은 최근 것만 오고 doneTotal이 전체 개수다 */
+export function Kanban({
+  events,
+  doneTotal,
+  projects,
+  projectId,
+  canEdit,
+}: {
+  events: Item[];
+  doneTotal: number;
+  projects: ProjectOption[];
+  projectId: string;
+  canEdit: boolean;
+}) {
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const [dragOver, setDragOver] = useState<Status | null>(null);
 
@@ -51,7 +64,7 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
               <div className="mb-1 flex h-8 items-center gap-2 px-2">
                 <ColorDot color={STATUS_META[s].color} />
                 <span className="text-sm font-semibold">{STATUS_META[s].label}</span>
-                <span className="text-xs text-slate-500 tabular-nums">{items.length}</span>
+                <span className="text-xs text-slate-500 tabular-nums">{s === "DONE" ? doneTotal : items.length}</span>
                 {canEdit && s === "TODO" && (
                   <button
                     className="ml-auto rounded-md p-1 text-slate-500 transition hover:bg-white hover:text-slate-800 active:scale-90"
@@ -98,6 +111,7 @@ export function Kanban({ events, projects, projectId, canEdit }: { events: Item[
                     )}
                   </div>
                 ))}
+                {s === "DONE" && <MoreDone shown={items.length} total={doneTotal} />}
               </div>
             </section>
           );

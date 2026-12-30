@@ -16,6 +16,15 @@ export async function getProjectMembersForForm(projectId: string) {
   return rows.map((r) => r.user);
 }
 
+/** 일정 창을 열 때: 목록에 싣지 않은 설명. 일정이 없어졌으면 null */
+export async function getEventDescription(eventId: string) {
+  const user = await requireUser();
+  const ev = await db.event.findUnique({ where: { id: eventId }, select: { description: true, projectId: true, ownerId: true } });
+  if (!ev) return null;
+  await requireItemAccess(user.id, ev, "view");
+  return ev.description;
+}
+
 export async function getEventMemos(eventId: string) {
   const user = await requireUser();
   const ev = await db.event.findUnique({ where: { id: eventId }, select: { projectId: true, ownerId: true } });
@@ -29,7 +38,7 @@ export async function getEventMemos(eventId: string) {
 }
 
 import { getCalendarEvents, getCompanyDaysBetween } from "@/server/queries";
-import { getLeaveEnabled } from "@/server/leave";
+import { isLeaveEnabled } from "@/lib/company";
 import { getHolidaysBetween } from "@/lib/holidays";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import { canCancelLeave } from "@/lib/leave";
@@ -120,7 +129,7 @@ export async function fetchMyLeaves(input: unknown) {
   if (q.end.getTime() - q.start.getTime() > 1000 * DAY_MS) throw new Error("범위가 너무 넓습니다.");
   const start = appToday(q.start);
   const end = nextDay(appToday(new Date(q.end.getTime() - 1)));
-  if (!(await getLeaveEnabled(user.id))) return [];
+  if (!isLeaveEnabled(user)) return [];
   const today = appToday();
   const rows = await db.leaveUsage.findMany({
     where: { userId: user.id, companyId: user.companyId, archivedAt: null, status: "USED", startDate: { lt: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
