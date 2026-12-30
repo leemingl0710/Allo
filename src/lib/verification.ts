@@ -5,6 +5,7 @@ import { after } from "next/server";
 import type { Prisma, VerificationPurpose } from "@prisma/client";
 import { db } from "@/lib/db";
 import { MailUncertainError, mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
+import { errorLabel } from "@/lib/error-label";
 import { checkFailureLimit, clientIp, mailFailureRules, mailRules, pruneRateLimit, refundRateLimit, takeRateLimit } from "@/lib/rate-limit";
 // 발송 실패 뒤 재요청 대기(초)와 실패 문구는 화면과 함께 쓴다. 대기는 짧게 두되 0이면 실패하는 주소로 요청을 쏟아부을 수 있다.
 import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE } from "@/lib/wait-send";
@@ -84,13 +85,13 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
     return { id, hitIds: taken.hitIds };
     // 전체 발송량 잠금에서 여러 요청이 줄을 설 수 있어 기본값(대기 2초 · 실행 5초)보다 길게 둔다
   }, { maxWait: 10_000, timeout: 15_000 });
-  after(() => pruneRateLimit(db).catch((err) => console.error("요청 제한 기록 정리 실패", err)));
+  after(() => pruneRateLimit(db).catch((err) => console.error("요청 제한 기록 정리 실패", errorLabel(err))));
   // SMTP 왕복(2~4초)을 기다리지 않고 바로 응답한다. 실제 발송은 응답을 보낸 뒤에 이어서 한다.
   after(async () => {
     try {
       await sendMail(verificationMail(email, code, purpose));
     } catch (e) {
-      console.error("인증 메일 발송 실패", e);
+      console.error("인증 메일 발송 실패", errorLabel(e));
       // 실패를 남겨 두면 화면과 번호 확인에서 다시 요청하라고 알리고, 재요청 대기도 짧아진다
       // 메일이 갔는지 알 수 없으면 두 시각을 모두 남긴다 (sendStatus의 unknown)
       const now = new Date();
@@ -98,17 +99,17 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
       const data = uncertain ? { sentAt: now, sendFailedAt: now } : { sendFailedAt: now };
       await db.emailVerification
         .updateMany({ where: { id: created.id }, data })
-        .catch((err) => console.error("인증 메일 발송 실패 기록 저장 실패", err));
+        .catch((err) => console.error("인증 메일 발송 실패 기록 저장 실패", errorLabel(err)));
       // 메일이 나가지 않았으므로 요청 횟수를 돌려준다. 나갔을 수 있으면 발송 한도를 썼을 수 있어 그대로 센다
       if (!uncertain)
         await db
           .$transaction((tx) => refundRateLimit(tx, created.hitIds, failureRules), { maxWait: 10_000 })
-          .catch((err) => console.error("요청 제한 기록 되돌리기 실패", err));
+          .catch((err) => console.error("요청 제한 기록 되돌리기 실패", errorLabel(err)));
       return;
     }
     await db.emailVerification
       .updateMany({ where: { id: created.id }, data: { sentAt: new Date() } })
-      .catch((err) => console.error("인증 메일 발송 기록 저장 실패", err));
+      .catch((err) => console.error("인증 메일 발송 기록 저장 실패", errorLabel(err)));
   });
   return created.id;
 }

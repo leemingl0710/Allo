@@ -3,6 +3,7 @@
  * 사용: npm run worker
  */
 import cron from "node-cron";
+import { errorLabel } from "@/lib/error-label";
 import { deleteUnknownPushSubscriptions } from "@/lib/push-endpoint";
 import { runReminders } from "@/lib/reminders";
 
@@ -12,7 +13,7 @@ async function tick() {
   running = true;
   try {
     // 정리에 실패해도 알림은 보낸다
-    await deleteUnknownPushSubscriptions().catch((e) => console.error("푸시 구독 정리 실패", e));
+    await deleteUnknownPushSubscriptions().catch((e) => console.error("푸시 구독 정리 실패", errorLabel(e)));
     const r = await runReminders();
     if (r.events || r.todos) console.log(new Date().toISOString(), "sent", r);
   } catch (e) {
