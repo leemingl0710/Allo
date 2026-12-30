@@ -100,7 +100,9 @@ vi.mock("@/lib/push-delivery", () => {
     finishDeliveries: async (list: (Key & { outcome: string })[]) => {
       for (const { outcome, ...k } of list) {
         const d = find(k);
-        if (d) d.retryAt = outcome === "done" || d.attempts >= MAX ? null : Date.now();
+        if (!d) continue;
+        d.retryAt = outcome === "done" || (outcome === "unsure" && d.attempts >= MAX) ? null : Date.now();
+        if (outcome === "retry") d.attempts--;
       }
     },
     finishedDeliveries: async (ids: string[]) => mem.deliveries.filter((d) => ids.includes(d.notificationId) && d.retryAt === null),
@@ -515,6 +517,48 @@ describe("보내지 못한 푸시 이어 보내기", () => {
       for (let i = 0; i < 5; i++) await pushPending();
       expect(send).toHaveBeenCalledTimes(PUSH_MAX_ATTEMPTS);
       expect(unsent()).toBe(0);
+    });
+
+    it.each([[{ statusCode: 429 }], [{ statusCode: 503 }], [{ code: "ECONNREFUSED" }]])(
+      "가지 않은 것이 확실한 실패(%o)는 횟수와 상관없이 기한까지 다시 보낸다",
+      async (error) => {
+        mem.subs = [sub("u1")];
+        await saved(1);
+        send.mockImplementation(() => Promise.reject(error));
+        for (let i = 0; i < PUSH_MAX_ATTEMPTS + 2; i++) await pushPending();
+        expect([send.mock.calls.length, unsent()]).toEqual([PUSH_MAX_ATTEMPTS + 2, 1]);
+        send.mockResolvedValue({});
+        await pushPending();
+        await pushPending();
+        expect([send.mock.calls.length, unsent()]).toEqual([PUSH_MAX_ATTEMPTS + 3, 0]);
+
+        await saved(1);
+        send.mockImplementation(() => Promise.reject(error));
+        await pushPending();
+        send.mockClear();
+        mem.notifications[1].createdAt = new Date(Date.now() - PUSH_RETRY_MS - 1_000);
+        await pushPending();
+        expect(send).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([[{ statusCode: 400 }], [{ statusCode: 403 }], [new Error("구독 키 오류")]])("다시 보내도 같은 실패(%o)는 한 번에 끝낸다", async (error) => {
+      mem.subs = [sub("u1")];
+      await saved(1);
+      send.mockImplementation(() => Promise.reject(error));
+      await pushPending();
+      await pushPending();
+      expect([send.mock.calls.length, unsent()]).toEqual([1, 0]);
+    });
+
+    it("너무 잦다는 답(429)을 받은 구독에는 이번 실행에서 더 보내지 않는다", async () => {
+      mem.subs = [sub("u1"), sub("u2")];
+      await saved(PUSH_CONCURRENCY * 3);
+      await saved(1, "u2");
+      send.mockImplementation((s: { endpoint: string }) => (s.endpoint.endsWith("s-u1") ? Promise.reject({ statusCode: 429 }) : Promise.resolve({})));
+      await pushPending();
+      expect([to("s-u1"), to("s-u2")]).toEqual([PUSH_CONCURRENCY, 1]);
+      expect(unsent()).toBe(PUSH_CONCURRENCY * 3);
     });
 
     it("보내는 도중 멈춘 실행의 알림은 맡은 시간이 지나면 이어 보낸다", async () => {

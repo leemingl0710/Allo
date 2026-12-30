@@ -92,7 +92,7 @@ export async function pushNotifications(list: SavedNotification[]) {
   }
 }
 
-/** 푸시할 기기가 남은 알림을 모두 보낸다: 방금 저장한 것과, 앞선 실행이 시간 초과나 중단으로 남긴 것 */
+/** 푸시할 기기가 남은 알림을 모두 보낸다: 방금 저장한 것과, 앞선 실행이 시간 초과·전송 실패·중단으로 남긴 것 */
 export async function pushPending() {
   if (!configure()) return;
   const since = (ms: number) => ({ gte: new Date(Date.now() - ms) });
@@ -128,6 +128,17 @@ function withTimeout<T>(p: Promise<T>, ms: number) {
     timer = setTimeout(() => reject(new PushTimeout()), ms);
   });
   return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+}
+
+/** 연결을 맺지 못해 요청이 나가지 않은 오류 */
+const NOT_SENT = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH"];
+
+/** 시간 초과가 아닌 전송 오류의 결과. 다시 보내면 될 수 있는 것만 다음 실행에 남긴다. */
+function outcomeOf(e: unknown): DeliveryOutcome {
+  const { statusCode, code } = (e ?? {}) as { statusCode?: number; code?: string };
+  if (statusCode) return statusCode === 429 || statusCode >= 500 ? "retry" : "done"; // 그 밖의 4xx는 다시 보내도 같다
+  if (NOT_SENT.includes(code ?? "")) return "retry";
+  return ["ECONNRESET", "EPIPE", "ETIMEDOUT"].includes(code ?? "") ? "unsure" : "done"; // 나머지는 구독 키가 깨진 경우 등
 }
 
 /** 같은 때 들어온 확인을 모아 쿼리 하나로 묻는다. 앞 쿼리가 도는 동안 들어온 것은 다음 쿼리로 간다. */
@@ -206,6 +217,7 @@ async function sendPushes(items: PushItem[]) {
   const gone = new Set<string>(); // 더 보내지 않을 구독
   const expired = new Set<string>(); // 그중 푸시 서비스가 만료됐다고 답해 지울 구독
   const stalled = new Set<string>();
+  const limited = new Set<string>(); // 푸시 서비스가 너무 잦다고(429) 답해 이번에는 그만 보낼 구독
   const recovered = new Set<string>();
   const count = { failed: 0, timedOut: 0, skipped: 0 };
   // 동시에 보내는 수는 아래 lane이 제한한다. maxSockets까지 두면 시간이 지나 포기한 요청이 연결을 쥔 채
@@ -217,7 +229,7 @@ async function sendPushes(items: PushItem[]) {
     if (gone.has(sub.id) || (key && finished.has(key))) return;
     // 응답하지 않은 구독에 남은 알림이 자리를 차지해 다른 사람의 푸시까지 늦추지 않게 한다.
     // 맡기 전에 건너뛴 기기는 다음 실행이 이어 보낸다. 한 건을 끝까지 보낼 시간이 없으면 새로 맡지 않는다
-    if (stalled.has(sub.id) || Date.now() >= deadline - PUSH_TIMEOUT_MS) {
+    if (stalled.has(sub.id) || limited.has(sub.id) || Date.now() >= deadline - PUSH_TIMEOUT_MS) {
       count.skipped++;
       return;
     }
@@ -266,6 +278,8 @@ async function sendPushes(items: PushItem[]) {
       } else {
         count.failed++;
         console.error("push failed", code ?? (e as { code?: string }).code ?? e);
+        if (code === 429) limited.add(sub.id);
+        return outcomeOf(e);
       }
     }
     return "done";

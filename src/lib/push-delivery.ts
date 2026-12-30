@@ -6,8 +6,8 @@ export const PUSH_MAX_ATTEMPTS = 3;
 /** 맡은 채 멈춘 실행의 전송을 다음 실행이 넘겨받기까지의 시간. 한 건을 보내는 시간(5초)보다 넉넉히 길어야 한다 */
 const LEASE_SEC = 30;
 
-/** done: 끝났다(보냈거나 다시 보내도 소용없다) / unsure: 갔는지 모른다 */
-export type DeliveryOutcome = "done" | "unsure";
+/** done: 끝났다(보냈거나 다시 보내도 소용없다) / unsure: 갔는지 모른다 / retry: 가지 않은 것이 확실해 시도 수에서 뺀다 */
+export type DeliveryOutcome = "done" | "unsure" | "retry";
 export type Delivery = { notificationId: string; subscriptionId: string };
 
 // 서버마다 시계가 달라도 어긋나지 않게 DB 시각을 쓴다 (Prisma는 시각을 UTC로 저장한다)
@@ -37,7 +37,8 @@ export async function claimDeliveries(list: Delivery[]) {
 export async function finishDeliveries(list: (Delivery & { outcome: DeliveryOutcome })[]) {
   await db.$executeRaw`
     UPDATE "PushDelivery" d
-    SET "retryAt" = CASE WHEN k.outcome = 'done' OR d."attempts" >= ${PUSH_MAX_ATTEMPTS} THEN NULL ELSE ${NOW} END
+    SET "retryAt" = CASE WHEN k.outcome = 'done' OR (k.outcome = 'unsure' AND d."attempts" >= ${PUSH_MAX_ATTEMPTS}) THEN NULL ELSE ${NOW} END,
+      "attempts" = d."attempts" - CASE WHEN k.outcome = 'retry' THEN 1 ELSE 0 END
     FROM unnest(
       ${list.map((d) => d.notificationId)}::text[], ${list.map((d) => d.subscriptionId)}::text[], ${list.map((d) => d.outcome)}::text[]
     ) AS k(n, s, outcome)

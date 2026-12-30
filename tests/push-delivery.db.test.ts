@@ -71,6 +71,16 @@ describe.skipIf(!url)("기기별 푸시 기록 (DB)", () => {
     expect(await rows()).toEqual([]);
   });
 
+  it("가지 않은 것이 확실한 실패는 횟수에서 빼고 계속 다시 보낸다", async () => {
+    await save(1);
+    failPhone({ statusCode: 503 });
+    for (let i = 0; i < 5; i++) await push.pushPending();
+    expect([to("pc"), to("phone"), await unsent()]).toEqual([1, 5, 1]);
+    send.mockResolvedValue({});
+    await push.pushPending();
+    expect([to("pc"), to("phone"), await unsent()]).toEqual([1, 6, 0]);
+  });
+
   it("보내는 중인 기기는 맡지 못하고, 맡은 시간이 지나면 넘겨받는다", async () => {
     const [n] = await save(1);
     const key = { notificationId: n.id, subscriptionId: "pdt_pc" };
