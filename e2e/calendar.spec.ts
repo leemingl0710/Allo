@@ -243,6 +243,12 @@ test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오�
   await expect(page.locator(".allo-holiday")).toHaveCount(0);
   await expect(moved).toBeVisible();
   await page.getByRole("checkbox", { name: /공휴일/ }).check();
+  // 옮긴 일정의 창에는 옮긴 날짜가 보인다
+  const day = (await target.getAttribute("data-date"))!;
+  await moved.click();
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "시작" })).toHaveValue(new RegExp(`^${day}`));
+  await page.getByRole("dialog").getByRole("button", { name: "취소" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
   await page.unroute("**/api/calendar*");
   await db.event.deleteMany({ where: { ownerId: me.id } });
   await event.click();

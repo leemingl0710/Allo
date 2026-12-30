@@ -446,13 +446,19 @@ export function CalendarView({
           }}
           eventDrop={async (info) => {
             const it = info.event.extendedProps as CalendarItem;
-            const ok = handleResult(await moveEvent(it.event.id, info.event.start!.toISOString(), (info.event.end ?? info.event.start)!.toISOString(), { refresh: false }));
+            const range = { start: info.event.start!.toISOString(), end: (info.event.end ?? info.event.start)!.toISOString() };
+            const ok = handleResult(await moveEvent(it.event.id, range.start, range.end, { refresh: false }));
+            // 다시 불러오기 전에 창을 열어도 옮긴 시각이 보이게 한다. 예전 시각으로 열리면 저장할 때 되돌아간다
+            if (ok) info.event.setExtendedProp("event", { ...it.event, ...range });
             if (!ok) info.revert();
             else changed();
           }}
           eventResize={async (info) => {
             const it = info.event.extendedProps as CalendarItem;
-            const ok = handleResult(await moveEvent(it.event.id, info.event.start!.toISOString(), info.event.end!.toISOString(), { refresh: false }));
+            const range = { start: info.event.start!.toISOString(), end: info.event.end!.toISOString() };
+            const ok = handleResult(await moveEvent(it.event.id, range.start, range.end, { refresh: false }));
+            // 다시 불러오기 전에 창을 열어도 옮긴 시각이 보이게 한다. 예전 시각으로 열리면 저장할 때 되돌아간다
+            if (ok) info.event.setExtendedProp("event", { ...it.event, ...range });
             if (!ok) info.revert();
             else changed();
           }}
