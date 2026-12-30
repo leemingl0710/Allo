@@ -41,6 +41,8 @@ let faults: (Fault | undefined)[];
 let connections: number;
 /** 서버가 끝까지 받은 본문 수 */
 let bodies: number;
+/** 첫 연결이 메일 한 통을 받고 쉬다가 다음 MAIL FROM의 응답으로 읽힐 종료 안내 */
+let idleNotice: string | undefined;
 
 function handle(socket: Socket) {
   const fault = faults[connections++];
@@ -67,6 +69,7 @@ function handle(socket: Socket) {
         reply("body", "250 OK");
       } else if (line.startsWith("EHLO")) reply("EHLO", "250-local\r\n250 AUTH PLAIN");
       else if (line.startsWith("AUTH")) reply("AUTH", "235 OK");
+      else if (line.startsWith("MAIL") && idleNotice && bodies > 0 && socket === sockets[0]) socket.end(`${idleNotice}\r\n`);
       else if (line.startsWith("MAIL")) reply("MAIL", "250 OK");
       else if (line.startsWith("RCPT")) reply("RCPT", "250 OK");
       else if (line === "DATA") {
@@ -84,6 +87,7 @@ let MailUncertainError: typeof import("@/lib/email").MailUncertainError;
 
 beforeEach(async () => {
   faults = [];
+  idleNotice = undefined;
   sockets = [];
   connections = bodies = 0;
   smtp.options = [];
@@ -140,6 +144,42 @@ describe("Gmail 발송: 오류가 난 단계별 다시 보내기", () => {
     expect(bodies).toBe(2);
   });
 
+  it.each([
+    ["greeting", "421 4.3.0 try again"],
+    ["MAIL", "421 4.7.0 closing connection"],
+    ["MAIL", "451 4.4.2 Timeout - closing connection"],
+    ["RCPT", "421 4.4.2 Timeout"],
+    ["DATA", "451 4.4.2 Timeout"],
+  ] as const)("본문 전(%s)에 연결 종료 안내(%s)를 받으면 새 연결로 한 번 다시 보낸다", async (stage, act) => {
+    faults = [{ stage, act }];
+    await sendMail(mail);
+    expect({ connections, bodies }).toEqual({ connections: 2, bodies: 1 });
+  });
+
+  it("쉬던 풀 연결이 종료 안내를 보내도 다음 메일은 한 통만 간다", async () => {
+    idleNotice = "421 4.4.2 Timeout - closing connection";
+    await sendMail(mail);
+    await sendMail(mail);
+    expect({ connections, bodies }).toEqual({ connections: 2, bodies: 2 });
+  });
+
+  it("종료 안내 뒤 다시 보내기도 본문 전에 실패하면 확실한 실패로, 본문 뒤에 끊기면 알 수 없음으로 알린다", async () => {
+    faults = [{ stage: "MAIL", act: "421 bye" }, { stage: "MAIL", act: "hang" }];
+    const e = await failure();
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(MailUncertainError);
+    expect({ connections, bodies }).toEqual({ connections: 2, bodies: 0 });
+    faults = [undefined, undefined, { stage: "MAIL", act: "421 bye" }, { stage: "body", act: "drop" }];
+    expect(await failure()).toBeInstanceOf(MailUncertainError);
+    expect({ connections, bodies }).toEqual({ connections: 4, bodies: 1 });
+  });
+
+  it("다시 보낼 때도 종료 안내를 받으면 더 보내지 않는다", async () => {
+    faults = [{ stage: "MAIL", act: "421 bye" }, { stage: "MAIL", act: "421 bye" }];
+    expect(await failure()).toBeInstanceOf(Error);
+    expect({ connections, bodies }).toEqual({ connections: 2, bodies: 0 });
+  });
+
   it("다시 보내기도 본문 전에 실패하면 거기서 멈추고 확실한 실패로 알린다", async () => {
     faults = [{ stage: "MAIL", act: "hang" }, { stage: "MAIL", act: "hang" }];
     const e = await failure();
@@ -165,8 +205,11 @@ describe("Gmail 발송: 오류가 난 단계별 다시 보내기", () => {
   it.each([
     ["AUTH", "535 bad credentials"],
     ["RCPT", "550 no such user"],
+    ["MAIL", "451 4.3.0 try later"],
     ["DATA", "554 refused"],
     ["body", "552 rejected"],
+    ["body", "421 4.4.2 Timeout"],
+    ["body", "451 4.4.2 Timeout"],
   ] as const)("서버가 거절하면(%s) 다시 보내지 않고 확실한 실패로 알린다", async (stage, act) => {
     faults = [{ stage, act }];
     const e = await failure();
