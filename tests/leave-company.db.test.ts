@@ -113,7 +113,9 @@ describe.skipIf(!url)("회사 연차 처리 (DB)", () => {
     const out: Record<string, unknown> = {};
     for (const n of [...Object.keys(MEMBERS), "other"]) {
       const where = { userId: `ldt_${n}` };
-      const grants = await db.leaveGrant.findMany({ where, orderBy: [{ grantedOn: "asc" }, { autoKey: "asc" }] });
+      // 글자 순서는 DB 정렬 규칙(로캘)마다 다르므로 여기서 정렬한다
+      const order = (g: { grantedOn: Date; autoKey: string }) => `${toDateOnly(g.grantedOn)} ${g.autoKey}`;
+      const grants = (await db.leaveGrant.findMany({ where })).sort((a, b) => (order(a) < order(b) ? -1 : 1));
       const usages = await db.leaveUsage.findMany({ where, orderBy: { id: "asc" } });
       const { summary } = await leave.loadLeaveBalance(db, where.userId, n === "other" ? OTHER : CO, TODAY);
       out[n] = {
