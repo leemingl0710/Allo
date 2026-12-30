@@ -64,6 +64,15 @@ function eventInput(it: CalendarItem, colorBy: Filters["colorBy"]): EventInput {
   };
 }
 
+/** 지금 달력에 떠 있는 일정. 끌어서 옮긴 일정은 옮긴 자리로 */
+function shownItems(calendar: FullCalendar | null): CalendarItem[] {
+  return (calendar?.getApi().getEvents() ?? []).flatMap((e) => {
+    const it = e.extendedProps as CalendarItem;
+    if (!it.event || !e.start) return []; // 공휴일 · 회사 공유일 · 연차
+    return { ...it, event: { ...it.event, allDay: e.allDay }, occurrenceStart: e.start.toISOString(), occurrenceEnd: e.end?.toISOString() ?? it.occurrenceEnd };
+  });
+}
+
 function holidayInput(h: CalendarHoliday): EventInput {
   return {
     id: h.key,
@@ -230,7 +239,7 @@ export function CalendarView({
 
   const latest = useRef(0);
   /** 지금 그려 둔 응답과 그때의 필터 · 표시 방법 · 기간 */
-  const drawn = useRef<{ filters: string; look: string; start: Date; end: Date; events: CalendarItem[]; companyDays: CalendarHoliday[]; leaves: CalendarLeave[] } | null>(null);
+  const drawn = useRef<{ filters: string; look: string; start: Date; end: Date; companyDays: CalendarHoliday[]; leaves: CalendarLeave[] } | null>(null);
   const source = useCallback(async (arg: EventSourceFuncArg): Promise<EventInput[]> => {
     const f = applied.current;
     if (!f) return [];
@@ -242,12 +251,13 @@ export function CalendarView({
       // 실패한 응답은 남겨 두지 않는다
       entry.data.catch(() => received.current === entry && (received.current = null));
     }
-    // 같은 필터로 이 기간을 이미 그려 두었는가. 월에서 주로 바꾸면 FullCalendar가 묻지 않고 받아 둔 일정을 쓰므로 기간은 더 넓을 수 있다
+    // 이 기간을 이미 그려 두었는가. 월에서 주로 바꾸면 FullCalendar가 묻지 않고 받아 둔 일정을 쓰므로 기간은 더 넓을 수 있다
     const params = new URLSearchParams(key);
     params.delete("start");
     params.delete("end");
     const filterKey = params.toString();
-    const before = drawn.current?.filters === filterKey && drawn.current.start <= arg.start && drawn.current.end >= arg.end ? drawn.current : null;
+    const before = drawn.current && drawn.current.start <= arg.start && drawn.current.end >= arg.end ? drawn.current : null;
+    const sameFilters = before?.filters === filterKey;
     const look = `${f.holidays}:${f.colorBy}`;
     let data: CalendarData;
     try {
@@ -259,16 +269,16 @@ export function CalendarView({
     } catch (e) {
       if (request === latest.current) toast("일정을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
       // 그려 둔 것이 있으면 FullCalendar가 지금 화면(방금 옮긴 일정 포함)을 그대로 둔다
-      if (before?.look === look) throw e;
-      // 공휴일 표시나 색상 기준을 바꿨으면 그려 둔 일정으로 다시 그리고, 처음 여는 달이면 빈 달로 보이지 않게 법정 공휴일은 그린다
+      if (sameFilters && before?.look === look) throw e;
+      // 공휴일 표시나 색상 기준을 바꿨으면 지금 화면의 일정으로 다시 그리고, 처음 여는 달이면 빈 달로 보이지 않게 법정 공휴일은 그린다
       console.error(e);
-      data = { events: before?.events ?? [], companyDays: null, leaves: null };
+      data = { events: sameFilters ? shownItems(ref.current) : [], companyDays: null, leaves: null };
     }
-    // 읽지 못한 공유일 · 연차는 그려 둔 것을 쓴다
+    // 읽지 못한 공유일 · 연차는 그려 둔 것을 쓴다 (필터와 상관없다)
     const events = data.events;
     const companyDays = data.companyDays ?? before?.companyDays ?? [];
     const leaves = data.leaves ?? before?.leaves ?? [];
-    if (request === latest.current) drawn.current = { filters: filterKey, look, start: arg.start, end: arg.end, events, companyDays, leaves };
+    if (request === latest.current) drawn.current = { filters: filterKey, look, start: arg.start, end: arg.end, companyDays, leaves };
     // 공휴일 · 회사 공유일: 공휴일은 모두, 회사 공유일은 같은 회사 구성원에게만 보이고, 범위·상태 필터와 무관하게 '공휴일' 체크만 따른다
     const holidays = f.holidays ? [...statutoryHolidays(arg.start, arg.end), ...companyDays] : [];
     // 그사이 다른 달로 넘겼거나 필터를 바꿨으면 늦게 온 응답으로 날짜를 칠하지 않는다 (일정은 FullCalendar가 버린다)

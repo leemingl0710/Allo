@@ -225,14 +225,24 @@ test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오�
   await page.waitForTimeout(500);
   await expect(event).toBeVisible();
   await page.getByRole("button", { name: "월", exact: true }).click();
-  // 공휴일 표시는 서버가 답하지 않아도 바뀐다 (공휴일이 없는 달이면 건너뛴다)
-  const holidays = page.locator(".allo-holiday");
-  if (await holidays.count()) {
-    await page.getByRole("checkbox", { name: /공휴일/ }).uncheck();
-    await expect(holidays).toHaveCount(0);
-    await expect(event).toBeVisible();
-    await page.getByRole("checkbox", { name: /공휴일/ }).check();
-  }
+  // 표시 방법은 서버가 답하지 않아도 바뀌고, 옮긴 일정은 옮긴 자리에 남는다
+  const from = (await event.boundingBox())!;
+  const target = page.locator(".fc-daygrid-day").nth(9);
+  const to = (await target.boundingBox())!;
+  await page.mouse.move(from.x + 10, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  const reload = page.waitForResponse("**/api/calendar*");
+  await page.mouse.up();
+  await reload;
+  const moved = target.locator(".fc-event", { hasText: `지울일정${id}` });
+  await expect(moved).toBeVisible();
+  const again = page.waitForResponse("**/api/calendar*");
+  await page.getByRole("checkbox", { name: /공휴일/ }).uncheck();
+  await again;
+  await expect(page.locator(".allo-holiday")).toHaveCount(0);
+  await expect(moved).toBeVisible();
+  await page.getByRole("checkbox", { name: /공휴일/ }).check();
   await page.unroute("**/api/calendar*");
   await db.event.deleteMany({ where: { ownerId: me.id } });
   await event.click();
