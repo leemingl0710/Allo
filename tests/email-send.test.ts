@@ -244,6 +244,7 @@ describe("Gmail 발송: 오류가 난 단계별 다시 보내기", () => {
   it.each([
     ["AUTH", "535 5.7.8 bad credentials", true],
     ["AUTH", "454 4.7.0 Too many login attempts", true],
+    ["AUTH", "454 4.7.0 Cannot authenticate due to temporary system problem", false],
     ["MAIL", "550 5.4.5 Daily user sending limit exceeded", true],
     ["DATA", "550 5.4.5 Daily user sending limit exceeded", true],
     ["body", "421 4.7.28 unusual rate", true],
