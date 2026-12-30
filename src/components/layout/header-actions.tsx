@@ -3,12 +3,13 @@
 import clsx from "clsx";
 import { Bell, LogOut, Plus, Settings } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { logoutAction } from "@/server/actions/auth";
 import { unlinkPushOnLogout } from "@/components/notifications/push-sync";
 import { EVENTS_CHANGED, EventDialog, type EventDialogState } from "@/components/event/event-dialog";
 import type { ProjectOption } from "@/components/event/types";
+import { takePagesStale } from "@/lib/stale-pages";
 
 /** 상단 오른쪽: 일정 등록, 알림 기록 바로가기, 프로필 메뉴 */
 export function HeaderActions({
@@ -21,6 +22,7 @@ export function HeaderActions({
   projects: ProjectOption[];
 }) {
   const path = usePathname();
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -40,6 +42,14 @@ export function HeaderActions({
 
   useEffect(() => setOpen(false), [path]);
 
+  // 달력에서 바꾼 내용은 전에 본 화면에 반영되지 않았다. 뒤로 가기는 그 화면을 서버에 묻지 않고 되살리므로 한 번 다시 받는다
+  useEffect(() => {
+    // Next가 화면을 되살린 다음에 새로고침하도록 한 박자 늦춘다
+    const onPop = () => setTimeout(() => takePagesStale() && router.refresh());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [router]);
+
   return (
     <div className="ml-auto flex shrink-0 items-center gap-1">
       <button
@@ -52,11 +62,10 @@ export function HeaderActions({
       </button>
       <EventDialog
         state={dialog}
-        onClose={() => {
-          setDialog(null);
-          // 달력처럼 일정을 직접 불러오는 화면이 다시 불러오게 알린다
-          window.dispatchEvent(new Event(EVENTS_CHANGED));
-        }}
+        onClose={() => setDialog(null)}
+        // 달력은 일정을 직접 불러오므로 다시 불러오게 알리고, 화면 전체는 다시 계산하지 않는다
+        onSaved={() => window.dispatchEvent(new Event(EVENTS_CHANGED))}
+        skipRefresh={path === "/calendar"}
         projects={projects}
       />
       <Link

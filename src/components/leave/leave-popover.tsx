@@ -77,7 +77,7 @@ export function LeaveSelectPopover({
 
   async function submit() {
     setBusy(true);
-    const res = await registerLeave({ startDate: sel.start, endDate: sel.end, unit });
+    const res = await registerLeave({ startDate: sel.start, endDate: sel.end, unit }, { refresh: false });
     setBusy(false);
     if (handleResult(res, res.ok ? `${LEAVE_UNIT_LABEL[unit]} ${fmtDays(res.data?.days ?? 0)}을 등록했습니다.` : undefined)) onRegistered();
     else onRejected?.();
@@ -163,7 +163,7 @@ export function LeaveDetailDialog({ leave, onClose, onCanceled }: { leave: Leave
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
-                  const ok = handleResult(await cancelLeave(leave.id), `연차를 취소했습니다. ${fmtDays(leave.days)}이 복구되었습니다.`);
+                  const ok = handleResult(await cancelLeave(leave.id, { refresh: false }), `연차를 취소했습니다. ${fmtDays(leave.days)}이 복구되었습니다.`);
                   setBusy(false);
                   if (ok) onCanceled();
                 }}

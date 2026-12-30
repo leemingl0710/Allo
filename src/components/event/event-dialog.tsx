@@ -23,11 +23,18 @@ export type EventDialogState =
 export function EventDialog({
   state,
   onClose,
+  onSaved,
+  skipRefresh,
   projects,
   routine,
 }: {
   state: EventDialogState | null;
+  /** 창을 닫을 때. 취소 · 저장 · 삭제 모두 */
   onClose: () => void;
+  /** 일정을 저장하거나 삭제했을 때만 (이어서 onClose도 부른다) */
+  onSaved?: () => void;
+  /** 달력처럼 일정을 직접 다시 불러오는 화면: 액션이 화면 전체를 다시 계산하지 않게 한다 */
+  skipRefresh?: boolean;
   projects: ProjectOption[];
   /** 루틴 화면에서 열면 반복 설정을 기본으로 */
   routine?: boolean;
@@ -35,7 +42,7 @@ export function EventDialog({
   const title = !state ? "" : state.mode === "create" ? (routine ? "새 루틴" : "새 일정") : state.readOnly ? "일정 보기" : "일정 수정";
   return (
     <Modal open={!!state} onClose={onClose} title={title} wide>
-      {state && <EventForm key={JSON.stringify(state)} state={state} onClose={onClose} projects={projects} routine={routine} />}
+      {state && <EventForm key={JSON.stringify(state)} state={state} onClose={onClose} onSaved={onSaved} skipRefresh={skipRefresh} projects={projects} routine={routine} />}
     </Modal>
   );
 }
@@ -49,11 +56,15 @@ function defaultRange() {
 function EventForm({
   state,
   onClose,
+  onSaved,
+  skipRefresh,
   projects,
   routine,
 }: {
   state: EventDialogState;
   onClose: () => void;
+  onSaved?: () => void;
+  skipRefresh?: boolean;
   projects: ProjectOption[];
   routine?: boolean;
 }) {
@@ -96,6 +107,12 @@ function EventForm({
     setEnd((s) => (v ? s.slice(0, 10) : `${s.slice(0, 10)}T10:00`));
   }
 
+  const refreshOption = { refresh: !skipRefresh };
+  function saved() {
+    onSaved?.();
+    onClose();
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const s = fromLocalInput(start);
@@ -113,9 +130,9 @@ function EventForm({
       assigneeId: assigneeId || null,
     };
     setBusy(true);
-    const res = ev ? await updateEvent(ev.id, input) : await createEvent(input);
+    const res = ev ? await updateEvent(ev.id, input, refreshOption) : await createEvent(input, refreshOption);
     setBusy(false);
-    if (handleResult(res, ev ? "저장했습니다." : "추가했습니다.")) onClose();
+    if (handleResult(res, ev ? "저장했습니다." : "추가했습니다.")) saved();
   }
 
   async function remove(onlyOccurrence: boolean) {
@@ -123,7 +140,7 @@ function EventForm({
     const msg = onlyOccurrence ? "이 회차만 삭제할까요?" : ev.rrule ? "반복 일정 전체를 삭제할까요?" : "이 일정을 삭제할까요?";
     if (!confirm(msg)) return;
     const occ = state.mode === "edit" ? state.occurrenceStart : undefined;
-    if (handleResult(await deleteEvent(ev.id, onlyOccurrence ? occ : undefined), "삭제했습니다.")) onClose();
+    if (handleResult(await deleteEvent(ev.id, onlyOccurrence ? occ : undefined, refreshOption), "삭제했습니다.")) saved();
   }
 
   async function addMemo() {

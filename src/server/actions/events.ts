@@ -1,11 +1,11 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { ForbiddenError, requireItemAccess, requireProject } from "@/lib/authz";
 import { eventSchema, STATUSES } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
+import { revalidateEvents, type RefreshOption } from "../revalidate";
 import { z } from "zod";
 
 async function assertAssignee(projectId: string | null, assigneeId: string | null) {
@@ -22,19 +22,19 @@ async function loadEditable(userId: string, id: string) {
   return ev;
 }
 
-export async function createEvent(input: unknown) {
+export async function createEvent(input: unknown, opts?: RefreshOption) {
   return run(async () => {
     const user = await requireUser();
     const data = eventSchema.parse(input);
     if (data.projectId) await requireProject(user.id, data.projectId, "editContent");
     await assertAssignee(data.projectId, data.assigneeId);
     const ev = await db.event.create({ data: { ...data, ownerId: user.id } });
-    revalidatePath("/", "layout");
+    revalidateEvents([data.projectId], opts);
     return { id: ev.id };
   });
 }
 
-export async function updateEvent(id: string, input: unknown) {
+export async function updateEvent(id: string, input: unknown, opts?: RefreshOption) {
   return run(async () => {
     const user = await requireUser();
     const ev = await loadEditable(user.id, id);
@@ -60,21 +60,21 @@ export async function updateEvent(id: string, input: unknown) {
         await tx.memo.updateMany({ where: { eventId: id }, data: { eventId: null } });
       }
     });
-    revalidatePath("/", "layout");
+    revalidateEvents([ev.projectId, data.projectId], opts);
   });
 }
 
 export async function setEventStatus(id: string, status: string) {
   return run(async () => {
     const user = await requireUser();
-    await loadEditable(user.id, id);
+    const ev = await loadEditable(user.id, id);
     await db.event.update({ where: { id }, data: { status: z.enum(STATUSES).parse(status) } });
-    revalidatePath("/", "layout");
+    revalidateEvents([ev.projectId]);
   });
 }
 
 /** 달력에서 드래그로 이동 (단일 일정만) */
-export async function moveEvent(id: string, start: string, end: string) {
+export async function moveEvent(id: string, start: string, end: string, opts?: RefreshOption) {
   return run(async () => {
     const user = await requireUser();
     const ev = await loadEditable(user.id, id);
@@ -83,12 +83,12 @@ export async function moveEvent(id: string, start: string, end: string) {
     const e = new Date(end);
     if (isNaN(s.getTime()) || isNaN(e.getTime()) || e < s) throw new UserError("잘못된 시간입니다.");
     await db.event.update({ where: { id }, data: { start: s, end: e } });
-    revalidatePath("/", "layout");
+    revalidateEvents([ev.projectId], opts);
   });
 }
 
 /** scope=occurrence 이면 반복 일정의 해당 회차만 제외 */
-export async function deleteEvent(id: string, occurrenceStart?: string) {
+export async function deleteEvent(id: string, occurrenceStart?: string, opts?: RefreshOption) {
   return run(async () => {
     const user = await requireUser();
     const ev = await loadEditable(user.id, id);
@@ -98,6 +98,6 @@ export async function deleteEvent(id: string, occurrenceStart?: string) {
     } else {
       await db.event.delete({ where: { id } });
     }
-    revalidatePath("/", "layout");
+    revalidateEvents([ev.projectId], opts);
   });
 }
