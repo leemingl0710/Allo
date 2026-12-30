@@ -56,7 +56,7 @@ export default async function SettingsPage() {
       </Card>
       <Card className="p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold">로그인한 기기</h2>
-        <LogoutAllForm />
+        <LogoutAllForm userId={user.id} />
       </Card>
       <Card className="p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold">브라우저 푸시 알림</h2>
@@ -150,7 +150,7 @@ export default async function SettingsPage() {
         </section>
       )}
 
-      <WithdrawForm shared={shared} />
+      <WithdrawForm userId={user.id} shared={shared} />
       <ScrollToHash />
     </div>
   );

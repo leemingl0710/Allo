@@ -5,6 +5,7 @@ import { changePassword, deleteAccount, emailChangeCodeStatus, logoutAllDevices,
 import { Button, Card, Field, Input, Select } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
 import { SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
+import { endSession } from "@/lib/memo-drafts";
 import { ROLE_LABEL, type Role } from "@/lib/permissions";
 
 /** 주소 입력이 이만큼 멈추면 다 고친 것으로 본다 */
@@ -167,7 +168,7 @@ export function PasswordForm() {
   );
 }
 
-export function LogoutAllForm() {
+export function LogoutAllForm({ userId }: { userId: string }) {
   const [busy, setBusy] = useState(false);
   return (
     <form
@@ -176,7 +177,7 @@ export function LogoutAllForm() {
         e.preventDefault();
         if (!confirm("이 기기를 포함해 모든 기기에서 로그아웃할까요?")) return;
         setBusy(true);
-        const res = await logoutAllDevices().finally(() => setBusy(false));
+        const res = await endSession(userId, logoutAllDevices).finally(() => setBusy(false));
         if (res) handleResult(res);
       }}
     >
@@ -190,7 +191,7 @@ export function LogoutAllForm() {
 
 type Shared = { id: string; name: string; members: { role: Role; user: { id: string; name: string; email: string } }[] };
 
-export function WithdrawForm({ shared }: { shared: Shared[] }) {
+export function WithdrawForm({ userId, shared }: { userId: string; shared: Shared[] }) {
   const [password, setPassword] = useState("");
   const [agree, setAgree] = useState(false);
   const [decisions, setDecisions] = useState<Record<string, string>>(() =>
@@ -218,7 +219,7 @@ export function WithdrawForm({ shared }: { shared: Shared[] }) {
           e.preventDefault();
           if (!confirm("정말 탈퇴할까요? 이 작업은 되돌릴 수 없습니다.")) return;
           setBusy(true);
-          const res = await deleteAccount({ password, decisions });
+          const res = await endSession(userId, () => deleteAccount({ password, decisions }));
           setBusy(false);
           handleResult(res);
         }}

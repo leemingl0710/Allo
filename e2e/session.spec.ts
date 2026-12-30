@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { db } from "./db";
-import { go, signup, submitLogin, uid } from "./helpers";
+import { go, logout, signup, submitLogin, uid } from "./helpers";
 
 const isSession = (c: { name: string }) => c.name.includes("authjs.session-token");
 const sessionCookies = async (page: Page) => (await page.context().cookies()).filter(isSession);
@@ -75,4 +75,16 @@ test("/logout 주소를 열어도 쓸 수 있는 세션은 그대로 두고, 계
   await go(page, "/today");
   await expect(page).toHaveURL(/\/login/);
   expect(await sessionCookies(page)).toEqual([]);
+});
+
+test("로그아웃하면 이 브라우저에 남은 메모 임시저장을 지운다", async ({ page }) => {
+  const id = uid();
+  const email = `d${id}@e2e.test`;
+  await signup(page, `초안${id}`, email);
+  const { id: userId } = await db.user.findUniqueOrThrow({ where: { email } });
+  const keys = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("allo:memo-drafts:")));
+  await page.evaluate((k) => localStorage.setItem(k, "{}"), `allo:memo-drafts:${userId}`);
+  expect(await keys()).toHaveLength(1);
+  await logout(page);
+  expect(await keys()).toEqual([]);
 });
