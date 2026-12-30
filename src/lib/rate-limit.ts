@@ -40,6 +40,8 @@ export const ATTEMPT_LIMITS = {
   loginAccount: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
   /** 로그인한 사용자의 현재 비밀번호 확인 (비밀번호 변경 · 탈퇴 등을 합쳐서) */
   currentPassword: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
+  /** 가입 화면의 아이디 중복 확인 */
+  usernameIp: [{ ms: 10 * MIN, max: 30 }, { ms: DAY, max: 200 }],
 } satisfies Record<string, Window[]>;
 
 export const TOTAL_LIMIT_MESSAGE = "요청이 많아 잠시 후 다시 시도해 주세요.";
@@ -120,6 +122,11 @@ export function loginRules(by: Requester & { account: string }): RateRule[] {
 export function currentPasswordRules(userId: string): RateRule[] {
   const message = (ms: number) => waitMessage(ms, "비밀번호를 여러 번 잘못 입력했습니다.");
   return [{ key: hashed("password", userId), windows: ATTEMPT_LIMITS.currentPassword, message }];
+}
+
+/** 아이디 중복 확인 한 번에 적용할 제한 */
+export function usernameRules(by: Requester): RateRule[] {
+  return countsIp(by) ? [{ key: hashed("username-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.usernameIp, message: waitMessage }] : [];
 }
 
 export function waitMessage(waitMs: number, reason = "요청이 너무 많습니다.") {

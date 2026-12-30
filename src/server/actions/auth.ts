@@ -2,12 +2,16 @@
 
 import bcrypt from "bcryptjs";
 import { AuthError } from "next-auth";
+import { headers } from "next/headers";
 import { LoginLimitedError, signIn, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { codeSchema, emailSchema, signupSchema, usernameSchema } from "@/lib/validators";
 import { checkCode, consumeCode, issueCode, sendStatus, VerificationError } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
+import { takeAttempt } from "../attempts";
+import { sendsRealMail } from "@/lib/email";
+import { clientIp, usernameRules } from "@/lib/rate-limit";
 import { isJoinPath } from "@/lib/company";
 import { z } from "zod";
 
@@ -17,6 +21,8 @@ export type FormState = { error?: string } | undefined;
 export async function checkUsername(rawUsername: string) {
   return run(async () => {
     const username = usernameSchema.parse(rawUsername);
+    const { limited } = await takeAttempt(usernameRules({ ip: clientIp(await headers()), realMail: sendsRealMail() }));
+    if (limited !== null) throw new UserError(limited);
     if (await db.user.findUnique({ where: { username }, select: { id: true } })) throw new UserError("이미 사용 중인 아이디입니다.");
     return username;
   });
@@ -59,10 +65,11 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
   // 초대 링크로 가입: 가입하면서 그 회사에 합류. 링크가 꺼졌으면 가입 전에 알려 준다
   const invited = invite ? await db.company.findUnique({ where: { inviteCode: invite }, select: { id: true } }) : null;
   if (invite && !invited) return { error: "초대 링크가 만료되었거나 꺼져 있습니다. 회사 관리자에게 새 링크를 받으세요." };
-  if (await db.user.findUnique({ where: { username }, select: { id: true } })) return { error: "이미 사용 중인 아이디입니다." };
-  if (await db.user.findUnique({ where: { email }, select: { id: true } })) return { error: "이미 가입된 이메일입니다." };
   try {
+    // 아이디·이메일 중복은 인증번호를 확인한 뒤에 알린다
     const verificationId = await checkCode(email, "SIGNUP", code);
+    if (await db.user.findUnique({ where: { username }, select: { id: true } })) return { error: "이미 사용 중인 아이디입니다." };
+    if (await db.user.findUnique({ where: { email }, select: { id: true } })) return { error: "이미 가입된 이메일입니다." };
     const passwordHash = await bcrypt.hash(password, 10);
     // 계정 생성과 인증번호 소모를 함께 처리: 생성이 실패하면 인증번호도 그대로 남는다
     await db.$transaction(async (tx) => {

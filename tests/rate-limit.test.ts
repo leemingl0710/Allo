@@ -11,6 +11,7 @@ import {
   mailRules,
   pruneRateLimit,
   type RateRule,
+  usernameRules,
   refundRateLimit,
   takeRateLimit as takeHits,
   TOTAL_LIMIT_MESSAGE,
@@ -110,6 +111,14 @@ describe("로그인 · 현재 비밀번호 제한", () => {
   it("개발용 메일함의 localhost 요청은 IP로 세지 않고 계정으로만 센다", () => {
     expect(login("127.0.0.1", "u1", false).map((r) => r.key.split(":")[0])).toEqual(["login-account"]);
     expect(login("127.0.0.1", "u1").map((r) => r.key.split(":")[0])).toEqual(["login-ip", "login-account"]);
+  });
+
+  it("아이디 중복 확인은 IP별로 10분에 30번까지 받고, 개발용 메일함의 localhost는 세지 않는다", async () => {
+    const { tx } = fakeTx();
+    const rules = usernameRules({ ip: "203.0.113.7", realMail: true });
+    for (let i = 0; i < 30; i++) expect(await takeRateLimit(tx, rules, at(0))).toBeNull();
+    expect(await takeRateLimit(tx, rules, at(0))).toBe("요청이 너무 많습니다. 10분 후에 다시 시도해 주세요.");
+    expect(usernameRules({ ip: "::1", realMail: false })).toEqual([]);
   });
 
   it("현재 비밀번호는 사용자별로 10분에 10번까지, 로그인과 따로 센다", async () => {
