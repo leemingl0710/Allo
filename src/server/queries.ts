@@ -71,26 +71,28 @@ export async function getCalendarEvents(userId: string, f: CalendarFilter) {
 export async function getProjectDetail(userId: string, projectId: string) {
   const role = await getRole(userId, projectId);
   if (!role) return null;
-  const project = await db.project.findUnique({
-    where: { id: projectId },
-    include: {
-      members: {
-        include: { user: { select: { id: true, name: true, email: true } } },
-        orderBy: { joinedAt: "asc" },
-      },
-      invites: {
-        where: { status: "PENDING" },
-        include: { invitee: { select: { name: true, email: true } } },
-        orderBy: { createdAt: "desc" },
-      },
-      events: { include: eventInclude, orderBy: { start: "asc" } },
-      todos: {
-        include: { assignee: { select: { id: true, name: true } }, event: { select: { id: true, title: true } } },
-        orderBy: [{ done: "asc" }, { order: "asc" }],
-      },
-    },
-  });
-  if (!project) return null;
+  // include로 묶으면 Prisma가 하나씩 차례로 조회하므로, 권한을 확인한 뒤 나란히 보낸다
+  const [base, members, invites, events, todos] = await Promise.all([
+    db.project.findUnique({ where: { id: projectId } }),
+    db.projectMember.findMany({
+      where: { projectId },
+      include: { user: { select: { id: true, name: true, email: true } } },
+      orderBy: { joinedAt: "asc" },
+    }),
+    db.projectInvite.findMany({
+      where: { projectId, status: "PENDING" },
+      include: { invitee: { select: { name: true, email: true } } },
+      orderBy: { createdAt: "desc" },
+    }),
+    db.event.findMany({ where: { projectId }, include: eventInclude, orderBy: { start: "asc" } }),
+    db.todo.findMany({
+      where: { projectId },
+      include: { assignee: { select: { id: true, name: true } }, event: { select: { id: true, title: true } } },
+      orderBy: [{ done: "asc" }, { order: "asc" }],
+    }),
+  ]);
+  if (!base) return null;
+  const project = { ...base, members, invites, events, todos };
   const todoDone = project.todos.filter((t) => t.done).length;
   const statusCount = { TODO: 0, IN_PROGRESS: 0, QA: 0, DONE: 0 } as Record<EventStatus, number>;
   for (const e of project.events) statusCount[e.status]++;

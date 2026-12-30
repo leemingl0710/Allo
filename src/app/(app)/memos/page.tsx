@@ -15,13 +15,16 @@ export default async function MemosPage({
 }) {
   const sp = await searchParams;
   const user = await requireUser();
-  const [projects, events] = await Promise.all([getSidebarProjects(user.id), getLinkableEvents(user.id)]);
-  const memos = await getMemos(user.id, {
-    q: sp.q?.trim() || undefined,
-    kind: KINDS.find((k) => k === sp.kind),
-    projectId: sp.project || undefined,
-    link: sp.link === "standalone" || sp.link === "linked" ? sp.link : undefined,
-  });
+  const [projects, events, memos] = await Promise.all([
+    getSidebarProjects(user.id),
+    getLinkableEvents(user.id),
+    getMemos(user.id, {
+      q: sp.q?.trim() || undefined,
+      kind: KINDS.find((k) => k === sp.kind),
+      projectId: sp.project || undefined,
+      link: sp.link === "standalone" || sp.link === "linked" ? sp.link : undefined,
+    }),
+  ]);
   return (
     <div className="space-y-5">
       <PageHeader title="메모" />

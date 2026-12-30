@@ -4,7 +4,7 @@ import { requireUser } from "@/auth";
 import { getMemos, getProjectDetail, getSidebarProjects } from "@/server/queries";
 import { toMemoDTOs } from "@/server/dto";
 import { can } from "@/lib/permissions";
-import { STATUS_META, STATUS_ORDER } from "@/lib/constants";
+import { MEMO_KIND_META, STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import { dday, displayEnd, formatRange } from "@/lib/dates";
 import { Card, ColorDot, Empty, PageHeader, ProgressBar } from "@/components/ui";
 import { Kanban } from "@/components/project/kanban";
@@ -25,6 +25,8 @@ const TABS = [
   { key: "members", label: "멤버" },
 ] as const;
 
+const MEMO_KINDS = Object.keys(MEMO_KIND_META) as (keyof typeof MEMO_KIND_META)[];
+
 export default async function ProjectPage({
   params,
   searchParams,
@@ -34,14 +36,17 @@ export default async function ProjectPage({
 }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const user = await requireUser();
-  const detail = await getProjectDetail(user.id, id);
-  if (!detail) notFound();
-  const { project, role, stats } = detail;
   // 예전 '달력' 탭 링크는 간트차트로 보낸다
   const wanted = sp.tab === "calendar" ? "gantt" : sp.tab;
   const tab = TABS.some((t) => t.key === wanted) ? wanted! : "overview";
+  const [detail, projects, memos] = await Promise.all([
+    getProjectDetail(user.id, id),
+    getSidebarProjects(user.id),
+    tab === "memos" ? getMemos(user.id, { projectId: id, q: sp.q, kind: MEMO_KINDS.find((k) => k === sp.kind) }) : [],
+  ]);
+  if (!detail) notFound();
+  const { project, role, stats } = detail;
   const canEdit = can(role, "editContent");
-  const projects = await getSidebarProjects(user.id);
 
   const todos: TodoDTO[] = project.todos.map((t) => ({
     ...t,
@@ -165,7 +170,7 @@ export default async function ProjectPage({
         <MemoBoard
           userId={user.id}
           memos={toMemoDTOs(
-            await getMemos(user.id, { projectId: id, q: sp.q, kind: sp.kind as never }),
+            memos,
             user.id,
             new Map(projects.map((p) => [p.id, p.role])),
           )}
