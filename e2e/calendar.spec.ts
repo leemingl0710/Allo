@@ -263,6 +263,51 @@ test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오�
   await expect(page.locator(".fc-event", { hasText: "신정" }).first()).toBeVisible();
 });
 
+test("달력: 두 일정을 연달아 옮겨도 먼저 저장한 응답 때문에 나중 일정이 되돌아가지 않는다", async ({ page }) => {
+  const id = uid();
+  const email = `two${id}@e2e.test`;
+  await signup(page, `연달아${id}`, email);
+  const me = await db.user.findUniqueOrThrow({ where: { email } });
+  const start = new Date();
+  const end = new Date(start.getTime() + 60_000);
+  await db.event.createMany({ data: ["가", "나"].map((n) => ({ title: `${n}일정${id}`, start, end, ownerId: me.id })) });
+  await go(page, "/calendar");
+  const day = (n: number) => page.locator(".fc-daygrid-day").nth(n);
+  const drag = async (name: string, to: number) => {
+    const from = (await page.locator(".fc-event", { hasText: `${name}일정${id}` }).boundingBox())!;
+    const box = (await day(to).boundingBox())!;
+    await page.mouse.move(from.x + 10, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 12 });
+    await page.mouse.up();
+  };
+  await expect(page.locator(".fc-event", { hasText: id })).toHaveCount(2);
+  let posts = 0;
+  let releaseFirst = () => {};
+  let releaseSecond = () => {};
+  const first = new Promise<void>((r) => (releaseFirst = r));
+  const second = new Promise<void>((r) => (releaseSecond = r));
+  await page.route("**/calendar", async (route) => {
+    if (route.request().method() === "POST") await (++posts === 1 ? first : second);
+    await route.continue();
+  });
+  await drag("가", 8);
+  await drag("나", 9);
+  const saved = page.waitForResponse((r) => r.request().method() === "POST");
+  releaseFirst();
+  await saved;
+  // 첫 저장이 끝난 뒤 다시 그릴 시간을 준다
+  await page.waitForTimeout(1000);
+  await expect(day(8).locator(".fc-event", { hasText: `가일정${id}` })).toBeVisible();
+  await expect(day(9).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
+  const reload = page.waitForResponse("**/api/calendar*");
+  releaseSecond();
+  await reload;
+  await expect(page.locator(".fc-event", { hasText: id })).toHaveCount(2);
+  await expect(day(8).locator(".fc-event", { hasText: `가일정${id}` })).toBeVisible();
+  await expect(day(9).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
+});
+
 test("GET /api/calendar: 로그인이 필요하고, 볼 수 없는 프로젝트의 일정은 나오지 않는다", async ({ browser }) => {
   test.setTimeout(120_000);
   const id = uid();

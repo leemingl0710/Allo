@@ -3,12 +3,12 @@
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
-import interactionPlugin from "@fullcalendar/interaction";
+import interactionPlugin, { type EventResizeDoneArg } from "@fullcalendar/interaction";
 import listPlugin from "@fullcalendar/list";
-import type { EventInput, EventSourceFuncArg } from "@fullcalendar/core";
+import type { EventDropArg, EventInput, EventSourceFuncArg } from "@fullcalendar/core";
 import clsx from "clsx";
 import { ChevronDown, Plus, SlidersHorizontal } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CalendarData, CalendarItem, CalendarLeave } from "@/server/calendar";
 import { moveEvent } from "@/server/actions/events";
@@ -211,9 +211,11 @@ export function CalendarView({
   // FullCalendar가 부르는 소스가 읽는 필터. 저장된 필터를 읽기 전에는 null이고, 그동안은 불러오지 않는다
   const applied = useRef<Filters | null>(null);
   const redraw = useCallback(() => ref.current?.getApi().refetchEvents(), []);
+  /** 끌어서 옮긴 뒤 저장 중인 일정 수. 그동안 받은 응답에는 옮기기 전 시각이 들어 있을 수 있어 모두 끝난 뒤에 다시 불러온다 */
+  const moving = useRef(0);
   const refetch = useCallback(() => {
     received.current = null;
-    redraw();
+    if (moving.current === 0) redraw();
   }, [redraw]);
   // 저장된 필터를 읽었을 때 한 번, 그 뒤로는 필터가 바뀔 때마다. 소스를 갈아 끼우지 않아 새 일정이 올 때까지 지금 일정이 남아 있다
   useEffect(() => {
@@ -227,6 +229,28 @@ export function CalendarView({
     // 저장하는 사이 달력을 떠났다가 돌아왔으면 지금 떠 있는 달력이 받는다
     window.dispatchEvent(new Event(EVENTS_CHANGED));
   }, [router]);
+  async function saveMove(info: EventDropArg | EventResizeDoneArg) {
+    const it = info.event.extendedProps as CalendarItem;
+    const range = { start: info.event.start!.toISOString(), end: (info.event.end ?? info.event.start)!.toISOString() };
+    moving.current++;
+    let ok = false;
+    try {
+      ok = handleResult(await moveEvent(it.event.id, range.start, range.end, { refresh: false }));
+    } catch (e) {
+      unstable_rethrow(e); // 로그인이 풀려 다른 화면으로 보내는 응답은 Next에 맡긴다
+      toast("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
+    } finally {
+      moving.current--;
+    }
+    if (ok) {
+      // 다시 불러오기 전에 창을 열어도 옮긴 시각이 보이게 한다. 예전 시각으로 열리면 저장할 때 되돌아간다
+      info.event.setExtendedProp("event", { ...it.event, ...range });
+      changed();
+    } else {
+      info.revert();
+      refetch();
+    }
+  }
   const closeLeaveSel = useCallback(() => {
     setLeaveSel(null);
     ref.current?.getApi().unselect();
@@ -274,6 +298,8 @@ export function CalendarView({
       console.error(e);
       data = { events: sameFilters ? shownItems(ref.current) : [], companyDays: null, leaves: null };
     }
+    // 받는 사이 일정을 옮기고 있으면 지금 화면을 그대로 둔다 (저장이 끝나면 saveMove가 다시 불러온다)
+    if (moving.current > 0) throw new Error("일정을 옮기는 중입니다.");
     // 읽지 못한 공유일 · 연차는 그려 둔 것을 쓴다 (필터와 상관없다)
     const events = data.events;
     const companyDays = data.companyDays ?? before?.companyDays ?? [];
@@ -444,24 +470,8 @@ export function CalendarView({
             const it = info.event.extendedProps as CalendarItem;
             setDialog({ mode: "edit", event: it.event, occurrenceStart: it.isRecurring ? it.occurrenceStart : undefined, readOnly: !it.canEdit });
           }}
-          eventDrop={async (info) => {
-            const it = info.event.extendedProps as CalendarItem;
-            const range = { start: info.event.start!.toISOString(), end: (info.event.end ?? info.event.start)!.toISOString() };
-            const ok = handleResult(await moveEvent(it.event.id, range.start, range.end, { refresh: false }));
-            // 다시 불러오기 전에 창을 열어도 옮긴 시각이 보이게 한다. 예전 시각으로 열리면 저장할 때 되돌아간다
-            if (ok) info.event.setExtendedProp("event", { ...it.event, ...range });
-            if (!ok) info.revert();
-            else changed();
-          }}
-          eventResize={async (info) => {
-            const it = info.event.extendedProps as CalendarItem;
-            const range = { start: info.event.start!.toISOString(), end: info.event.end!.toISOString() };
-            const ok = handleResult(await moveEvent(it.event.id, range.start, range.end, { refresh: false }));
-            // 다시 불러오기 전에 창을 열어도 옮긴 시각이 보이게 한다. 예전 시각으로 열리면 저장할 때 되돌아간다
-            if (ok) info.event.setExtendedProp("event", { ...it.event, ...range });
-            if (!ok) info.revert();
-            else changed();
-          }}
+          eventDrop={saveMove}
+          eventResize={saveMove}
         />
       </div>
       {leaveSel && (
