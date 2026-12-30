@@ -1,6 +1,13 @@
+import https from "node:https";
 import * as webpush from "web-push";
 import { db } from "@/lib/db";
 
+/** 한 건을 기다리는 최대 시간 */
+export const PUSH_TIMEOUT_MS = 5_000;
+/** 동시에 보내는 최대 건수 */
+export const PUSH_CONCURRENCY = 20;
+/** 한 묶음 전체의 시간 제한. 워커의 실행 간격(1분)보다 짧아야 다음 실행을 건너뛰지 않는다 */
+export const PUSH_BATCH_TIMEOUT_MS = 30_000;
 /** 알림을 한 쿼리로 다루는 최대 건수 (Postgres 매개변수 개수 제한) */
 const SAVE_CHUNK = 1_000;
 
@@ -49,37 +56,81 @@ export async function saveNotifications(list: NotifyInput[]): Promise<SavedNotif
   return inserts.length === 1 ? inserts[0] : (await db.$transaction(inserts)).flat();
 }
 
-/** 알림 센터에 저장하고 브라우저 푸시를 보낸다. dedupKey가 이미 있으면 아무것도 하지 않는다. */
-export async function notify(n: NotifyInput) {
-  await pushNotifications(await saveNotifications([n]));
-}
-
 /** 저장된 알림을 브라우저 푸시로 보낸다. 실패해도 본 작업(초대, 알림 생성 등)에 영향을 주지 않도록 throw하지 않는다. */
 export async function pushNotifications(list: SavedNotification[]) {
-  for (const n of list) {
-    try {
-      await sendPush(n.userId, { title: n.title, body: n.body, link: n.link ?? "/notifications" });
-    } catch (e) {
-      console.error("push error", e);
-    }
+  try {
+    await sendPushes(
+      list.map((n) => ({ userId: n.userId, payload: { title: n.title, body: n.body, link: n.link ?? "/notifications" } })),
+    );
+  } catch (e) {
+    console.error("push error", e);
   }
 }
 
 export async function sendPush(userId: string, payload: PushPayload) {
-  if (!configure()) return;
-  const subs = await db.pushSubscription.findMany({ where: { userId: { in: [userId] } } });
-  await Promise.all(
-    subs.map(async (s) => {
-      try {
-        await webpush.sendNotification(
-          { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-          JSON.stringify(payload),
-        );
-      } catch (e) {
-        const code = (e as { statusCode?: number }).statusCode;
-        if (code === 404 || code === 410) await db.pushSubscription.delete({ where: { id: s.id } }).catch(() => {});
-        else console.error("push failed", code);
+  await sendPushes([{ userId, payload }]);
+}
+
+class PushTimeout extends Error {}
+
+/** 시간이 지나면 PushTimeout으로 끝낸다. web-push의 timeout은 소켓이 조용할 때만 세므로 전체 시간은 여기서 잰다. */
+function withTimeout<T>(p: Promise<T>, ms: number) {
+  let timer: ReturnType<typeof setTimeout>;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new PushTimeout()), ms);
+  });
+  return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+}
+
+async function sendPushes(items: { userId: string; payload: PushPayload }[]) {
+  if (!items.length || !configure()) return;
+  const subs = await db.pushSubscription.findMany({ where: { userId: { in: [...new Set(items.map((i) => i.userId))] } } });
+  if (!subs.length) return;
+  const byUser = new Map<string, typeof subs>();
+  for (const s of subs) byUser.set(s.userId, [...(byUser.get(s.userId) ?? []), s]);
+  const jobs = items.flatMap((i) => (byUser.get(i.userId) ?? []).map((sub) => ({ sub, payload: JSON.stringify(i.payload) })));
+
+  const deadline = Date.now() + PUSH_BATCH_TIMEOUT_MS;
+  const gone = new Set<string>();
+  const stalled = new Set<string>();
+  const count = { failed: 0, timedOut: 0, skipped: 0 };
+  const agent = new https.Agent({ keepAlive: true, maxSockets: PUSH_CONCURRENCY });
+  let next = 0;
+  async function lane() {
+    while (next < jobs.length) {
+      const { sub, payload } = jobs[next++];
+      const left = deadline - Date.now();
+      // 응답하지 않은 구독에 남은 알림이 자리를 차지해 다른 사람의 푸시까지 늦추지 않게 한다
+      if (left <= 0 || stalled.has(sub.id)) count.skipped++;
+      else if (!gone.has(sub.id)) {
+        const timeout = Math.min(PUSH_TIMEOUT_MS, left);
+        try {
+          await withTimeout(
+            webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, {
+              timeout,
+              agent,
+            }),
+            timeout,
+          );
+        } catch (e) {
+          const code = (e as { statusCode?: number }).statusCode;
+          if (code === 404 || code === 410) gone.add(sub.id);
+          else if (e instanceof PushTimeout || (e as Error).message === "Socket timeout") {
+            stalled.add(sub.id);
+            count.timedOut++;
+          } else {
+            count.failed++;
+            console.error("push failed", code ?? (e as { code?: string }).code);
+          }
+        }
       }
-    }),
-  );
+    }
+  }
+  try {
+    await Promise.all(Array.from({ length: Math.min(PUSH_CONCURRENCY, jobs.length) }, lane));
+  } finally {
+    agent.destroy(); // 시간이 지나 포기한 요청의 연결도 여기서 끊는다
+  }
+  if (count.timedOut || count.skipped) console.error("push incomplete", { total: jobs.length, ...count });
+  if (gone.size) await db.pushSubscription.deleteMany({ where: { id: { in: [...gone] } } }).catch(() => {});
 }

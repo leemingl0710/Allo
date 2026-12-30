@@ -1,16 +1,23 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { requireProject } from "@/lib/authz";
 import { addDays, startOfAppDay } from "@/lib/dates";
 import { canManageMember, ROLE_LABEL, type Role } from "@/lib/permissions";
-import { notify } from "@/lib/push";
+import { pushNotifications, saveNotifications, type NotifyInput } from "@/lib/push";
 import { inviteSchema, ROLES } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
 import { ForbiddenError } from "@/lib/authz";
 import { z } from "zod";
+
+/** 알림 저장은 기다리고, 푸시는 응답을 보낸 뒤에 보낸다 (느린 푸시 서버가 버튼을 멈추지 않게) */
+async function notify(n: NotifyInput) {
+  const saved = await saveNotifications([n]);
+  if (saved.length) after(() => pushNotifications(saved));
+}
 
 export async function inviteMember(projectId: string, input: unknown) {
   return run(async () => {
