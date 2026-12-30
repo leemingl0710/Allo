@@ -1,7 +1,8 @@
 export type EventDTO = {
   id: string;
   title: string;
-  description: string;
+  /** 없으면 목록이 설명을 싣지 않은 것이다. 일정 창이 열릴 때 읽는다 */
+  description?: string;
   start: string;
   end: string;
   allDay: boolean;
@@ -17,7 +18,7 @@ export type ProjectOption = { id: string; name: string; color: string; role: str
 export function toEventDTO(e: {
   id: string;
   title: string;
-  description: string;
+  description?: string;
   start: Date;
   end: Date;
   allDay: boolean;
@@ -30,7 +31,7 @@ export function toEventDTO(e: {
   return {
     id: e.id,
     title: e.title,
-    description: e.description,
+    ...(e.description === undefined ? {} : { description: e.description }),
     start: e.start.toISOString(),
     end: e.end.toISOString(),
     allDay: e.allDay,
