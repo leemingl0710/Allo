@@ -216,9 +216,9 @@ export function CalendarView({
         end: l.end,
         allDay: true,
         editable: false,
-        backgroundColor: "#eef2ff",
-        borderColor: "#c7d2fe",
-        textColor: "#4338ca",
+        backgroundColor: "#8fb6e2",
+        borderColor: "#1f5aa8",
+        textColor: "#194a8c",
         classNames: ["allo-leave"],
         extendedProps: { leave: l, order: 1 },
       }));
@@ -237,7 +237,7 @@ export function CalendarView({
 
   return (
     <div className="space-y-3">
-      <div role="group" aria-label="일정 범위" className="flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="일정 범위" className="flex flex-wrap items-center gap-1.5">
         {(Object.keys(SCOPES) as Scope[]).map((scope) => (
           <Chip key={scope} active={filters.scope === scope} onClick={() => update({ scope })}>
             {SCOPES[scope]}
@@ -249,15 +249,15 @@ export function CalendarView({
           type="button"
           onClick={() => setFiltersOpen((o) => !o)}
           aria-expanded={filtersOpen}
-          className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700"
+          className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 shadow-control transition active:scale-[0.97]"
         >
           <SlidersHorizontal size={15} /> 필터
           {filterCount > 0 && (
-            <span className="rounded-full bg-brand-600 px-1.5 text-[11px] font-semibold text-white">
+            <span className="animate-pop rounded-full bg-brand-600 px-1.5 text-xs font-medium text-white tabular-nums">
               {filterCount}
             </span>
           )}
-          <ChevronDown size={14} className={clsx("transition", filtersOpen && "rotate-180")} />
+          <ChevronDown size={14} className={clsx("transition-transform duration-200", filtersOpen && "rotate-180")} />
         </button>
         {canCreate && (
           <Button className="ml-auto" onClick={() => setDialog({ mode: "create", defaults: { projectId: null } })}>
@@ -267,8 +267,8 @@ export function CalendarView({
       </div>
       <div
         className={clsx(
-          "flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-slate-200 bg-white p-3 text-sm sm:flex sm:gap-y-2",
-          filtersOpen ? "flex" : "hidden",
+          "flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm shadow-card sm:flex sm:gap-y-2",
+          filtersOpen ? "flex max-sm:animate-fade-down" : "hidden",
         )}
       >
         <div className="flex flex-wrap items-center gap-1.5">
@@ -294,18 +294,18 @@ export function CalendarView({
           </div>
         )}
         <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
-          <label className="flex items-center gap-1">
-            <input type="checkbox" className="accent-brand-600" checked={filters.routines} onChange={(e) => update({ routines: e.target.checked })} />
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input type="checkbox" checked={filters.routines} onChange={(e) => update({ routines: e.target.checked })} />
             반복 일정
           </label>
-          <label className="flex items-center gap-1">
-            <input type="checkbox" className="accent-brand-600" checked={filters.holidays} onChange={(e) => update({ holidays: e.target.checked })} />
+          <label className="flex cursor-pointer items-center gap-1.5">
+            <input type="checkbox" checked={filters.holidays} onChange={(e) => update({ holidays: e.target.checked })} />
             {company ? "공휴일·회사 공유일" : "공휴일"}
           </label>
           <select
             value={filters.colorBy}
             onChange={(e) => update({ colorBy: e.target.value as Filters["colorBy"] })}
-            className="rounded border border-slate-200 px-1.5 py-0.5"
+            className="select-chevron h-8 rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 transition-colors hover:border-slate-300"
             aria-label="색상 기준"
           >
             <option value="status">상태별 색</option>
@@ -324,7 +324,7 @@ export function CalendarView({
         )}
       </div>
 
-      <div className="-mx-4 border-y border-slate-200 bg-white p-2 sm:mx-0 sm:rounded-xl sm:border sm:p-3">
+      <div className="-mx-4 animate-fade-in border-y border-slate-200 bg-white px-2 py-3 sm:mx-0 sm:rounded-xl sm:border sm:p-4 sm:shadow-card">
         <FullCalendar
           ref={ref}
           plugins={[dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
@@ -337,6 +337,7 @@ export function CalendarView({
           }
           footerToolbar={isMobile ? { center: "dayGridMonth,timeGridDay,listWeek" } : undefined}
           buttonText={{ today: "오늘", month: "월", week: "주", day: "일", list: "목록" }}
+          allDayText="종일"
           noEventsText="일정이 없습니다."
           height="auto"
           dayMaxEvents={isMobile ? 2 : 4}
@@ -442,8 +443,8 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
       onClick={onClick}
       aria-pressed={active}
       className={clsx(
-        "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs",
-        active ? "border-brand-500 bg-brand-50 text-brand-700" : "border-slate-200 text-slate-600 hover:bg-slate-50",
+        "inline-flex max-w-full items-center gap-1.5 h-7 rounded-md border px-2.5 text-xs font-medium transition active:scale-95",
+        active ? "border-brand-300 bg-brand-50 text-brand-700" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50",
       )}
     >
       {children}

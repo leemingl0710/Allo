@@ -49,8 +49,8 @@ function ProjectForm({ initial, onDone }: { initial?: Initial; onDone: () => voi
       <Field label="설명">
         <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} />
       </Field>
-      <div className="space-y-1">
-        <span className="text-xs font-medium text-slate-600">색상</span>
+      <div className="space-y-2">
+        <span className="block text-label font-medium text-slate-700">색상</span>
         <div className="flex gap-2">
           {PROJECT_COLORS.map((c) => (
             <button
@@ -58,7 +58,7 @@ function ProjectForm({ initial, onDone }: { initial?: Initial; onDone: () => voi
               key={c}
               onClick={() => setColor(c)}
               aria-label={`색상 ${c}`}
-              className={clsx("size-7 rounded-full ring-offset-2", color === c && "ring-2 ring-slate-400")}
+              className={clsx("size-7 rounded-full ring-offset-2 transition hover:scale-110 active:scale-95", color === c && "ring-2 ring-slate-900")}
               style={{ background: c }}
             />
           ))}

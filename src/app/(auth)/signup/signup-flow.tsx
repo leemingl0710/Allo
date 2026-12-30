@@ -16,13 +16,13 @@ const COOLDOWN = 60;
 const CODE_TTL = 10 * 60;
 const DOMAINS = ["naver.com", "gmail.com", "daum.net", "hanmail.net", "kakao.com", "nate.com"];
 
-const inputCls = "h-11 rounded border-[#D5DBE1] placeholder:text-[#8A939C] sm:h-11";
+const inputCls = "h-11 sm:h-11";
 const btnCls = "h-11 shrink-0 sm:h-11";
 /** 입력칸 옆 버튼(중복 확인, 확인)과 도메인 선택 칸은 같은 폭으로 맞춰 오른쪽 끝선을 정렬한다 */
 const sideW = "w-[120px]";
 
 const cardCls =
-  "my-6 w-full max-w-[520px] space-y-5 rounded-lg bg-white px-5 py-8 text-[#1F2328] shadow-[0_2px_10px_rgba(16,60,80,0.12)] sm:px-10 sm:py-11";
+  "my-6 w-full max-w-[520px] space-y-5 animate-fade-up rounded-2xl border border-slate-200 bg-white px-5 py-8 text-slate-900 shadow-raised sm:px-10 sm:py-10";
 
 /** 가입 유형. param은 주소의 ?type= 값이다 (없거나 모르는 값이면 유형 선택 화면) */
 const TYPES = [
@@ -40,7 +40,7 @@ function Row({ label, htmlFor, children }: { label: string; htmlFor: string; chi
     <div className="space-y-1.5">
       <label htmlFor={htmlFor} className="block text-[13px] font-bold text-[#1F2328]">
         {label}
-        <span aria-hidden="true" className="ml-1 text-[#D6336C]">*</span>
+        <span aria-hidden="true" className="ml-1 text-red-600">*</span>
       </label>
       {children}
     </div>
@@ -273,7 +273,7 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
   if (choosing) {
     return (
       <>
-        <div aria-hidden="true" className="fixed inset-0 -z-10 bg-white" />
+        <div aria-hidden="true" className="fixed inset-0 -z-10 bg-canvas" />
         <div className={cardCls}>
           <Header />
           <div ref={stepRef} tabIndex={-1} role="group" aria-labelledby="su-type-title" className="space-y-3 outline-none">
@@ -285,7 +285,7 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
                 key={value}
                 type="button"
                 onClick={() => goToStep(param)}
-                className="flex w-full cursor-pointer items-center gap-4 rounded border border-[#D5DBE1] px-4 py-5 text-left outline-none hover:border-brand-600 hover:bg-brand-50 focus-visible:border-brand-600 focus-visible:ring-2 focus-visible:ring-brand-200"
+                className="flex w-full cursor-pointer items-center gap-4 rounded-xl border border-slate-200 px-4 py-5 text-left shadow-control outline-none transition active:scale-[0.99] hover:border-brand-300 hover:bg-brand-50 focus-visible:border-brand-600 focus-visible:ring-2 focus-visible:ring-brand-200"
               >
                 <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-brand-50 text-brand-600">
                   <Icon className="size-5" aria-hidden="true" />
@@ -307,7 +307,7 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
 
   return (
     <>
-      <div aria-hidden="true" className="fixed inset-0 -z-10 bg-white" />
+      <div aria-hidden="true" className="fixed inset-0 -z-10 bg-canvas" />
       <form onSubmit={submit} noValidate className={cardCls}>
         <Header />
 

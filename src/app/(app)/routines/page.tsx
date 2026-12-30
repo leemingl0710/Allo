@@ -2,7 +2,7 @@ import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { accessibleProjectIds } from "@/lib/authz";
 import { getSidebarProjects } from "@/server/queries";
-import { Card } from "@/components/ui";
+import { Card, PageHeader } from "@/components/ui";
 import { EventList } from "@/components/event/event-list";
 import { toEventDTO } from "@/components/event/types";
 
@@ -27,11 +27,8 @@ export default async function RoutinesPage() {
     canEdit: r.projectId ? roleOf.get(r.projectId) !== "VIEWER" : true,
   }));
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold">루틴 · 정기 일정</h1>
-        <p className="mt-1 text-sm text-slate-500">매일/매주/매월 반복되는 개인 루틴이나 팀 정기 회의를 등록하세요. 달력에 자동으로 표시됩니다.</p>
-      </div>
+    <div className="stagger space-y-5">
+      <PageHeader title="루틴 · 정기 일정" description="매일/매주/매월 반복되는 개인 루틴이나 팀 정기 회의를 등록하세요. 달력에 자동으로 표시됩니다." />
       <Card className="p-4 sm:p-5">
         <EventList items={items} projects={projects} mode="routine" routine addLabel="루틴 추가" empty="등록된 루틴이 없습니다." />
       </Card>

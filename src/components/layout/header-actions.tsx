@@ -44,7 +44,7 @@ export function HeaderActions({
     <div className="ml-auto flex shrink-0 items-center gap-1">
       <button
         onClick={() => setDialog({ mode: "create" })}
-        className="mr-1 flex h-9 items-center gap-1 rounded-lg bg-brand-600 px-2.5 text-sm font-medium text-white hover:bg-brand-700 sm:px-3"
+        className="mr-2 flex h-9 items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 text-sm font-medium text-white shadow-control transition hover:bg-brand-700 active:scale-[0.97] sm:px-3.5"
         aria-label="일정 등록"
       >
         <Plus size={16} />
@@ -61,38 +61,49 @@ export function HeaderActions({
       />
       <Link
         href="/notifications"
+        prefetch={false} // 이유는 사이드바 메뉴와 같다
         className={clsx(
-          "relative rounded-lg p-2 hover:bg-slate-100",
-          path.startsWith("/notifications") ? "text-brand-600" : "text-slate-500",
+          "group relative flex size-9 items-center justify-center rounded-lg transition hover:bg-slate-100 active:scale-95",
+          path.startsWith("/notifications") ? "bg-slate-100 text-brand-600" : "text-slate-500 hover:text-slate-800",
         )}
         aria-label={unread > 0 ? `알림 ${unread}개 읽지 않음` : "알림"}
         title="알림"
       >
-        <Bell size={19} />
+        <Bell size={18} className="origin-top transition-transform duration-300 ease-(--ease-spring) group-hover:rotate-12" />
         {unread > 0 && (
-          <span className="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-red-500 px-1 text-center text-[10px] font-semibold leading-4 text-white">
+          // 숫자가 바뀔 때마다 새로 그려 톡 튀어나오게 한다
+          <span
+            key={unread}
+            className="absolute right-0 top-0 min-w-4 animate-pop rounded-full bg-red-600 px-1 text-center text-[10px] font-semibold leading-4 text-white tabular-nums ring-2 ring-white"
+          >
             {unread > 99 ? "99+" : unread}
           </span>
         )}
       </Link>
 
-      <div ref={ref} className="relative">
+      <div ref={ref} className="relative ml-1">
         <button
           onClick={() => setOpen((o) => !o)}
-          className="flex size-8 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600 hover:ring-2 hover:ring-slate-300"
+          className="flex size-8 items-center justify-center rounded-full bg-brand-100 text-label font-semibold text-brand-800 transition hover:ring-3 hover:ring-brand-500/20 active:scale-95"
           aria-label="프로필 메뉴"
           aria-haspopup="menu"
           aria-expanded={open}
         >
           {user.name.slice(0, 1)}
         </button>
-        {open && (
-          <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-60 rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
-            <div className="border-b border-slate-100 px-4 py-3">
+        {/* 닫힐 때도 움직임이 보이게 늘 그려 두고 숨긴다. invisible이라 닫힌 동안에는 초점도 가지 않는다 */}
+          <div
+            role="menu"
+            className={clsx(
+              "absolute right-0 top-full z-50 mt-2 w-60 origin-top-right rounded-xl border border-slate-200 bg-white p-1 shadow-pop transition-[opacity,translate,scale,visibility] duration-200",
+              !open && "invisible -translate-y-1 scale-95 opacity-0",
+            )}
+          >
+            <div className="mb-1 border-b border-slate-100 px-3 py-2.5">
               <p className="truncate text-sm font-medium">{user.name}</p>
               <p className="truncate text-xs text-slate-400">{user.email}</p>
             </div>
-            <Link href="/settings" role="menuitem" className="flex items-center gap-2 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50">
+            <Link href="/settings" prefetch={false} role="menuitem" className="flex h-9 items-center gap-2.5 rounded-md px-3 text-sm text-slate-700 transition-colors hover:bg-slate-100">
               <Settings size={15} /> 설정
             </Link>
             <form
@@ -102,12 +113,11 @@ export function HeaderActions({
                 await logoutAction();
               }}
             >
-              <button role="menuitem" className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm text-slate-600 hover:bg-slate-50">
+              <button role="menuitem" className="flex h-9 w-full items-center gap-2.5 rounded-md px-3 text-left text-sm text-slate-700 transition-colors hover:bg-slate-100">
                 <LogOut size={15} /> 로그아웃
               </button>
             </form>
           </div>
-        )}
       </div>
     </div>
   );

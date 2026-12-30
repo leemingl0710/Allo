@@ -232,7 +232,7 @@ export function MemoBoard({
           </>
         )}
         {canCreate && (
-          <Button onClick={() => openEditor("new")} className="max-sm:fixed max-sm:bottom-5 max-sm:right-5 max-sm:z-30 max-sm:h-12 max-sm:rounded-full max-sm:px-5 max-sm:shadow-lg">
+          <Button onClick={() => openEditor("new")} className="max-sm:fixed max-sm:bottom-5 max-sm:right-5 max-sm:z-30 max-sm:h-12 max-sm:rounded-full max-sm:px-5 max-sm:shadow-pop">
             <Plus size={15} /> 새 메모
           </Button>
         )}
@@ -240,10 +240,10 @@ export function MemoBoard({
 
       {visibleDrafts.length > 0 && (
         <section aria-labelledby="memo-drafts-heading">
-          <h3 id="memo-drafts-heading" className="mb-2 text-xs font-semibold text-slate-500">임시 저장</h3>
+          <h3 id="memo-drafts-heading" className="mb-2 text-xs font-medium text-slate-500">임시 저장</h3>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {visibleDrafts.map(([key, draft]) => (
-              <div key={key} className="flex items-start gap-2 rounded-xl border border-slate-200 bg-white p-3">
+              <div key={key} className="flex items-start gap-2 rounded-xl border border-dashed border-slate-300 bg-white p-3 transition-colors hover:border-slate-400">
                 <button
                   type="button"
                   disabled={openingDraft}
@@ -256,7 +256,7 @@ export function MemoBoard({
                 <button
                   type="button"
                   aria-label={`임시저장 삭제: ${draft.fields.title.trim() || "제목 없는 메모"}`}
-                  className="rounded p-1 text-slate-500 hover:bg-red-50 hover:text-red-600"
+                  className="rounded-md p-1 text-slate-400 transition hover:bg-red-50 hover:text-red-600 active:scale-90"
                   onClick={() => {
                     if (confirm("임시저장한 내용을 삭제할까요?") && !changeDraft(key, null)) {
                       toast("임시저장을 삭제하지 못했습니다.", "error");
@@ -275,7 +275,7 @@ export function MemoBoard({
       )}
       {pinned.length > 0 && (
         <section>
-          <h3 className="mb-2 flex items-center gap-1 text-xs font-semibold text-slate-500">
+          <h3 className="mb-2 flex items-center gap-1 text-xs font-medium text-slate-500">
             <Pin size={12} /> 고정됨
           </h3>
           <Grid memos={pinned} onOpen={openEditor} />
@@ -283,7 +283,7 @@ export function MemoBoard({
       )}
       {rest.length > 0 && (
         <section>
-          {pinned.length > 0 && <h3 className="mb-2 text-xs font-semibold text-slate-500">전체</h3>}
+          {pinned.length > 0 && <h3 className="mb-2 text-xs font-medium text-slate-500">전체</h3>}
           <Grid memos={rest} onOpen={openEditor} />
         </section>
       )}
@@ -306,12 +306,12 @@ export function MemoBoard({
 
 function Grid({ memos, onOpen }: { memos: MemoDTO[]; onOpen: (m: MemoDTO) => void }) {
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {memos.map((m) => (
         <article
           key={m.id}
           onClick={() => onOpen(m)}
-          className="group cursor-pointer rounded-xl border border-slate-200 bg-white p-4 transition hover:border-slate-300 hover:shadow-sm"
+          className="group flex cursor-pointer flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-card transition duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-raised"
         >
           <div className="mb-2 flex items-start gap-2">
             <h4 className="line-clamp-2 flex-1 text-sm font-semibold wrap-anywhere">{m.title}</h4>
@@ -321,7 +321,7 @@ function Grid({ memos, onOpen }: { memos: MemoDTO[]; onOpen: (m: MemoDTO) => voi
                   e.stopPropagation();
                   handleResult(await toggleMemoPin(m.id, !m.pinned));
                 }}
-                className={clsx("rounded p-1 hover:bg-slate-100", m.pinned ? "text-brand-600" : "text-slate-300 md:opacity-0 md:group-hover:opacity-100")}
+                className={clsx("-mr-1 -mt-0.5 rounded-md p-1 transition hover:bg-slate-100 focus-visible:opacity-100 active:scale-90", m.pinned ? "text-brand-600" : "text-slate-400 md:opacity-0 md:group-hover:opacity-100")}
                 aria-label={m.pinned ? "고정 해제" : "상단 고정"}
                 title={m.pinned ? "고정 해제" : "상단 고정"}
               >
@@ -330,7 +330,7 @@ function Grid({ memos, onOpen }: { memos: MemoDTO[]; onOpen: (m: MemoDTO) => voi
             )}
           </div>
           <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm text-slate-600">{m.content}</p>
-          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+          <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4 text-xs text-slate-500 tabular-nums">
             <Badge className={MEMO_KIND_META[m.kind].cls}>{MEMO_KIND_META[m.kind].label}</Badge>
             {m.project && (
               <span className="flex max-w-full items-center gap-1">
@@ -568,7 +568,7 @@ function MemoEditor({
           <Field label="제목">
             <Input value={title} onChange={(e) => edit({ title: e.target.value })} required maxLength={200} autoFocus />
           </Field>
-          <div className={clsx("grid gap-3", showProject ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+          <div className={clsx("grid gap-4", showProject ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
             <Field label="종류">
               <Select value={kind} onChange={(e) => edit({ kind: e.target.value as Kind })}>
                 {Object.entries(MEMO_KIND_META).map(([k, v]) => (
@@ -607,15 +607,15 @@ function MemoEditor({
           </div>
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-600">내용</span>
+              <span className="text-label font-medium text-slate-700">내용</span>
               {!readOnly && (
-                <button type="button" onClick={() => setPreview((p) => !p)} className="text-xs text-brand-600">
+                <button type="button" onClick={() => setPreview((p) => !p)} className="text-label font-medium text-brand-600 hover:underline">
                   {preview ? "편집" : "미리보기"}
                 </button>
               )}
             </div>
             {preview ? (
-              <div className="min-h-[50dvh] rounded-lg border border-slate-200 p-3">
+              <div className="min-h-[50dvh] rounded-lg border border-slate-200 bg-slate-50 p-4">
                 <Linkify text={content || "(내용 없음)"} />
               </div>
             ) : (
@@ -632,8 +632,8 @@ function MemoEditor({
             )}
             {!preview && <p id="memo-content-keys" className="text-xs text-slate-400">Tab 들여쓰기 · Esc 누른 뒤 Tab으로 다음 칸 이동</p>}
           </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={pinned} onChange={(e) => edit({ pinned: e.target.checked })} className="size-4 accent-brand-600" />
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <input type="checkbox" checked={pinned} onChange={(e) => edit({ pinned: e.target.checked })} />
             상단에 고정
           </label>
         </fieldset>

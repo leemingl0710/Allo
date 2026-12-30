@@ -143,7 +143,7 @@ function EventForm({
         <Field label="제목">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} autoFocus />
         </Field>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="프로젝트">
             <Select value={projectId} onChange={(e) => { setProjectId(e.target.value); setAssigneeId(""); }}>
               <option value="">개인 일정</option>
@@ -160,11 +160,11 @@ function EventForm({
             </Select>
           </Field>
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={allDay} onChange={(e) => toggleAllDay(e.target.checked)} className="size-4 accent-brand-600" />
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <input type="checkbox" checked={allDay} onChange={(e) => toggleAllDay(e.target.checked)} />
           종일
         </label>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="시작">
             <Input type={allDay ? "date" : "datetime-local"} value={start} onChange={(e) => setStart(e.target.value)} required />
           </Field>
@@ -175,7 +175,7 @@ function EventForm({
         <Field label="반복">
           <RepeatEditor value={repeat} onChange={setRepeat} />
         </Field>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-4 sm:grid-cols-2">
           <Field label="알림">
             <Select value={remind} onChange={(e) => setRemind(e.target.value)}>
               {REMIND_OPTIONS.map((o) => (
@@ -200,14 +200,14 @@ function EventForm({
       </fieldset>
 
       {ev && (
-        <div className="space-y-2 rounded-lg bg-slate-50 p-3">
-          <p className="text-xs font-semibold text-slate-500">연결된 메모</p>
+        <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <p className="text-label font-medium text-slate-700">연결된 메모</p>
           {memos.length === 0 && <p className="text-xs text-slate-400">아직 없습니다.</p>}
           <ul className="space-y-1">
             {memos.map((m) => (
               <li key={m.id} className="flex items-center gap-2 text-sm">
                 <Badge className={MEMO_KIND_META[m.kind].cls}>{MEMO_KIND_META[m.kind].label}</Badge>
-                <Link href={`/memos?open=${m.id}`} className="truncate hover:underline">{m.title}</Link>
+                <Link href={`/memos?open=${m.id}`} prefetch={false} className="truncate hover:underline">{m.title}</Link>
               </li>
             ))}
           </ul>

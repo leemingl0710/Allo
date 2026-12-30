@@ -237,14 +237,14 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="간트 확대 단계" className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white text-xs">
+        <div role="group" aria-label="간트 확대 단계" className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5 text-label font-medium">
           {(Object.keys(ZOOMS) as Zoom[]).map((z) => (
             <button
               key={z}
               type="button"
               aria-pressed={zoom === z}
               onClick={() => setZoom(z)}
-              className={clsx("px-3 py-1.5", zoom === z ? "bg-brand-50 font-medium text-brand-700" : "text-slate-600 hover:bg-slate-50")}
+              className={clsx("h-7 rounded-md px-3 transition active:scale-95", zoom === z ? "bg-white text-slate-900 shadow-control" : "text-slate-500 hover:text-slate-800")}
             >
               {ZOOMS[z].label}
             </button>
@@ -263,7 +263,7 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
         </div>
       </div>
 
-      <div className="-mx-4 overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:rounded-xl sm:border">
+      <div className="-mx-4 animate-fade-in overflow-hidden border-y border-slate-200 bg-white sm:mx-0 sm:rounded-xl sm:border sm:shadow-card">
         <div ref={scroller} className="overflow-x-auto" aria-label="간트차트">
           <div className="relative" style={{ width: "max-content" }}>
             {/* 머리글: 월 / 일 */}
@@ -292,8 +292,8 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
                       <div
                         key={c.i}
                         className={clsx(
-                          "absolute top-0 h-full text-center text-[11px] leading-7",
-                          c.i === todayIdx ? "font-semibold text-brand-700" : c.wd === 0 ? "text-red-400" : c.wd === 6 ? "text-blue-400" : "text-slate-500",
+                          "absolute top-0 h-full text-center text-xs leading-7 tabular-nums",
+                          c.i === todayIdx ? "font-semibold text-brand-600" : c.wd === 0 ? "text-red-400" : c.wd === 6 ? "text-blue-400" : "text-slate-500",
                         )}
                         style={{ left: c.i * dw, width: zoom === "month" ? dw * 7 : dw, textAlign: zoom === "month" ? "left" : "center" }}
                       >
@@ -317,7 +317,7 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
                       <div key={c.i} className="absolute inset-y-0 border-l border-slate-100" style={{ left: c.i * dw }} />
                     ) : null,
                   )}
-                  <div className="absolute inset-y-0 z-10 w-0.5 bg-brand-500/70" style={{ left: todayIdx * dw + dw / 2 }} />
+                  <div className="absolute inset-y-0 w-px bg-brand-500" style={{ left: todayIdx * dw + dw / 2 }} />
                 </div>
               </div>
 
@@ -331,13 +331,13 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
                     <button
                       type="button"
                       onClick={() => openEvent(r)}
-                      className={clsx(LABEL_W, "sticky left-0 z-20 flex shrink-0 flex-col justify-center border-r border-slate-200 bg-white px-3 text-left hover:bg-slate-50")}
+                      className={clsx(LABEL_W, "sticky left-0 z-20 flex shrink-0 flex-col justify-center border-r border-slate-200 bg-white px-3 text-left transition-colors hover:bg-slate-50 focus-visible:-outline-offset-2")}
                     >
                       <span className={clsx("flex items-center gap-1.5 truncate text-sm font-medium", done && "text-slate-400 line-through")}>
                         <ColorDot color={color} />
                         <span className="truncate">{r.title}</span>
                       </span>
-                      <span className={clsx("truncate text-[11px]", overdue ? "text-red-500" : "text-slate-400")}>
+                      <span className={clsx("truncate text-xs", overdue ? "text-red-600" : "text-slate-500")}>
                         {STATUS_META[r.status].label}
                         {r.assignee && ` · @${r.assignee.name}`}
                       </span>
@@ -354,12 +354,12 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
                         onPointerCancel={() => setDrag(null)}
                         onKeyDown={(ev) => (ev.key === "Enter" || ev.key === " ") && openEvent(r)}
                         className={clsx(
-                          "group absolute top-2 flex h-7 items-center overflow-hidden rounded-md text-xs font-medium text-white shadow-sm select-none",
+                          "group chip-tint absolute top-2 flex h-7 items-center overflow-hidden rounded-md text-xs font-medium transition-[filter] select-none hover:brightness-95",
                           canEdit ? "cursor-grab touch-pan-y active:cursor-grabbing" : "cursor-pointer",
                           done && "opacity-60",
                           drag?.id === r.id && "ring-2 ring-brand-300",
                         )}
-                        style={{ left: s * dw + 1, width: Math.max(dw - 2, (e - s + 1) * dw - 2), background: color }}
+                        style={{ left: s * dw + 1, width: Math.max(dw - 2, (e - s + 1) * dw - 2), "--chip": color } as React.CSSProperties}
                       >
                         {canEdit && (
                           <span
@@ -368,7 +368,7 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
                             className="absolute inset-y-0 left-0 w-2 cursor-ew-resize bg-black/0 group-hover:bg-black/15"
                           />
                         )}
-                        <span className={clsx("truncate px-2", done && "line-through")}>{r.title}</span>
+                        <span className={clsx("truncate pl-2.5 pr-2", done && "line-through")}>{r.title}</span>
                         {canEdit && (
                           <span
                             aria-hidden
@@ -427,7 +427,7 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
       {recurringCount > 0 && (
         <p className="text-xs text-slate-400">
           반복 일정 {recurringCount}건은 간트차트에 표시하지 않습니다.{" "}
-          <Link href={`/calendar?project=${encodeURIComponent(projectId)}`} className="text-brand-600 hover:underline">달력에서 보기</Link>
+          <Link href={`/calendar?project=${encodeURIComponent(projectId)}`} prefetch={false} className="text-brand-600 hover:underline">달력에서 보기</Link>
         </p>
       )}
 
