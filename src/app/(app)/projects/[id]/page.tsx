@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/auth";
@@ -7,6 +8,7 @@ import { can } from "@/lib/permissions";
 import { STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import { dday, displayEnd, formatRange } from "@/lib/dates";
 import { Card, ColorDot, Empty, PageHeader, ProgressBar } from "@/components/ui";
+import { SectionSkeleton } from "@/components/page-skeleton";
 import { Kanban } from "@/components/project/kanban";
 import { Gantt } from "@/components/project/gantt";
 import { MembersPanel } from "@/components/project/members-panel";
@@ -36,21 +38,10 @@ export default async function ProjectPage({
   const user = await requireUser();
   const detail = await getProjectDetail(user.id, id);
   if (!detail) notFound();
-  const { project, role, stats } = detail;
+  const { project, role } = detail;
   // 예전 '달력' 탭 링크는 간트차트로 보낸다
   const wanted = sp.tab === "calendar" ? "gantt" : sp.tab;
   const tab = TABS.some((t) => t.key === wanted) ? wanted! : "overview";
-  const canEdit = can(role, "editContent");
-  const projects = await getSidebarProjects(user.id);
-
-  const todos: TodoDTO[] = project.todos.map((t) => ({
-    ...t,
-    dueDate: t.dueDate?.toISOString() ?? null,
-  }));
-  const eventOpts = project.events.map((e) => ({ id: e.id, title: e.title, projectId: e.projectId }));
-  const now = new Date();
-  const upcoming = project.events.filter((e) => e.status !== "DONE" && !e.rrule && e.end >= now).slice(0, 5);
-  const overdueEvents = project.events.filter((e) => e.status !== "DONE" && !e.rrule && e.end < now);
 
   return (
     <div className="space-y-5">
@@ -73,6 +64,42 @@ export default async function ProjectPage({
 
       <ProjectTabs projectId={id} tabs={TABS} current={tab} memberCount={project.members.length} />
 
+      {/* 탭마다 더 필요한 조회(메모 등)를 기다리는 동안 제목과 탭은 먼저 보여 준다 */}
+      <Suspense key={tab} fallback={<SectionSkeleton />}>
+        <TabBody userId={user.id} detail={detail} tab={tab} q={sp.q} kind={sp.kind} />
+      </Suspense>
+    </div>
+  );
+}
+
+async function TabBody({
+  userId,
+  detail: { project, role, stats },
+  tab,
+  q,
+  kind,
+}: {
+  userId: string;
+  detail: NonNullable<Awaited<ReturnType<typeof getProjectDetail>>>;
+  tab: string;
+  q?: string;
+  kind?: string;
+}) {
+  const id = project.id;
+  const canEdit = can(role, "editContent");
+  const projects = await getSidebarProjects(userId);
+
+  const todos: TodoDTO[] = project.todos.map((t) => ({
+    ...t,
+    dueDate: t.dueDate?.toISOString() ?? null,
+  }));
+  const eventOpts = project.events.map((e) => ({ id: e.id, title: e.title, projectId: e.projectId }));
+  const now = new Date();
+  const upcoming = project.events.filter((e) => e.status !== "DONE" && !e.rrule && e.end >= now).slice(0, 5);
+  const overdueEvents = project.events.filter((e) => e.status !== "DONE" && !e.rrule && e.end < now);
+
+  return (
+    <>
       {tab === "overview" && (
         <div className="stagger grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Card className="p-4 sm:p-5 lg:col-span-2">
@@ -97,7 +124,7 @@ export default async function ProjectPage({
               )}
               <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {STATUS_ORDER.map((s) => (
-                  <Link key={s} href={`/projects/${id}?tab=board`} className="rounded-lg border border-slate-200 p-3 transition hover:border-slate-300 hover:bg-slate-50">
+                  <Link key={s} href={`/projects/${id}?tab=board`} prefetch={false} className="rounded-lg border border-slate-200 p-3 transition hover:border-slate-300 hover:bg-slate-50">
                     <p className="flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-500">
                       <ColorDot color={STATUS_META[s].color} /> {STATUS_META[s].label}
                     </p>
@@ -130,7 +157,7 @@ export default async function ProjectPage({
           <Card className="p-4 sm:p-5 lg:col-span-3">
             <div className="mb-2 flex items-center justify-between">
               <h2 className="text-sm font-semibold">할 일</h2>
-              <Link href={`/projects/${id}?tab=todos`} className="text-label font-medium text-brand-600 hover:underline">전체 보기</Link>
+              <Link href={`/projects/${id}?tab=todos`} prefetch={false} className="text-label font-medium text-brand-600 hover:underline">전체 보기</Link>
             </div>
             <TodoList todos={todos} projectId={id} canEdit={canEdit} events={eventOpts} scroll />
           </Card>
@@ -163,10 +190,10 @@ export default async function ProjectPage({
 
       {tab === "memos" && (
         <MemoBoard
-          userId={user.id}
+          userId={userId}
           memos={toMemoDTOs(
-            await getMemos(user.id, { projectId: id, q: sp.q, kind: sp.kind as never }),
-            user.id,
+            await getMemos(userId, { projectId: id, q, kind: kind as never }),
+            userId,
             new Map(projects.map((p) => [p.id, p.role])),
           )}
           projects={projects}
@@ -181,11 +208,11 @@ export default async function ProjectPage({
         <MembersPanel
           projectId={id}
           myRole={role}
-          myId={user.id}
+          myId={userId}
           members={project.members}
           invites={project.invites.map((i) => ({ ...i, createdAt: i.createdAt.toISOString() }))}
         />
       )}
-    </div>
+    </>
   );
 }
