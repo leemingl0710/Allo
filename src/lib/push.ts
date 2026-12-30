@@ -187,7 +187,9 @@ async function sendPushes(items: PushItem[]) {
   const stalled = new Set<string>();
   const recovered = new Set<string>();
   const count = { failed: 0, timedOut: 0, skipped: 0 };
-  const agent = new https.Agent({ keepAlive: true, maxSockets: PUSH_CONCURRENCY });
+  // 동시에 보내는 수는 아래 lane이 제한한다. maxSockets까지 두면 시간이 지나 포기한 요청이 연결을 쥔 채
+  // 다음 요청을 줄 세워, 같은 서버의 정상 구독까지 시간 초과된다
+  const agent = new https.Agent({ keepAlive: true });
 
   async function send(sub: (typeof subs)[number], item: PushItem) {
     if (gone.has(sub.id)) return;
