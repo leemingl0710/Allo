@@ -1,24 +1,25 @@
+import { Suspense } from "react";
 import { AlertTriangle, CalendarClock, CheckSquare, Clock } from "lucide-react";
 import { requireUser } from "@/auth";
 import { getSidebarProjects, getTodayData } from "@/server/queries";
 import { formatFullDate } from "@/lib/dates";
-import { Card, PageHeader } from "@/components/ui";
+import { Card, PageHeader, Skeleton } from "@/components/ui";
+import { SectionSkeleton } from "@/components/page-skeleton";
 import { EventList, type EventListItem } from "@/components/event/event-list";
 import { QuickAdd, TodoList, type TodoDTO } from "@/components/todo/todo-list";
 import { toEventDTO } from "@/components/event/types";
 import { LeaveCard } from "@/components/leave/leave-card";
-import { getLeaveSummary } from "@/server/leave";
+import { getLeaveSummary, type LeaveSummary } from "@/server/leave";
 import { isLeaveEnabled } from "@/lib/company";
 
 export const metadata = { title: "오늘 · Allo" };
 
 export default async function TodayPage() {
   const user = await requireUser();
-  const [data, projects, leave] = await Promise.all([
-    getTodayData(user.id),
-    getSidebarProjects(user.id),
-    isLeaveEnabled(user) ? getLeaveSummary(user.id) : null,
-  ]);
+  // 연차 현황은 지급 내역을 맞추느라 오래 걸리므로 기다리지 않고 따로 내려보낸다
+  const leave = isLeaveEnabled(user) ? getLeaveSummary(user.id) : null;
+  leave?.catch(() => {}); // 아래에서 먼저 실패하면 받는 곳이 없다. 연차의 실패는 LeaveSection에서 드러난다
+  const [data, projects] = await Promise.all([getTodayData(user.id), getSidebarProjects(user.id)]);
   const roleOf = new Map(projects.map((p) => [p.id, p.role]));
   const canEdit = (e: { projectId: string | null }) => (e.projectId ? roleOf.get(e.projectId) !== "VIEWER" : true);
 
@@ -82,7 +83,20 @@ export default async function TodayPage() {
         </dl>
       </Card>
 
-      {leave && <LeaveCard leave={leave} isAdmin={user.isCompanyAdmin} />}
+      {leave && (
+        <Suspense
+          fallback={
+            <SectionSkeleton>
+              <Card className="flex items-center gap-4 px-4 py-3.5 sm:px-5">
+                <Skeleton className="w-14" />
+                <Skeleton className="w-36" />
+              </Card>
+            </SectionSkeleton>
+          }
+        >
+          <LeaveSection leave={leave} isAdmin={user.isCompanyAdmin} />
+        </Suspense>
+      )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         <Card className="p-4 sm:p-5 lg:col-span-2">
@@ -135,4 +149,8 @@ export default async function TodayPage() {
       </div>
     </div>
   );
+}
+
+async function LeaveSection({ leave, isAdmin }: { leave: Promise<LeaveSummary>; isAdmin: boolean }) {
+  return <LeaveCard leave={await leave} isAdmin={isAdmin} />;
 }

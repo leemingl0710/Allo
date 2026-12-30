@@ -6,7 +6,7 @@ import { createEvent, deleteEvent, updateEvent } from "@/server/actions/events";
 import { getEventDescription, getEventMemos, getProjectMembersForForm } from "@/server/actions/reads";
 import { createMemo } from "@/server/actions/memos";
 import { Button, Field, Input, Modal, Select, Textarea, Badge, modalFooter } from "@/components/ui";
-import { handleResult } from "@/components/toast";
+import { handleResult, toast } from "@/components/toast";
 import { MEMO_KIND_META, REMIND_OPTIONS, STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import { addDays, formatDateTime, fromLocalInput, startOfAppDay, toLocalInput } from "@/lib/dates";
 import { buildRrule, describeRrule, parseRrule } from "@/lib/recurrence";
@@ -23,11 +23,21 @@ export type EventDialogState =
 export function EventDialog({
   state,
   onClose,
+  onSaved,
+  onRejected,
+  skipRefresh,
   projects,
   routine,
 }: {
   state: EventDialogState | null;
+  /** 창을 닫을 때. 취소 · 저장 · 삭제 모두 */
   onClose: () => void;
+  /** 일정을 저장하거나 삭제했을 때만 (이어서 onClose도 부른다) */
+  onSaved?: () => void;
+  /** 서버가 저장·삭제를 거절했을 때: 그사이 다른 사람이 바꾸거나 지웠을 수 있으니 목록을 다시 받는다 */
+  onRejected?: () => void;
+  /** 달력처럼 일정을 직접 다시 불러오는 화면: 액션이 화면 전체를 다시 계산하지 않게 한다 */
+  skipRefresh?: boolean;
   projects: ProjectOption[];
   /** 루틴 화면에서 열면 반복 설정을 기본으로 */
   routine?: boolean;
@@ -35,7 +45,7 @@ export function EventDialog({
   const title = !state ? "" : state.mode === "create" ? (routine ? "새 루틴" : "새 일정") : state.readOnly ? "일정 보기" : "일정 수정";
   return (
     <Modal open={!!state} onClose={onClose} title={title} wide>
-      {state && <EventForm key={JSON.stringify(state)} state={state} onClose={onClose} projects={projects} routine={routine} />}
+      {state && <EventForm key={JSON.stringify(state)} state={state} onClose={onClose} onSaved={onSaved} onRejected={onRejected} skipRefresh={skipRefresh} projects={projects} routine={routine} />}
     </Modal>
   );
 }
@@ -49,11 +59,17 @@ function defaultRange() {
 function EventForm({
   state,
   onClose,
+  onSaved,
+  onRejected,
+  skipRefresh,
   projects,
   routine,
 }: {
   state: EventDialogState;
   onClose: () => void;
+  onSaved?: () => void;
+  onRejected?: () => void;
+  skipRefresh?: boolean;
   projects: ProjectOption[];
   routine?: boolean;
 }) {
@@ -92,13 +108,18 @@ function EventForm({
     getEventDescription(ev.id)
       .then((text) => {
         if (stale) return;
-        if (text === null) setDescriptionFailed(true);
-        else setDescription(text);
+        if (text !== null) return setDescription(text);
+        // 목록을 받은 뒤에 다른 사람이 지웠다
+        toast("일정을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.", "error");
+        onRejected?.();
+        onClose();
       })
       .catch(() => !stale && setDescriptionFailed(true));
     return () => {
       stale = true;
     };
+    // 콜백은 매번 새로 와도 다시 읽지 않는다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ev, descriptionTry]);
 
   useEffect(() => {
@@ -114,6 +135,12 @@ function EventForm({
     setAllDay(v);
     setStart((s) => (v ? s.slice(0, 10) : `${s.slice(0, 10)}T09:00`));
     setEnd((s) => (v ? s.slice(0, 10) : `${s.slice(0, 10)}T10:00`));
+  }
+
+  const refreshOption = { refresh: !skipRefresh };
+  function saved() {
+    onSaved?.();
+    onClose();
   }
 
   async function submit(e: React.FormEvent) {
@@ -134,9 +161,10 @@ function EventForm({
       assigneeId: assigneeId || null,
     };
     setBusy(true);
-    const res = ev ? await updateEvent(ev.id, input) : await createEvent(input);
+    const res = ev ? await updateEvent(ev.id, input, refreshOption) : await createEvent(input, refreshOption);
     setBusy(false);
-    if (handleResult(res, ev ? "저장했습니다." : "추가했습니다.")) onClose();
+    if (handleResult(res, ev ? "저장했습니다." : "추가했습니다.")) saved();
+    else onRejected?.();
   }
 
   async function remove(onlyOccurrence: boolean) {
@@ -144,7 +172,8 @@ function EventForm({
     const msg = onlyOccurrence ? "이 회차만 삭제할까요?" : ev.rrule ? "반복 일정 전체를 삭제할까요?" : "이 일정을 삭제할까요?";
     if (!confirm(msg)) return;
     const occ = state.mode === "edit" ? state.occurrenceStart : undefined;
-    if (handleResult(await deleteEvent(ev.id, onlyOccurrence ? occ : undefined), "삭제했습니다.")) onClose();
+    if (handleResult(await deleteEvent(ev.id, onlyOccurrence ? occ : undefined, refreshOption), "삭제했습니다.")) saved();
+    else onRejected?.();
   }
 
   async function addMemo() {

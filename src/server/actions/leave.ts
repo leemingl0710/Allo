@@ -1,6 +1,5 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { requireUser } from "@/auth";
@@ -12,6 +11,7 @@ import type { LeaveLedger } from "@/lib/leave-preview";
 import { leaveRequestSchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
 import { assertLeaveEnabled, getDayOffChecker, loadLeaveBalance, recountLeaveDays, requireLeaveEnabled, syncLeaveGrants } from "../leave";
+import { revalidateLeave, type RefreshOption } from "../revalidate";
 
 type Client = Prisma.TransactionClient | typeof db;
 
@@ -63,7 +63,7 @@ export async function getLeaveLedger() {
 }
 
 /** 본인 연차 등록 (승인 없이 바로 차감) */
-export async function registerLeave(input: unknown) {
+export async function registerLeave(input: unknown, opts?: RefreshOption) {
   return run(async () => {
     const user = await requireUser();
     const companyId = user.companyId;
@@ -94,7 +94,7 @@ export async function registerLeave(input: unknown) {
         },
         { isolationLevel: "Serializable" },
       );
-      revalidatePath("/", "layout");
+      revalidateLeave(opts);
       return { id: row.id, days: row.days };
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034")
@@ -105,7 +105,7 @@ export async function registerLeave(input: unknown) {
 }
 
 /** 본인 연차 취소 (아직 지나지 않은 것만). 줄은 남기고 CANCELED로 바꿔 차감을 되돌린다 */
-export async function cancelLeave(id: string) {
+export async function cancelLeave(id: string, opts?: RefreshOption) {
   return run(async () => {
     const user = await requireUser();
     assertLeaveEnabled(user);
@@ -130,6 +130,6 @@ export async function cancelLeave(id: string) {
       },
       { isolationLevel: "Serializable" },
     );
-    revalidatePath("/", "layout");
+    revalidateLeave(opts);
   });
 }

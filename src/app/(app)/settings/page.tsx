@@ -18,6 +18,7 @@ import {
 import { Card, PageHeader } from "@/components/ui";
 import { PasswordForm, ProfileForm, WithdrawForm } from "@/components/settings/settings-forms";
 import { PushToggle } from "@/components/notifications/push-toggle";
+import { ScrollToHash } from "@/components/scroll-to-hash";
 
 export const metadata = { title: "설정 · Allo" };
 
@@ -146,6 +147,7 @@ export default async function SettingsPage() {
       )}
 
       <WithdrawForm shared={shared} />
+      <ScrollToHash />
     </div>
   );
 }

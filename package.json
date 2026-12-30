@@ -16,7 +16,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "typecheck": "tsc --noEmit",
-    "postinstall": "prisma generate"
+    "postinstall": "node scripts/patch-next-react.mjs && prisma generate"
   },
   "dependencies": {
     "@fullcalendar/core": "^6.1.22",

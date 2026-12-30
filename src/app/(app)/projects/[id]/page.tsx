@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactElement } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/auth";
@@ -21,6 +21,7 @@ import { can, type Role } from "@/lib/permissions";
 import { STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import { dday, displayEnd, formatRange } from "@/lib/dates";
 import { Card, ColorDot, Empty, PageHeader, ProgressBar } from "@/components/ui";
+import { SectionSkeleton } from "@/components/page-skeleton";
 import { Kanban } from "@/components/project/kanban";
 import { Gantt } from "@/components/project/gantt";
 import { MembersPanel } from "@/components/project/members-panel";
@@ -45,7 +46,7 @@ type SearchParams = { tab?: string; q?: string; kind?: string; done?: string };
 type TabContext = { id: string; userId: string; role: Role; canEdit: boolean; doneLimit: number; sp: SearchParams };
 
 /** 탭마다 필요한 것만 조회해서 그린다. 컴포넌트로 두면 제목 줄 조회가 끝난 뒤에야 시작하므로, 함수로 두고 함께 시작한다. */
-const TAB_BODY: Record<TabKey, (c: TabContext) => Promise<ReactNode>> = {
+const TAB_BODY: Record<TabKey, (c: TabContext) => Promise<ReactElement>> = {
   overview: overviewTab,
   board: boardTab,
   gantt: ganttTab,
@@ -68,10 +69,10 @@ export default async function ProjectPage({
   // 예전 '달력' 탭 링크는 간트차트로 보낸다
   const wanted = sp.tab === "calendar" ? "gantt" : sp.tab;
   const tab = TABS.find((t) => t.key === wanted)?.key ?? "overview";
-  const [project, body] = await Promise.all([
-    getProjectHeader(id),
-    TAB_BODY[tab]({ id, userId: user.id, role, canEdit: can(role, "editContent"), doneLimit: parseDoneLimit(sp.done), sp }),
-  ]);
+  // 탭 본문은 제목 줄과 함께 조회를 시작하되 기다리지 않고, 다 되면 이어서 내려보낸다
+  const body = TAB_BODY[tab]({ id, userId: user.id, role, canEdit: can(role, "editContent"), doneLimit: parseDoneLimit(sp.done), sp });
+  body.catch(() => {}); // 제목 줄이 먼저 실패하면 받는 곳이 없다. 본문의 실패는 아래 Suspense 안에서 드러난다
+  const project = await getProjectHeader(id);
   if (!project) notFound();
 
   return (
@@ -95,7 +96,9 @@ export default async function ProjectPage({
 
       <ProjectTabs projectId={id} tabs={TABS} current={tab} memberCount={project._count.members} />
 
-      {body}
+      <Suspense key={tab} fallback={<SectionSkeleton />}>
+        {body}
+      </Suspense>
     </div>
   );
 }
@@ -141,7 +144,7 @@ async function overviewTab({ id, canEdit, doneLimit }: TabContext) {
           )}
           <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {STATUS_ORDER.map((s) => (
-              <Link key={s} href={`/projects/${id}?tab=board`} className="rounded-lg border border-slate-200 p-3 transition hover:border-slate-300 hover:bg-slate-50">
+              <Link key={s} href={`/projects/${id}?tab=board`} prefetch={false} className="rounded-lg border border-slate-200 p-3 transition hover:border-slate-300 hover:bg-slate-50">
                 <p className="flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-500">
                   <ColorDot color={STATUS_META[s].color} /> {STATUS_META[s].label}
                 </p>
@@ -174,7 +177,7 @@ async function overviewTab({ id, canEdit, doneLimit }: TabContext) {
       <Card className="p-4 sm:p-5 lg:col-span-3">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-semibold">할 일</h2>
-          <Link href={`/projects/${id}?tab=todos`} className="text-label font-medium text-brand-600 hover:underline">전체 보기</Link>
+          <Link href={`/projects/${id}?tab=todos`} prefetch={false} className="text-label font-medium text-brand-600 hover:underline">전체 보기</Link>
         </div>
         <TodoList {...todoList} projectId={id} canEdit={canEdit} scroll />
       </Card>

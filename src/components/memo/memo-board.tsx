@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { unstable_rethrow, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createMemo, deleteMemo, getEditableMemo, getMemo, loadMoreMemos, toggleMemoPin, updateMemo } from "@/server/actions/memos";
 import { MoreButton } from "@/components/more-button";
@@ -380,8 +380,42 @@ function MemoList({ page, filter, openingId, onOpen }: { page: MemoPage; filter:
   const first = new Set(page.memos.map((m) => m.id));
   const memos = [...page.memos, ...(more?.memos ?? []).filter((m) => !first.has(m.id))];
   const next = more ? more.next : page.next;
-  const pinned = memos.filter((m) => m.pinned);
-  const rest = memos.filter((m) => !m.pinned);
+  // 서버 반영 전에도 고정 상태가 바로 바뀌도록 (실패 시 되돌림). 서버 값이 같아지거나 저장이 끝난 뒤 새 목록이 오면 지운다
+  const [pins, setPins] = useState<Record<string, { pinned: boolean; saved?: boolean }>>({});
+  useEffect(() => {
+    setPins((prev) => {
+      const left = Object.entries(prev).filter(([id, p]) => !p.saved && memos.some((m) => m.id === id && m.pinned !== p.pinned));
+      return left.length === Object.keys(prev).length ? prev : Object.fromEntries(left);
+    });
+    // memos는 page와 more에서 나온다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, more]);
+  async function togglePin(m: MemoListItem) {
+    const pinned = !m.pinned;
+    setPins((prev) => ({ ...prev, [m.id]: { pinned } }));
+    const settle = (saved: boolean) =>
+      setPins((prev) => {
+        // 그사이 다시 눌렀으면 그 값은 건드리지 않는다
+        if (prev[m.id]?.pinned !== pinned) return prev;
+        const next = { ...prev };
+        if (saved) next[m.id] = { pinned, saved };
+        else delete next[m.id];
+        return next;
+      });
+    try {
+      settle(handleResult(await toggleMemoPin(m.id, pinned)));
+    } catch (e) {
+      settle(false);
+      unstable_rethrow(e); // 로그인이 풀려 다른 화면으로 보내는 응답은 Next에 맡긴다
+      toast("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
+    }
+  }
+  // 방금 바꾼 메모는 서버 정렬(최근 수정 순)처럼 묶음의 맨 앞에 둔다
+  const shown = memos
+    .map((m) => (pins[m.id] ? { ...m, pinned: pins[m.id].pinned } : m))
+    .sort((a, b) => Number(!!pins[b.id]) - Number(!!pins[a.id]));
+  const pinned = shown.filter((m) => m.pinned);
+  const rest = shown.filter((m) => !m.pinned);
 
   return (
     <>
@@ -390,13 +424,13 @@ function MemoList({ page, filter, openingId, onOpen }: { page: MemoPage; filter:
           <h3 className="mb-2 flex items-center gap-1 text-xs font-medium text-slate-500">
             <Pin size={12} /> 고정됨
           </h3>
-          <Grid memos={pinned} openingId={openingId} onOpen={onOpen} />
+          <Grid memos={pinned} openingId={openingId} onOpen={onOpen} onTogglePin={togglePin} />
         </section>
       )}
       {rest.length > 0 && (
         <section>
           {pinned.length > 0 && <h3 className="mb-2 text-xs font-medium text-slate-500">전체</h3>}
-          <Grid memos={rest} openingId={openingId} onOpen={onOpen} />
+          <Grid memos={rest} openingId={openingId} onOpen={onOpen} onTogglePin={togglePin} />
         </section>
       )}
       {next && (
@@ -413,7 +447,17 @@ function MemoList({ page, filter, openingId, onOpen }: { page: MemoPage; filter:
   );
 }
 
-function Grid({ memos, openingId, onOpen }: { memos: MemoListItem[]; openingId: string | null; onOpen: (id: string) => void }) {
+function Grid({
+  memos,
+  openingId,
+  onOpen,
+  onTogglePin,
+}: {
+  memos: MemoListItem[];
+  openingId: string | null;
+  onOpen: (id: string) => void;
+  onTogglePin: (m: MemoListItem) => void;
+}) {
   return (
     <div className="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {memos.map((m) => (
@@ -427,9 +471,9 @@ function Grid({ memos, openingId, onOpen }: { memos: MemoListItem[]; openingId: 
             <h4 className="line-clamp-2 flex-1 text-sm font-semibold wrap-anywhere">{m.title}</h4>
             {m.canEdit && (
               <button
-                onClick={async (e) => {
+                onClick={(e) => {
                   e.stopPropagation();
-                  handleResult(await toggleMemoPin(m.id, !m.pinned));
+                  onTogglePin(m);
                 }}
                 className={clsx("-mr-1 -mt-0.5 rounded-md p-1 transition hover:bg-slate-100 focus-visible:opacity-100 active:scale-90", m.pinned ? "text-brand-600" : "text-slate-400 md:opacity-0 md:group-hover:opacity-100")}
                 aria-label={m.pinned ? "고정 해제" : "상단 고정"}
