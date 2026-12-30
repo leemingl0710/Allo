@@ -1,11 +1,12 @@
 import "server-only";
+import { cache } from "react";
 import { db } from "@/lib/db";
 import { accessibleProjectIds, getRole } from "@/lib/authz";
 import { expandEvents } from "@/lib/recurrence";
 import { addDays, fromDateOnly, startOfAppDay, toDateOnly } from "@/lib/dates";
 import type { EventStatus, MemoKind, Prisma } from "@prisma/client";
 
-export async function getSidebarProjects(userId: string) {
+export const getSidebarProjects = cache(async (userId: string) => {
   const rows = await db.projectMember.findMany({
     where: { userId },
     select: {
@@ -15,7 +16,7 @@ export async function getSidebarProjects(userId: string) {
     orderBy: { project: { createdAt: "asc" } },
   });
   return rows.map((r) => ({ ...r.project, role: r.role, memberCount: r.project._count.members }));
-}
+});
 
 export async function getUnreadCount(userId: string) {
   return db.notification.count({ where: { userId, readAt: null } });

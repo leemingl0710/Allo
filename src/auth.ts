@@ -1,3 +1,4 @@
+import { cache } from "react";
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
@@ -26,8 +27,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   ],
 });
 
-/** 로그인한 사용자(DB에 실제로 존재)를 반환. 없으면 로그인 페이지로. */
-export async function requireUser() {
+/** 로그인한 사용자(DB에 실제로 존재)를 반환. 없으면 로그인 페이지로. 같은 화면 요청 안에서는 한 번만 조회한다. */
+export const requireUser = cache(async () => {
   const session = await auth();
   const id = session?.user?.id;
   if (!id) redirect("/login");
@@ -38,4 +39,4 @@ export async function requireUser() {
   // 세션 쿠키는 있는데 사용자가 없으면 /login ↔ /today 무한 리다이렉트가 생기므로 세션부터 지운다
   if (!user) redirect("/logout");
   return user;
-}
+});
