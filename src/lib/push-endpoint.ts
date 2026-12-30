@@ -38,7 +38,8 @@ export async function trimPushSubscriptions(tx: Pick<Prisma.TransactionClient, "
     skip: MAX_PUSH_SUBSCRIPTIONS - (keep ? 1 : 0),
     select: { id: true },
   });
-  if (extra.length) await tx.pushSubscription.deleteMany({ where: { id: { in: extra.map((s) => s.id) } } });
+  // 그사이 같은 브라우저에서 다른 계정으로 넘어간 구독은 지우지 않게 userId도 다시 확인한다
+  if (extra.length) await tx.pushSubscription.deleteMany({ where: { userId, id: { in: extra.map((s) => s.id) } } });
 }
 
 /** 주소를 검사하기 전에 저장된 구독 중 알려진 푸시 서비스가 아닌 것을 지운다. 알림을 보내기 전에 부른다 */
