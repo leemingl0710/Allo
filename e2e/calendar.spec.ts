@@ -366,6 +366,10 @@ test("달력: 옮긴 일정의 저장이 실패하면, 그사이 다시 그렸�
   await expect(page.getByText("저장하지 못했습니다.", { exact: false })).toBeVisible();
   await expect(page.locator(".fc-day-today .fc-event", { hasText: `실패일정${id}` })).toBeVisible();
   await expect(event).toHaveCount(1);
+  // 창에도 옮기기 전 날짜가 보인다
+  const today = (await page.locator(".fc-day-today").getAttribute("data-date"))!;
+  await event.click();
+  await expect(page.getByRole("dialog").getByRole("textbox", { name: "시작" })).toHaveValue(new RegExp(`^${today}`));
 });
 
 test("GET /api/calendar: 로그인이 필요하고, 볼 수 없는 프로젝트의 일정은 나오지 않는다", async ({ browser }) => {

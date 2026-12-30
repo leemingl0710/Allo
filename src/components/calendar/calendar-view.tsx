@@ -254,6 +254,7 @@ export function CalendarView({
     } else {
       if (moves.current.get(it.event.id) === move) moves.current.delete(it.event.id);
       now?.setDates(old.start!, old.end, { allDay: old.allDay });
+      now?.setExtendedProp("event", it.event);
       refetch();
     }
   }
