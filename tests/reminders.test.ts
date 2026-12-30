@@ -87,7 +87,8 @@ vi.mock("@/lib/db", () => {
 });
 
 const send = vi.hoisted(() => vi.fn());
-vi.mock("web-push", () => ({ setVapidDetails: vi.fn(), sendNotification: send }));
+const setVapidDetails = vi.hoisted(() => vi.fn());
+vi.mock("web-push", () => ({ setVapidDetails, sendNotification: send }));
 
 import {
   EVENT_PUSH_RETRY_MS,
@@ -142,6 +143,31 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+it("푸시 설정이 잘못되어도 알림 작업은 멈추지 않고, 한 번만 경고한다", async () => {
+  const now = kst("2026-12-30T10:00:30");
+  vi.resetModules(); // 설정 확인 결과를 기억하지 않은 상태에서 시작한다
+  vi.stubEnv("VAPID_SUBJECT", "잘못된-값");
+  const real = await vi.importActual<typeof import("web-push")>("web-push");
+  setVapidDetails.mockImplementation(real.setVapidDetails);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const { runReminders } = await import("@/lib/reminders");
+    mem.subs = [sub("u1")];
+    mem.events = [event("e1")];
+    mem.todos = [todo("t1", now)];
+    expect(await runReminders(now)).toEqual({ events: 1, todos: 1 });
+    expect(await runReminders(now)).toEqual({ events: 0, todos: 0 });
+    expect(mem.notifications).toHaveLength(2);
+    expect(unsent()).toBe(2); // 설정을 고치면 이어 보낼 수 있게 남긴다
+    expect(send).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).not.toContain("잘못된-값");
+    expect(console.error).not.toHaveBeenCalled();
+  } finally {
+    setVapidDetails.mockReset();
+  }
 });
 
 describe("알림 중복 방지", () => {

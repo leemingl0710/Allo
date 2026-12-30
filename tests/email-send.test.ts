@@ -157,6 +157,14 @@ describe("Gmail 발송: 오류가 난 단계별 다시 보내기", () => {
     expect({ connections, bodies }).toEqual({ connections: 2, bodies: 1 });
   });
 
+  it("인사 전에 거듭 끊겨 풀이 포기해도(code 없는 오류) 새 연결로 한 번 다시 보낸다", async () => {
+    faults = [{ stage: "greeting", act: "drop" }, { stage: "greeting", act: "drop" }];
+    await sendMail(mail);
+    // 풀이 스스로 한 번 더 시도한 2번 + 새 연결 1번
+    expect({ connections, bodies }).toEqual({ connections: 3, bodies: 1 });
+    expect(smtp.options).toHaveLength(2);
+  });
+
   it("쉬는 동안 끊긴 풀 연결이 있어도 다음 메일은 한 통만 간다", async () => {
     await sendMail(mail);
     sockets[0].destroy();

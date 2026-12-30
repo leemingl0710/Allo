@@ -1,0 +1,48 @@
+import { getToken } from "next-auth/jwt";
+
+/**
+ * 이 브라우저에서 최근에 로그아웃한 세션의 id들을 담는 쿠키 (최근 것부터, 점으로 구분).
+ *
+ * Auth.js는 모든 요청에서 세션 쿠키를 다시 심어 연장한다. 그래서 로그아웃 전에 출발한 요청(프리페치·화면 이동 등)의
+ * 응답이 로그아웃 뒤에 도착하면 지운 세션 쿠키가 되살아난다. 이미 떠난 응답은 막을 수 없으므로,
+ * 로그아웃한 세션을 적어 두고 미들웨어가 되살아난 쿠키를 알아보고 지운다.
+ */
+export const SIGNED_OUT_COOKIE = "allo.signed-out";
+/** 되살아난 세션 쿠키(기본 30일)보다 오래 남긴다 */
+export const SIGNED_OUT_MAX_AGE = 31 * 24 * 60 * 60;
+/** 기억할 세션 수. 여러 계정으로 잇달아 로그아웃해도 먼저 로그아웃한 세션을 알아보고, 쿠키는 200자 안팎으로 유지한다 */
+export const SIGNED_OUT_LIMIT = 5;
+
+/** 쿠키 값에 적힌 로그아웃한 세션 id들 (최근 것부터) */
+export const signedOutIds = (value?: string) => (value ? value.split(".") : []);
+
+/** 로그아웃한 세션을 맨 앞에 더한 쿠키 값. 넘치면 오래된 것부터 버린다 */
+export const addSignedOut = (value: string | undefined, id: string) =>
+  [id, ...signedOutIds(value).filter((x) => x !== id)].slice(0, SIGNED_OUT_LIMIT).join(".");
+
+const SECURE_PREFIX = "__Secure-";
+
+/** 세션 쿠키 이름인지 (HTTPS용 접두사, 길어서 나뉜 조각 포함) */
+export function isSessionCookie(name: string) {
+  return /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/.test(name);
+}
+
+export const isSecureCookie = (name: string) => name.startsWith(SECURE_PREFIX);
+
+/** Auth.js가 쓰는 비밀값. 예전 이름(NEXTAUTH_SECRET)과, 둘 다 없을 때 쓰는 교체용 이름(AUTH_SECRET_1~3)도 받는다 */
+function authSecrets() {
+  const main = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET;
+  if (main) return [main];
+  return [process.env.AUTH_SECRET_3, process.env.AUTH_SECRET_2, process.env.AUTH_SECRET_1].filter((s) => s !== undefined && s !== "") as string[];
+}
+
+/** 요청의 세션 id. 로그인할 때 정해져 연장해도 바뀌지 않는다. 세션이 없거나 풀 수 없으면 null */
+export async function sessionId(headers: Headers) {
+  const secureCookie = (headers.get("cookie") ?? "").includes(`${SECURE_PREFIX}authjs.session-token`);
+  const secret = authSecrets();
+  if (secret.length === 0) return null; // getToken이 오류를 내 로그아웃까지 막히지 않게 한다
+  const token = await getToken({ req: { headers }, secret, secureCookie });
+  if (!token) return null;
+  // sid를 넣기 전에 로그인한 세션은 사용자 id로 구분한다 (새로 로그인하면 sid가 생겨 섞이지 않는다)
+  return typeof token.sid === "string" ? token.sid : `legacy:${token.uid}`;
+}

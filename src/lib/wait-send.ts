@@ -6,6 +6,8 @@ export const FAILED_RETRY_SEC = 10;
 export const SEND_FAILED_MESSAGE = "인증 메일을 보내지 못했습니다. 인증번호를 다시 요청해 주세요.";
 /** 메일이 갔는지 알 수 없을 때 (본문을 보낸 뒤 응답이 없었거나, 기다려도 발송 결과가 나오지 않음) */
 export const SEND_UNKNOWN_MESSAGE = "메일이 보내졌는지 확인하지 못했습니다. 메일이 오지 않았다면 잠시 후 다시 요청해 주세요.";
+/** 요청한 인증번호의 기록이 없을 때 (같은 주소로 다시 요청해 이전 번호가 지워진 경우 등) */
+export const SEND_MISSING_MESSAGE = "요청한 인증번호를 더 이상 쓸 수 없습니다. 인증번호를 다시 요청해 주세요.";
 
 type StatusResult = { ok: true; data?: SendStatus } | { ok: false; error: string };
 

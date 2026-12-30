@@ -54,9 +54,16 @@ export function sendsRealMail() {
   return mailTransport().kind !== "outbox";
 }
 
+/**
+ * nodemailer(8.0.11) 풀이 code 없이 알리는 연결 종료. 서버가 인사하기 전에 연결을 닫으면 이렇게 온다.
+ * (smtp-pool/index.js의 _failDeliveryOnConnectionClose, pool-resource.js의 connect)
+ */
+const CODELESS_CLOSE = ["Reached maximum number of retries after connection was closed", "Unexpected socket close"];
+
 /** 연결이 끊기거나 응답이 없어서 난 오류인지 (인증 실패·수신 거부 같은 오류는 다시 보내도 같으므로 제외) */
 export function isConnectionError(e: unknown) {
   const code = (e as { code?: unknown } | null)?.code;
+  if (code === undefined) return e instanceof Error && CODELESS_CLOSE.includes(e.message);
   return typeof code === "string" && ["ECONNECTION", "ESOCKET", "ETIMEDOUT", "ECONNRESET", "EPIPE"].includes(code);
 }
 
