@@ -204,7 +204,9 @@ test("메모 고정은 서버 응답을 기다리지 않고, 실패하면 되돌
   await card.hover();
   await card.getByRole("button", { name: "상단 고정" }).click();
   await expect(card.getByRole("button", { name: "고정 해제" })).toBeVisible({ timeout: 2000 });
+  const saved = page.waitForResponse((r) => r.request().method() === "POST");
   release();
+  await saved;
   await page.waitForLoadState("networkidle");
   await page.unroute("**/memos");
   await go(page, "/memos");
