@@ -5,7 +5,7 @@ import { after } from "next/server";
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { requireProject } from "@/lib/authz";
-import { canManageMember, ROLE_LABEL, type Role } from "@/lib/permissions";
+import { can, canManageMember, ROLE_LABEL, type ProjectAction, type Role } from "@/lib/permissions";
 import { pushNotifications, saveNotifications, type NotifyInput } from "@/lib/push";
 import { inviteRules, takeRateLimit } from "@/lib/rate-limit";
 import { markDueTodosChanged } from "@/lib/reminders";
@@ -14,11 +14,26 @@ import { handOverProjectItems } from "../authorship";
 import { run, UserError } from "../action-utils";
 import { ForbiddenError } from "@/lib/authz";
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 
 /** 알림 저장은 기다리고, 푸시는 응답을 보낸 뒤에 보낸다 (느린 푸시 서버가 버튼을 멈추지 않게) */
 async function notify(n: NotifyInput) {
   const saved = await saveNotifications([n]);
   if (saved.length) after(() => pushNotifications(saved));
+}
+
+const roleIn = async (tx: Prisma.TransactionClient, projectId: string, userId: string): Promise<Role | null> =>
+  (await tx.projectMember.findUnique({ where: { projectId_userId: { projectId, userId } }, select: { role: true } }))?.role ?? null;
+
+/**
+ * 멤버십을 바꾸는 트랜잭션의 첫 단계: 프로젝트를 잠그고 내 권한을 확인한 뒤 역할을 돌려준다.
+ * 같은 프로젝트의 역할 변경 · 내보내기 · 나가기 · 소유권 이전은 차례로 처리되고, 뒤에 온 요청은 앞의 결과를 보고 다시 판단한다.
+ */
+async function lockMembership(tx: Prisma.TransactionClient, projectId: string, userId: string, action: ProjectAction): Promise<Role> {
+  await tx.$executeRaw`SELECT 1 FROM "Project" WHERE "id" = ${projectId} FOR NO KEY UPDATE`;
+  const role = await roleIn(tx, projectId, userId);
+  if (!role || !can(role, action)) throw new ForbiddenError();
+  return role;
 }
 
 export async function inviteMember(projectId: string, input: unknown) {
@@ -95,12 +110,12 @@ export async function changeMemberRole(projectId: string, userId: string, role: 
   return run(async () => {
     const user = await requireUser();
     const newRole = z.enum(ROLES).parse(role) as Role;
-    const myRole = await requireProject(user.id, projectId, "manageMembers");
-    if (userId === user.id) throw new UserError("자신의 역할은 바꿀 수 없습니다.");
-    const target = await db.projectMember.findUnique({ where: { projectId_userId: { projectId, userId } } });
-    if (!target) throw new UserError("멤버를 찾을 수 없습니다.");
-    if (!canManageMember(myRole, target.role, newRole)) throw new ForbiddenError();
     await db.$transaction(async (tx) => {
+      const myRole = await lockMembership(tx, projectId, user.id, "manageMembers");
+      if (userId === user.id) throw new UserError("자신의 역할은 바꿀 수 없습니다.");
+      const target = await roleIn(tx, projectId, userId);
+      if (!target) throw new UserError("멤버를 찾을 수 없습니다.");
+      if (!canManageMember(myRole, target, newRole)) throw new ForbiddenError();
       await tx.projectMember.update({ where: { projectId_userId: { projectId, userId } }, data: { role: newRole } });
       await markDueTodosChanged(tx, projectId, userId);
     });
@@ -111,12 +126,14 @@ export async function changeMemberRole(projectId: string, userId: string, role: 
 export async function removeMember(projectId: string, userId: string) {
   return run(async () => {
     const user = await requireUser();
-    const myRole = await requireProject(user.id, projectId, "manageMembers");
-    if (userId === user.id) throw new UserError("자신은 '프로젝트 나가기'를 이용하세요.");
-    const target = await db.projectMember.findUnique({ where: { projectId_userId: { projectId, userId } } });
-    if (!target) throw new UserError("멤버를 찾을 수 없습니다.");
-    if (!canManageMember(myRole, target.role)) throw new ForbiddenError();
-    await removeMembership(projectId, userId);
+    await db.$transaction(async (tx) => {
+      const myRole = await lockMembership(tx, projectId, user.id, "manageMembers");
+      if (userId === user.id) throw new UserError("자신은 '프로젝트 나가기'를 이용하세요.");
+      const target = await roleIn(tx, projectId, userId);
+      if (!target) throw new UserError("멤버를 찾을 수 없습니다.");
+      if (!canManageMember(myRole, target)) throw new ForbiddenError();
+      await removeMembership(tx, projectId, userId);
+    });
     const project = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { name: true } });
     await notify({ userId, type: "REMOVED", title: `'${project.name}' 프로젝트에서 제외되었습니다` });
     revalidatePath(`/projects/${projectId}`);
@@ -124,21 +141,21 @@ export async function removeMember(projectId: string, userId: string) {
 }
 
 /** 멤버십 삭제 + 그 사람에게 걸린 담당자 지정 해제 + 그 사람이 만든 자료의 작성자를 프로젝트 소유자로 */
-async function removeMembership(projectId: string, userId: string) {
-  await db.$transaction(async (tx) => {
-    await tx.projectMember.delete({ where: { projectId_userId: { projectId, userId } } });
-    await tx.event.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } });
-    await tx.todo.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } });
-    await handOverProjectItems(tx, userId, projectId);
-  });
+async function removeMembership(tx: Prisma.TransactionClient, projectId: string, userId: string) {
+  await tx.projectMember.delete({ where: { projectId_userId: { projectId, userId } } });
+  await tx.event.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } });
+  await tx.todo.updateMany({ where: { projectId, assigneeId: userId }, data: { assigneeId: null } });
+  await handOverProjectItems(tx, userId, projectId);
 }
 
 export async function leaveProject(projectId: string) {
   return run(async () => {
     const user = await requireUser();
-    const role = await requireProject(user.id, projectId, "view");
-    if (role === "OWNER") throw new UserError("소유자는 소유권을 이전한 뒤에 나갈 수 있습니다.");
-    await removeMembership(projectId, user.id);
+    await db.$transaction(async (tx) => {
+      const role = await lockMembership(tx, projectId, user.id, "view");
+      if (role === "OWNER") throw new UserError("소유자는 소유권을 이전한 뒤에 나갈 수 있습니다.");
+      await removeMembership(tx, projectId, user.id);
+    });
     revalidatePath("/", "layout");
   });
 }
@@ -146,12 +163,9 @@ export async function leaveProject(projectId: string) {
 export async function transferOwnership(projectId: string, newOwnerId: string) {
   return run(async () => {
     const user = await requireUser();
-    await requireProject(user.id, projectId, "deleteProject"); // OWNER만
-    const target = await db.projectMember.findUnique({
-      where: { projectId_userId: { projectId, userId: newOwnerId } },
-    });
-    if (!target || newOwnerId === user.id) throw new UserError("이전할 멤버를 찾을 수 없습니다.");
     await db.$transaction(async (tx) => {
+      await lockMembership(tx, projectId, user.id, "deleteProject"); // OWNER만
+      if (newOwnerId === user.id || !(await roleIn(tx, projectId, newOwnerId))) throw new UserError("이전할 멤버를 찾을 수 없습니다.");
       await tx.projectMember.update({ where: { projectId_userId: { projectId, userId: newOwnerId } }, data: { role: "OWNER" } });
       await tx.projectMember.update({ where: { projectId_userId: { projectId, userId: user.id } }, data: { role: "ADMIN" } });
       await tx.project.update({ where: { id: projectId }, data: { ownerId: newOwnerId } });

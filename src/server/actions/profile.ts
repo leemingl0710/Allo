@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
 import { checkCode, consumeCode, issueCode, sendStatus } from "@/lib/verification";
-import { run, UserError } from "../action-utils";
+import { isWriteConflict, run, UserError } from "../action-utils";
 import { leaveCompanyBlock } from "@/lib/company";
 import { markDueTodosChanged } from "@/lib/reminders";
 import { getOwnedSharedProjects } from "../queries";
@@ -82,7 +82,7 @@ export async function deleteAccount(input: unknown) {
     const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     if (!(await bcrypt.compare(password, u.passwordHash))) throw new UserError("비밀번호가 올바르지 않습니다.");
 
-    await db.$transaction(async (tx) => {
+    const withdraw = () => db.$transaction(async (tx) => {
       // 이 사람의 자료가 동시에 추가되지 않게 잠근다: 이관한 뒤에 생긴 자료는 계정과 함께 지워진다
       await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
       const shared = await getOwnedSharedProjects(user.id, tx);
@@ -121,6 +121,16 @@ export async function deleteAccount(input: unknown) {
       await tx.user.delete({ where: { id: user.id } }); // 개인 프로젝트·개인 자료는 cascade 삭제
       // 두 관리자가 동시에 탈퇴해 관리자 없는 회사가 남지 않게 직렬화
     }, { isolationLevel: "Serializable" });
+    // 여러 프로젝트를 읽고 쓰므로 다른 사람의 저장과 부딪히기 쉽다. 부딪히면 처음부터 몇 번 다시 한다
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await withdraw();
+        break;
+      } catch (e) {
+        if (!isWriteConflict(e) || attempt >= 5) throw e;
+        await new Promise((r) => setTimeout(r, Math.random() * 20 * 2 ** attempt));
+      }
+    }
   });
   if (!res.ok) return res;
   await signOut({ redirectTo: "/login?withdrawn=1" });

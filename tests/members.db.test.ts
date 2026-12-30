@@ -136,6 +136,39 @@ describe.skipIf(!url)("프로젝트 멤버 (DB)", () => {
     expect(await db.projectMember.findUniqueOrThrow({ where: { projectId_userId: { projectId: P, userId: "mdt_editor" } } })).toMatchObject({ role: "OWNER" });
   });
 
+  it("역할 변경 · 내보내기 · 나가기와 소유권 이전이 겹쳐도 소유자는 한 명이다", async () => {
+    const cases: [string, () => Promise<{ ok: boolean }>][][] = [
+      [
+        ["owner", () => members.transferOwnership(P, "mdt_admin")],
+        ["owner", () => members.transferOwnership(P, "mdt_editor")],
+      ],
+      [
+        ["owner", () => members.transferOwnership(P, "mdt_admin")],
+        ["owner", () => members.changeMemberRole(P, "mdt_admin", "VIEWER")],
+      ],
+      [
+        ["owner", () => members.transferOwnership(P, "mdt_editor")],
+        ["admin", () => members.removeMember(P, "mdt_editor")],
+        ["editor", () => members.leaveProject(P)],
+      ],
+    ];
+    for (let i = 0; i < 30; i++) {
+      await db.project.update({ where: { id: P }, data: { ownerId: "mdt_owner" } });
+      const roles: [string, Role][] = [["owner", "OWNER"], ["admin", "ADMIN"], ["editor", "EDITOR"]];
+      for (const [n, role] of roles)
+        await db.projectMember.upsert({
+          where: { projectId_userId: { projectId: P, userId: `mdt_${n}` } },
+          create: { projectId: P, userId: `mdt_${n}`, role },
+          update: { role },
+        });
+      const results = await Promise.all(cases[i % cases.length].map(([who, action]) => as(who, action)));
+      expect(results.some((r) => r.ok)).toBe(true);
+      const { ownerId } = await db.project.findUniqueOrThrow({ where: { id: P } });
+      const owners = await db.projectMember.findMany({ where: { projectId: P, role: "OWNER" } });
+      expect(owners.map((o) => o.userId)).toEqual([ownerId]);
+    }
+  });
+
   it("대기 중인 초대는 입력한 이메일만, 멤버를 관리할 수 있는 역할에게만 준다", async () => {
     const { getProjectMembers } = await import("@/server/queries");
     expect(await as("admin", () => members.inviteMember(P, { email: "MDT_guest@test.local", role: "EDITOR" }))).toMatchObject({ ok: true });
