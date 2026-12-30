@@ -40,7 +40,21 @@ type Drag = {
 type Create = { from: number; to: number };
 
 /** 프로젝트 간트차트: 막대를 끌어 기간 이동, 양 끝을 끌어 시작/종료 조정, 빈 줄을 끌어 새 일정 */
-export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]; projects: ProjectOption[]; projectId: string; canEdit: boolean }) {
+export function Gantt({
+  events,
+  recurringCount,
+  projects,
+  projectId,
+  canEdit,
+}: {
+  /** 반복하지 않는 일정 */
+  events: Item[];
+  /** 간트에 표시하지 않는 반복 일정 수 */
+  recurringCount: number;
+  projects: ProjectOption[];
+  projectId: string;
+  canEdit: boolean;
+}) {
   const [zoom, setZoom] = useState<Zoom>("week");
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -67,7 +81,6 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
   const rows = useMemo(
     () =>
       events
-        .filter((e) => !e.rrule)
         .map((e) => {
           const p = pending[e.id];
           return { ...e, s: p?.start ?? new Date(e.start).getTime(), en: p?.end ?? new Date(e.end).getTime() };
@@ -75,7 +88,6 @@ export function Gantt({ events, projects, projectId, canEdit }: { events: Item[]
         .sort((a, b) => a.s - b.s || a.en - b.en),
     [events, pending],
   );
-  const recurringCount = events.length - events.filter((e) => !e.rrule).length;
 
   // 보여 줄 기간: 일정 전체와 오늘 주변을 넉넉히 덮는다
   const today = startOfAppDay().getTime();
