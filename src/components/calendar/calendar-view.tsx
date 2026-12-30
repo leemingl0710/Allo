@@ -69,7 +69,7 @@ function shownItems(calendar: FullCalendar | null): CalendarItem[] {
   return (calendar?.getApi().getEvents() ?? []).flatMap((e) => {
     const it = e.extendedProps as CalendarItem;
     if (!it.event || !e.start) return []; // 공휴일 · 회사 공유일 · 연차
-    return { ...it, event: { ...it.event, allDay: e.allDay }, occurrenceStart: e.start.toISOString(), occurrenceEnd: e.end?.toISOString() ?? it.occurrenceEnd };
+    return { ...it, event: { ...it.event, allDay: e.allDay }, occurrenceStart: e.start.toISOString(), occurrenceEnd: (e.end ?? e.start).toISOString() };
   });
 }
 
