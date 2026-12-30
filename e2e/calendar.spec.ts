@@ -1,0 +1,211 @@
+import { expect, test, type Page } from "@playwright/test";
+import { createProject, go, signup, uid } from "./helpers";
+
+/** 이번 달 달력에서 날짜 칸 (항상 보이는 10~20일만 쓴다) */
+const cell = (page: Page, day: number) => {
+  const month = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 7);
+  return page.locator(`.fc-daygrid-day[data-date="${month}-${String(day).padStart(2, "0")}"]`);
+};
+const dayValue = (day: number) => `${new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 7)}-${String(day).padStart(2, "0")}`;
+
+/** 달력 조회(GET /api/calendar)와 서버 액션 요청 수 */
+function countRequests(page: Page) {
+  const seen = { calendar: 0, action: 0 };
+  page.on("request", (r) => {
+    if (r.url().includes("/api/calendar?")) seen.calendar++;
+    if (r.headers()["next-action"]) seen.action++;
+  });
+  return seen;
+}
+
+/** 요소 from의 가운데(또는 오른쪽 끝)를 잡아 날짜 칸 to로 끈다 */
+async function drag(page: Page, from: { x: number; y: number }, to: ReturnType<typeof cell>) {
+  const b = (await to.boundingBox())!;
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 8, from.y + 4, { steps: 3 });
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+  await page.mouse.up();
+}
+
+test("달력: 한 번만 불러오고, 저장했을 때만 다시 부르며, 등록·수정·옮기기·늘리기가 다른 화면에도 반영된다", async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = uid();
+  await signup(page, `달력${id}`, `cal${id}@e2e.test`);
+  await go(page, "/memos");
+  await page.getByRole("complementary").getByRole("link", { name: "달력" }).click();
+  await expect(page.locator(".fc-daygrid-day").first()).toBeVisible();
+  await page.waitForLoadState("networkidle");
+
+  // 저장된 필터가 있어도 첫 진입은 한 번
+  await page.getByRole("button", { name: "개인", exact: true }).click();
+  await page.waitForLoadState("networkidle");
+  const seen = countRequests(page);
+  await go(page, "/calendar");
+  await expect(page.getByRole("button", { name: "개인", exact: true })).toHaveAttribute("aria-pressed", "true");
+  expect(seen).toEqual({ calendar: 1, action: 1 }); // 액션 하나는 연차 미리보기 내역
+  await page.getByRole("button", { name: "전체", exact: true }).click();
+  await page.waitForLoadState("networkidle");
+  expect(seen.calendar).toBe(2);
+
+  // 색상 기준·공휴일 표시는 받아 둔 응답으로 다시 그린다
+  await page.getByLabel("색상 기준").selectOption("status");
+  await page.getByLabel("공휴일").uncheck();
+  await page.getByLabel("공휴일").check();
+  // 창을 열었다 취소하면 아무것도 부르지 않는다
+  await page.getByRole("button", { name: "일정 등록" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await page.waitForLoadState("networkidle");
+  expect(seen).toEqual({ calendar: 2, action: 1 });
+
+  // 상단 버튼으로 등록 → 액션 1번 + 달력 1번
+  await page.getByRole("button", { name: "일정 등록" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("제목").fill(`회의${id}`);
+  await dialog.getByLabel("종일").check();
+  await dialog.getByRole("textbox", { name: "시작" }).fill(dayValue(12));
+  await dialog.getByLabel("종료일").fill(dayValue(12));
+  await dialog.getByRole("button", { name: "추가", exact: true }).last().click();
+  const event = page.locator(".fc-event", { hasText: `회의${id}` });
+  await expect(cell(page, 12).locator(event)).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(seen).toEqual({ calendar: 3, action: 2 });
+
+  // 달력에서 열어 수정
+  await expect(dialog).toBeHidden(); // 닫히는 움직임이 끝날 때까지
+  await event.click();
+  await dialog.getByLabel("제목").fill(`수정${id}`);
+  await dialog.getByRole("button", { name: "저장" }).click();
+  const edited = page.locator(".fc-event", { hasText: `수정${id}` });
+  await expect(edited).toBeVisible();
+  await expect(event).toHaveCount(0);
+  await expect(dialog).toBeHidden();
+
+  // 끌어서 옮기기 → 새로 열어도 그대로
+  const box = (await edited.boundingBox())!;
+  const moved = page.waitForResponse((r) => r.url().includes("/api/calendar?"));
+  await drag(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, cell(page, 14));
+  await moved;
+  await go(page, "/calendar");
+  await expect(cell(page, 14).locator(edited)).toBeVisible();
+
+  // 오른쪽 끝을 끌어 하루 늘리기
+  await edited.hover();
+  const h = (await edited.locator(".fc-event-resizer-end").boundingBox())!;
+  const resized = page.waitForResponse((r) => r.url().includes("/api/calendar?"));
+  // 14일이 토요일이면 다음 날이 다음 줄이지만 끄는 데는 문제없다
+  await drag(page, { x: h.x + h.width / 2, y: h.y + h.height / 2 }, cell(page, 15));
+  await resized;
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await edited.first().click();
+  await expect(dialog.getByRole("textbox", { name: "시작" })).toHaveValue(dayValue(14));
+  await expect(dialog.getByLabel("종료일")).toHaveValue(dayValue(15));
+
+  // 삭제
+  await dialog.getByRole("button", { name: "삭제", exact: true }).click();
+  await expect(edited).toHaveCount(0);
+});
+
+test("달력에서 바꾼 일정은 뒤로 가기로 되살린 화면에도 반영된다", async ({ page }) => {
+  const id = uid();
+  await signup(page, `뒤로${id}`, `bk${id}@e2e.test`);
+  await go(page, "/today");
+  await expect(page.getByText("오늘 일정이 없습니다.")).toBeVisible();
+  await page.getByRole("complementary").getByRole("link", { name: "달력" }).click();
+  await expect(page.locator(".fc-daygrid-day").first()).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.getByRole("button", { name: "일정 등록" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("제목").fill(`오늘일정${id}`);
+  await dialog.getByLabel("종일").check();
+  const today = new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
+  await dialog.getByRole("textbox", { name: "시작" }).fill(today);
+  await dialog.getByLabel("종료일").fill(today);
+  await dialog.getByRole("button", { name: "추가", exact: true }).last().click();
+  await expect(page.locator(".fc-event", { hasText: `오늘일정${id}` })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/today/);
+  await expect(page.getByText(`오늘일정${id}`)).toBeVisible();
+});
+
+test("GET /api/calendar: 로그인이 필요하고, 볼 수 없는 프로젝트의 일정은 나오지 않는다", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const id = uid();
+  const owner = await (await browser.newContext()).newPage();
+  const other = await (await browser.newContext()).newPage();
+  await signup(owner, `주인${id}`, `ow${id}@e2e.test`);
+  await signup(other, `남${id}`, `ot${id}@e2e.test`);
+  const projectId = await createProject(owner, `비밀${id}`);
+  await go(owner, `/projects/${projectId}?tab=board`);
+  await owner.getByRole("button", { name: "일정 추가" }).click();
+  await owner.getByRole("dialog").getByLabel("제목").fill(`비밀일정${id}`);
+  await owner.getByRole("dialog").getByRole("button", { name: "추가", exact: true }).last().click();
+  await expect(owner.getByText(`비밀일정${id}`)).toBeVisible();
+
+  const now = Date.now();
+  const range = `start=${new Date(now - 3 * 86_400_000).toISOString()}&end=${new Date(now + 3 * 86_400_000).toISOString()}`;
+  const url = `/api/calendar?${range}&scope=project&project=${projectId}`;
+  expect(JSON.stringify(await (await owner.request.get(url)).json())).toContain(`비밀일정${id}`);
+  const res = await other.request.get(url);
+  expect(res.headers()["cache-control"]).toContain("no-store");
+  expect((await res.json()).events).toEqual([]);
+  expect((await other.request.get(`/api/calendar?${range}&scope=wrong`)).status()).toBe(400);
+
+  // 뼈대(loading)가 있어도 볼 수 없거나 없는 프로젝트는 404
+  expect((await other.request.get(`/projects/${projectId}`)).status()).toBe(404);
+  expect((await owner.request.get("/projects/none")).status()).toBe(404);
+
+  const anonymous = await browser.newContext();
+  const denied = await anonymous.request.get(url, { maxRedirects: 0 });
+  expect(denied.status()).toBe(307);
+  expect(denied.headers().location).toContain("/login");
+});
+
+test("설정의 뼈대가 먼저 떠도 #자리로 스크롤된다", async ({ page }) => {
+  const id = uid();
+  await page.setViewportSize({ width: 1280, height: 500 });
+  await signup(page, `자리${id}`, `sc${id}@e2e.test`);
+  await go(page, "/today");
+  await page.getByRole("link", { name: "설정에서 입사일 입력하기" }).click();
+  await expect(page.locator("#personal-leave")).toBeInViewport();
+  // 주소로 바로 열어도 같다
+  await page.goto("about:blank");
+  await go(page, "/settings#personal-leave");
+  await expect(page.locator("#personal-leave")).toBeInViewport();
+});
+
+test("메모 고정은 서버 응답을 기다리지 않고, 실패하면 되돌린다", async ({ page }) => {
+  const id = uid();
+  await signup(page, `고정${id}`, `pin${id}@e2e.test`);
+  await go(page, "/memos");
+  await page.getByRole("button", { name: "새 메모" }).click();
+  await page.getByRole("dialog").getByLabel("제목").fill(`메모${id}`);
+  await page.getByRole("dialog").getByRole("button", { name: "저장", exact: true }).click();
+  const card = page.getByRole("article").filter({ hasText: `메모${id}` });
+  await expect(card).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeHidden();
+
+  // 응답을 붙잡아 두어도 바로 고정된다
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/memos", async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  await card.hover();
+  await card.getByRole("button", { name: "상단 고정" }).click();
+  await expect(card.getByRole("button", { name: "고정 해제" })).toBeVisible({ timeout: 2000 });
+  release();
+  await page.waitForLoadState("networkidle");
+  await page.unroute("**/memos");
+  await go(page, "/memos");
+  await expect(card.getByRole("button", { name: "고정 해제" })).toBeVisible();
+
+  await page.route("**/memos", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await card.getByRole("button", { name: "고정 해제" }).click();
+  await expect(page.getByText("저장하지 못했습니다.", { exact: false })).toBeVisible();
+  await expect(card.getByRole("button", { name: "고정 해제" })).toBeVisible();
+});
