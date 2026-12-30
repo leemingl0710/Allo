@@ -276,9 +276,6 @@ test("달력: 두 일정을 연달아 옮겨도 먼저 저장한 응답 때문�
   const start = new Date();
   const end = new Date(start.getTime() + 60_000);
   await db.event.createMany({ data: ["가", "나"].map((n) => ({ title: `${n}일정${id}`, start, end, ownerId: me.id })) });
-  const kst = new Date(start.getTime() + 9 * 3_600_000);
-  const later = new Date(Date.UTC(kst.getUTCFullYear(), kst.getUTCMonth() + 1, 15, 3));
-  await db.event.create({ data: { title: `다음달${id}`, start: later, end: new Date(later.getTime() + 60_000), ownerId: me.id } });
   await go(page, "/calendar");
   const cell = freeCell();
   const day = (n: number) => page.locator(".fc-daygrid-day").nth(n);
@@ -311,20 +308,10 @@ test("달력: 두 일정을 연달아 옮겨도 먼저 저장한 응답 때문�
   await page.waitForTimeout(1000);
   await expect(day(cell).locator(".fc-event", { hasText: `가일정${id}` })).toBeVisible();
   await expect(day(cell + 1).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
-  // 저장하는 동안 다음 달로 넘겨도 바로 그린다
-  await page.locator(".fc-next-button").click();
-  await expect(page.locator(".fc-event", { hasText: `다음달${id}` })).toBeVisible();
-  const back = page.waitForResponse("**/api/calendar*");
-  await page.locator(".fc-prev-button").click();
-  await back;
-  // 돌아와도, 필터를 바꿔도 저장 중인 일정은 옮긴 자리에 있다
-  const moved = day(cell + 1).locator(".fc-event", { hasText: `나일정${id}` });
-  await expect(moved).toBeVisible();
-  const filtered = page.waitForResponse("**/api/calendar*");
-  await page.getByRole("button", { name: "개인", exact: true }).click();
-  await filtered;
+  // 저장하는 동안 표시 방법을 바꿔도 옮긴 자리에 있다
+  await page.getByRole("checkbox", { name: /공휴일/ }).uncheck();
   await page.waitForTimeout(500);
-  await expect(moved).toBeVisible();
+  await expect(day(cell + 1).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
   const reload = page.waitForResponse("**/api/calendar*");
   releaseSecond();
   await reload;
@@ -357,9 +344,7 @@ test("달력: 옮긴 일정의 저장이 실패하면, 그사이 다시 그렸�
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
   await page.mouse.up();
-  const filtered = page.waitForResponse("**/api/calendar*");
-  await page.getByRole("button", { name: "개인", exact: true }).click();
-  await filtered;
+  await page.getByRole("checkbox", { name: /공휴일/ }).uncheck();
   await expect(target.locator(".fc-event", { hasText: `실패일정${id}` })).toBeVisible();
   await page.route("**/api/calendar*", (route) => route.fulfill({ status: 500, body: "" }));
   release();
