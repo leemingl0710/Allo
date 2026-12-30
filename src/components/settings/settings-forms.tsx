@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { changePassword, deleteAccount, emailChangeCodeStatus, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
+import { changePassword, deleteAccount, emailChangeCodeStatus, logoutAllDevices, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
 import { Button, Card, Field, Input, Select } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
 import { SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
@@ -131,7 +131,7 @@ export function PasswordForm() {
       onSubmit={async (e) => {
         e.preventDefault();
         if (next !== confirmPw) return handleResult({ ok: false, error: "새 비밀번호가 서로 다릅니다." });
-        if (handleResult(await changePassword({ currentPassword: cur, newPassword: next }), "비밀번호를 변경했습니다.")) {
+        if (handleResult(await changePassword({ currentPassword: cur, newPassword: next }), "비밀번호를 변경했습니다. 다른 기기에서는 로그아웃됩니다.")) {
           setCur("");
           setNext("");
           setConfirmPw("");
@@ -150,6 +150,27 @@ export function PasswordForm() {
         </Field>
       </div>
       <Button type="submit">비밀번호 변경</Button>
+    </form>
+  );
+}
+
+export function LogoutAllForm() {
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="flex flex-wrap items-center justify-between gap-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!confirm("이 기기를 포함해 모든 기기에서 로그아웃할까요?")) return;
+        setBusy(true);
+        const res = await logoutAllDevices().finally(() => setBusy(false));
+        if (res) handleResult(res);
+      }}
+    >
+      <p className="text-sm text-slate-500">이 기기를 포함해 이 계정으로 로그인한 모든 기기에서 로그아웃합니다.</p>
+      <Button type="submit" variant="secondary" disabled={busy}>
+        모든 기기에서 로그아웃
+      </Button>
     </form>
   );
 }

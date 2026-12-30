@@ -1,4 +1,4 @@
-import { getToken } from "next-auth/jwt";
+import { encode, getToken } from "next-auth/jwt";
 
 /**
  * 이 브라우저에서 최근에 로그아웃한 세션의 id들을 담는 쿠키 (최근 것부터, 점으로 구분).
@@ -43,12 +43,42 @@ export function hashSecret() {
   return secret;
 }
 
-/** 요청의 세션 id. 로그인할 때 정해져 연장해도 바뀌지 않는다. 세션이 없거나 풀 수 없으면 null */
-export async function sessionId(headers: Headers) {
-  const secureCookie = (headers.get("cookie") ?? "").includes(`${SECURE_PREFIX}authjs.session-token`);
+const usesSecureCookie = (headers: Headers) => (headers.get("cookie") ?? "").includes(`${SECURE_PREFIX}authjs.session-token`);
+
+/** 요청의 세션 내용. 세션이 없거나 풀 수 없으면 null */
+export async function sessionToken(headers: Headers) {
   const secret = authSecrets();
   if (secret.length === 0) return null; // getToken이 오류를 내 로그아웃까지 막히지 않게 한다
-  const token = await getToken({ req: { headers }, secret, secureCookie });
+  return getToken({ req: { headers }, secret, secureCookie: usesSecureCookie(headers) });
+}
+
+/** 세션에 적힌 User.sessionVersion. 이 번호를 넣기 전에 로그인한 세션은 0(DB의 기본값)으로 본다 */
+export const sessionVersionOf = (token: Record<string, unknown>) => (typeof token.sv === "number" ? token.sv : 0);
+
+/** 세션 유지 기간(초). Auth.js의 기본값과 같다 */
+const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
+
+/** 요청의 세션을 새 세션 id와 번호로 다시 만든 쿠키. 세션이 없으면 null */
+export async function reissuedSessionCookie(headers: Headers, sessionVersion: number) {
+  const token = await sessionToken(headers);
+  if (!token) return null;
+  const secure = usesSecureCookie(headers);
+  const name = `${secure ? SECURE_PREFIX : ""}authjs.session-token`;
+  return {
+    name,
+    value: await encode({
+      token: { ...token, sid: crypto.randomUUID(), sv: sessionVersion },
+      secret: authSecrets(),
+      salt: name,
+      maxAge: SESSION_MAX_AGE,
+    }),
+    options: { path: "/", httpOnly: true, sameSite: "lax" as const, secure, maxAge: SESSION_MAX_AGE },
+  };
+}
+
+/** 요청의 세션 id. 로그인할 때 정해져 연장해도 바뀌지 않는다. 세션이 없거나 풀 수 없으면 null */
+export async function sessionId(headers: Headers) {
+  const token = await sessionToken(headers);
   if (!token) return null;
   // sid를 넣기 전에 로그인한 세션은 사용자 id로 구분한다 (새로 로그인하면 sid가 생겨 섞이지 않는다)
   return typeof token.sid === "string" ? token.sid : `legacy:${token.uid}`;

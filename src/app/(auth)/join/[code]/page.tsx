@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { auth } from "@/auth";
+import { auth, isLiveSession } from "@/auth";
 import { db } from "@/lib/db";
 import { isInviteCode } from "@/lib/company";
 import { AuthCard } from "../../auth-card";
@@ -16,9 +16,10 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
     auth(),
     isInviteCode(code) ? db.company.findUnique({ where: { inviteCode: code }, select: { id: true, name: true, leaveEnabled: true } }) : null,
   ]);
-  const me = session?.user?.id
-    ? await db.user.findUnique({ where: { id: session.user.id }, select: { companyId: true, company: { select: { name: true } } } })
+  const found = session?.user?.id
+    ? await db.user.findUnique({ where: { id: session.user.id }, select: { companyId: true, sessionVersion: true, company: { select: { name: true } } } })
     : null;
+  const me = found && (await isLiveSession(session!, found)) ? found : null;
   // 개인 계정으로 쓰던 연차가 있으면 합류할 때 이어갈지 새로 시작할지 고르게 한다
   const personal =
     me && !me.companyId && company && (await hasPersonalLeave(db, session!.user!.id!))

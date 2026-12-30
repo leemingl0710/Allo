@@ -1,4 +1,5 @@
 import type { NextAuthConfig } from "next-auth";
+import { sessionVersionOf } from "@/lib/signed-out";
 
 /** 미들웨어(Edge)에서도 쓰는 설정: DB/bcrypt 의존성 없음 */
 export const authConfig = {
@@ -22,11 +23,16 @@ export const authConfig = {
         token.uid = user.id;
         // 로그인마다 다른 세션 id. 로그아웃한 세션을 알아보는 데 쓴다 (src/lib/signed-out.ts)
         token.sid = crypto.randomUUID();
+        // 로그인한 때의 User.sessionVersion. DB의 값이 올라가면 이 세션은 끝난다 (src/auth.ts)
+        token.sv = user.sessionVersion;
       }
       return token;
     },
     session({ session, token }) {
-      if (token.uid && session.user) session.user.id = token.uid as string;
+      if (token.uid && session.user) {
+        session.user.id = token.uid as string;
+        session.user.sessionVersion = sessionVersionOf(token);
+      }
       return session;
     },
   },

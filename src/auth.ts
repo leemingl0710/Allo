@@ -1,5 +1,5 @@
 import { cache } from "react";
-import NextAuth, { CredentialsSignin } from "next-auth";
+import NextAuth, { CredentialsSignin, type Session } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { cookies, headers } from "next/headers";
@@ -8,7 +8,7 @@ import { authConfig } from "./auth.config";
 import { db } from "@/lib/db";
 import { sendsRealMail } from "@/lib/email";
 import { clientIp, loginRules } from "@/lib/rate-limit";
-import { addSignedOut, sessionId, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
+import { addSignedOut, reissuedSessionCookie, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
 import { takeAttempt } from "@/server/attempts";
 
@@ -42,7 +42,7 @@ const nextAuth = NextAuth({
         const ok = await bcrypt.compare(parsed.data.password, user?.passwordHash ?? DUMMY_HASH);
         if (!user || !ok) return null;
         await attempt.refund();
-        return { id: user.id, email: user.email, name: user.name };
+        return { id: user.id, email: user.email, name: user.name, sessionVersion: user.sessionVersion };
       },
     }),
   ],
@@ -67,21 +67,37 @@ export async function signOut({ redirectTo }: { redirectTo: string }) {
   await nextAuth.signOut({ redirectTo });
 }
 
+/** 세션이 끝나지 않았는지. 비밀번호를 바꾸거나 모든 기기에서 로그아웃하면 그 전에 로그인한 세션은 번호가 달라 끝난 것으로 본다 */
+export async function isLiveSession(session: Session, user: { sessionVersion: number }) {
+  if (session.user.sessionVersion === user.sessionVersion) return true;
+  // 이 요청에서 세션을 새로 발급했으면(reissueSession) 새 쿠키는 cookies()에만 있고 auth()가 읽는 headers()는 예전 그대로다
+  const token = await sessionToken(new Headers({ cookie: (await cookies()).toString() }));
+  return token?.uid === session.user.id && sessionVersionOf(token) === user.sessionVersion;
+}
+
+/** 다른 기기의 세션을 끝낸 뒤 이 기기는 계속 쓰도록 새 번호로 세션을 다시 발급한다 */
+export async function reissueSession(sessionVersion: number) {
+  const cookie = await reissuedSessionCookie(new Headers(await headers()), sessionVersion);
+  if (cookie) (await cookies()).set(cookie.name, cookie.value, cookie.options);
+}
+
 /** 로그인한 사용자(DB에 실제로 존재)를 반환. 없으면 로그인 페이지로. 같은 화면 요청 안에서는 한 번만 조회한다. */
 export const requireUser = cache(async () => {
   const session = await auth();
   const id = session?.user?.id;
-  if (!id) redirect("/login");
+  if (!session || !id) redirect("/login");
   // company를 user의 select에 넣으면 사용자를 읽은 뒤 회사를 차례로 읽는다. 모든 화면이 기다리는 조회라 나란히 보낸다
-  const [user, company] = await Promise.all([
+  const [found, company] = await Promise.all([
     db.user.findUnique({
       where: { id },
-      select: { id: true, email: true, name: true, isCompanyAdmin: true, companyId: true, leaveEnabled: true },
+      select: { id: true, email: true, name: true, isCompanyAdmin: true, companyId: true, leaveEnabled: true, sessionVersion: true },
     }),
     db.company.findFirst({ where: { members: { some: { id } } }, select: { leaveEnabled: true } }),
   ]);
-  // 세션 쿠키는 있는데 사용자가 없으면 /login ↔ /today 무한 리다이렉트가 생기므로 세션부터 지운다
-  if (!user) redirect("/logout");
+  // 세션 쿠키는 있는데 사용자가 없거나 끝난 세션이면 /login ↔ /today 무한 리다이렉트가 생기므로 세션부터 지운다
+  if (!found) redirect("/logout");
+  const { sessionVersion, ...user } = found;
+  if (!(await isLiveSession(session, { sessionVersion }))) redirect("/logout");
   // 연차를 쓰는지는 isLeaveEnabled(user)로 확인한다 (leaveEnabled는 개인 계정일 때만 쓰는 값)
   return { ...user, company };
 });

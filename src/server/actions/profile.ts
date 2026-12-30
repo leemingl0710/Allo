@@ -2,7 +2,7 @@
 
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
-import { requireUser, signOut } from "@/auth";
+import { reissueSession, requireUser, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
@@ -64,8 +64,28 @@ export async function changePassword(input: unknown) {
     const user = await requireUser();
     const { currentPassword, newPassword } = changePasswordSchema.parse(input);
     await verifyCurrentPassword(user.id, currentPassword, "현재 비밀번호가 올바르지 않습니다.");
-    await db.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(newPassword, 10) } });
+    // 다른 기기의 세션은 끝내고, 이 기기는 새 세션으로 이어 쓴다
+    const { sessionVersion } = await db.user.update({
+      where: { id: user.id },
+      data: { passwordHash: await bcrypt.hash(newPassword, 10), sessionVersion: { increment: 1 } },
+      select: { sessionVersion: true },
+    });
+    await reissueSession(sessionVersion);
   });
+}
+
+/** 이 기기를 포함해 모든 기기에서 로그아웃. 푸시 연결도 끊고, 다시 로그인한 기기는 PushSync가 다시 연결한다 */
+export async function logoutAllDevices() {
+  const res = await run(async () => {
+    const user = await requireUser();
+    await db.$transaction([
+      db.user.update({ where: { id: user.id }, data: { sessionVersion: { increment: 1 } } }),
+      db.pushSubscription.deleteMany({ where: { userId: user.id } }),
+    ]);
+  });
+  if (!res.ok) return res;
+  await signOut({ redirectTo: "/login" });
+  return res;
 }
 
 const withdrawSchema = z.object({

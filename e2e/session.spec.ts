@@ -1,0 +1,64 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { db } from "./db";
+import { go, signup, submitLogin, uid } from "./helpers";
+
+const isSession = (c: { name: string }) => c.name.includes("authjs.session-token");
+const sessionCookies = async (page: Page) => (await page.context().cookies()).filter(isSession);
+
+/** 다른 기기에서 같은 계정으로 로그인한다 */
+async function otherDevice(browser: Browser, email: string) {
+  const page = await (await browser.newContext()).newPage();
+  await go(page, "/login");
+  await submitLogin(page, email, "password123!");
+  await expect(page).toHaveURL(/\/today/);
+  await page.waitForLoadState("networkidle");
+  return page;
+}
+
+test("비밀번호를 바꾸면 이 기기는 그대로 쓰고 다른 기기는 로그아웃된다", async ({ page, browser }) => {
+  const id = uid();
+  const email = `s${id}@e2e.test`;
+  await signup(page, `세션${id}`, email);
+  const other = await otherDevice(browser, email);
+  const acting = await otherDevice(browser, email);
+
+  await go(page, "/settings");
+  await page.getByLabel("현재 비밀번호").fill("password123!");
+  await page.getByLabel("새 비밀번호").first().fill("newpassword1!");
+  await page.getByLabel("새 비밀번호 확인").fill("newpassword1!");
+  await page.getByRole("button", { name: "비밀번호 변경" }).click();
+  await expect(page.getByText("비밀번호를 변경했습니다.")).toBeVisible();
+  await expect(page).toHaveURL(/\/settings/);
+  await go(page, "/today");
+  await expect(page).toHaveURL(/\/today/);
+
+  // 다른 기기: 새로 여는 화면도, 열려 있던 화면에서 하는 저장도 로그인으로 간다
+  await go(other, "/today");
+  await expect(other).toHaveURL(/\/login/);
+  expect(await sessionCookies(other)).toEqual([]);
+  await acting.getByRole("button", { name: "프로젝트 추가" }).click();
+  await acting.getByRole("dialog").getByLabel("이름").fill(`끝난 세션${id}`);
+  await acting.getByRole("dialog").getByRole("button", { name: "만들기" }).click();
+  await expect(acting).toHaveURL(/\/login/);
+  await expect.poll(() => sessionCookies(acting)).toEqual([]);
+  expect(await db.project.count({ where: { name: `끝난 세션${id}` } })).toBe(0);
+
+  await submitLogin(other, email, "newpassword1!");
+  await expect(other).toHaveURL(/\/today/);
+});
+
+test("모든 기기에서 로그아웃하면 이 기기와 다른 기기가 모두 로그아웃된다", async ({ page, browser }) => {
+  const id = uid();
+  const email = `e${id}@e2e.test`;
+  await signup(page, `모두${id}`, email); // confirm 창은 signup이 받아 준다
+  const other = await otherDevice(browser, email);
+  await go(page, "/settings");
+  await page.getByRole("button", { name: "모든 기기에서 로그아웃" }).click();
+  await expect(page).toHaveURL(/\/login/);
+  expect(await sessionCookies(page)).toEqual([]);
+  await go(other, "/memos");
+  await expect(other).toHaveURL(/\/login/);
+
+  await submitLogin(page, email, "password123!");
+  await expect(page).toHaveURL(/\/today/);
+});
