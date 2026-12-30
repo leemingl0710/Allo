@@ -178,6 +178,29 @@ test("달력: 저장이 끝나기 전에 떠나도 옮긴 화면에 반영되고
   await expect(event).toHaveCount(0);
 });
 
+test("달력: 이미 지워진 일정을 열면 알리고 치우며, 불러오지 못해도 공휴일은 보이고 알린다", async ({ page }) => {
+  const id = uid();
+  const email = `gone${id}@e2e.test`;
+  await signup(page, `지움${id}`, email);
+  const me = await db.user.findUniqueOrThrow({ where: { email } });
+  const start = new Date();
+  await db.event.create({ data: { title: `지울일정${id}`, start, end: new Date(start.getTime() + 60_000), ownerId: me.id } });
+  await go(page, "/calendar");
+  const event = page.locator(".fc-event", { hasText: `지울일정${id}` });
+  await expect(event).toBeVisible();
+  await db.event.deleteMany({ where: { ownerId: me.id } });
+  await event.click();
+  await expect(page.getByText("이미 삭제되었을 수 있습니다.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(event).toHaveCount(0);
+
+  await page.route("**/api/calendar*", (route) => route.fulfill({ status: 500, body: "" }));
+  await page.clock.setFixedTime(new Date("2027-01-15T03:00:00Z"));
+  await go(page, "/calendar");
+  await expect(page.getByText("일정을 불러오지 못했습니다.", { exact: false })).toBeVisible();
+  await expect(page.locator(".fc-event", { hasText: "신정" }).first()).toBeVisible();
+});
+
 test("GET /api/calendar: 로그인이 필요하고, 볼 수 없는 프로젝트의 일정은 나오지 않는다", async ({ browser }) => {
   test.setTimeout(120_000);
   const id = uid();

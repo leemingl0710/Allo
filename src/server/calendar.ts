@@ -41,10 +41,15 @@ type Query = NonNullable<ReturnType<typeof parseCalendarQuery>>;
 /** 달력 한 화면에 필요한 것 모두: 볼 수 있는 일정 + 내 회사 공유일 + 내 연차. 법정 공휴일은 화면에서 계산한다 */
 export async function getCalendarData(user: User, q: Query) {
   const range = calendarDates(q.start, q.end);
+  // 공유일이나 연차를 읽지 못해도 일정은 보여 준다
+  const orEmpty = (e: unknown) => {
+    console.error(e);
+    return [];
+  };
   const [events, companyDays, leaves] = await Promise.all([
     calendarItems(user.id, q),
-    companyHolidays(user.companyId, range),
-    myLeaves(user, range),
+    companyHolidays(user.companyId, range).catch(orEmpty),
+    myLeaves(user, range).catch(orEmpty),
   ]);
   return { events, companyDays, leaves };
 }

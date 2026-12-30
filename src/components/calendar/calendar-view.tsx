@@ -228,6 +228,8 @@ export function CalendarView({
   }, [changed]);
 
   const latest = useRef(0);
+  /** 마지막으로 제대로 받은 응답 */
+  const good = useRef<{ key: string; data: CalendarData } | null>(null);
   const source = useCallback(async (arg: EventSourceFuncArg): Promise<EventInput[]> => {
     const f = applied.current;
     if (!f) return [];
@@ -239,7 +241,17 @@ export function CalendarView({
       // 실패한 응답은 남겨 두지 않는다
       entry.data.catch(() => received.current === entry && (received.current = null));
     }
-    const { events, companyDays, leaves } = await received.current!.data;
+    let data: CalendarData;
+    try {
+      data = await received.current!.data;
+      good.current = { key, data };
+    } catch (e) {
+      console.error(e);
+      if (request === latest.current) toast("일정을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
+      // 빈 달로 보이지 않게 법정 공휴일은 그리고, 같은 조건으로 받아 둔 일정이 있으면 그대로 둔다
+      data = good.current?.key === key ? good.current.data : { events: [], companyDays: [], leaves: [] };
+    }
+    const { events, companyDays, leaves } = data;
     // 공휴일 · 회사 공유일: 공휴일은 모두, 회사 공유일은 같은 회사 구성원에게만 보이고, 범위·상태 필터와 무관하게 '공휴일' 체크만 따른다
     const holidays = f.holidays ? [...statutoryHolidays(arg.start, arg.end), ...companyDays] : [];
     // 그사이 다른 달로 넘겼거나 필터를 바꿨으면 늦게 온 응답으로 날짜를 칠하지 않는다 (일정은 FullCalendar가 버린다)

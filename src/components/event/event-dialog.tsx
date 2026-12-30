@@ -6,7 +6,7 @@ import { createEvent, deleteEvent, updateEvent } from "@/server/actions/events";
 import { getEventDescription, getEventMemos, getProjectMembersForForm } from "@/server/actions/reads";
 import { createMemo } from "@/server/actions/memos";
 import { Button, Field, Input, Modal, Select, Textarea, Badge, modalFooter } from "@/components/ui";
-import { handleResult } from "@/components/toast";
+import { handleResult, toast } from "@/components/toast";
 import { MEMO_KIND_META, REMIND_OPTIONS, STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import { addDays, formatDateTime, fromLocalInput, startOfAppDay, toLocalInput } from "@/lib/dates";
 import { buildRrule, describeRrule, parseRrule } from "@/lib/recurrence";
@@ -108,13 +108,18 @@ function EventForm({
     getEventDescription(ev.id)
       .then((text) => {
         if (stale) return;
-        if (text === null) setDescriptionFailed(true);
-        else setDescription(text);
+        if (text !== null) return setDescription(text);
+        // 목록을 받은 뒤에 다른 사람이 지웠다
+        toast("일정을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.", "error");
+        onRejected?.();
+        onClose();
       })
       .catch(() => !stale && setDescriptionFailed(true));
     return () => {
       stale = true;
     };
+    // 콜백은 매번 새로 와도 다시 읽지 않는다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ev, descriptionTry]);
 
   useEffect(() => {
