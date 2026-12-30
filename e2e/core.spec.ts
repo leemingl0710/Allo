@@ -10,6 +10,8 @@ test("프로젝트 · 일정 · 할 일 · 메모 · 검색 · 루틴", async ({
   await go(page, `/projects/${pid}?tab=todos`);
   await addTodo(page, `할일${id}`);
   await page.getByLabel(`할일${id} 완료`).check();
+  // 체크 표시는 저장 전에 바뀐다. 저장이 끝나기 전에 이동하면 요청이 끊기므로 서버가 센 개수를 기다린다
+  await expect(page.getByRole("button", { name: "완료 1" })).toBeVisible();
   await go(page, `/projects/${pid}?tab=overview`);
   await expect(page.getByText("할 일 1/1 완료")).toBeVisible();
 
