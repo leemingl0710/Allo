@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import type { Prisma } from "@prisma/client";
+import { hashSecret } from "@/lib/signed-out";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -77,7 +78,7 @@ const isLoopback = (ip: string) => ip === "::1" || ip.startsWith("127.");
 
 /** IP와 사용자 id, 이메일 주소를 그대로 남기지 않는다 */
 const hashed = (kind: string, value: string) =>
-  `${kind}:${createHash("sha256").update(`${kind}:${value}:${process.env.AUTH_SECRET ?? ""}`).digest("hex").slice(0, 32)}`;
+  `${kind}:${createHash("sha256").update(`${kind}:${value}:${hashSecret()}`).digest("hex").slice(0, 32)}`;
 
 type Requester = { ip: string | null; userId?: string; realMail: boolean };
 

@@ -5,6 +5,7 @@ import { after } from "next/server";
 import type { Prisma, VerificationPurpose } from "@prisma/client";
 import { db } from "@/lib/db";
 import { MailUncertainError, mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
+import { hashSecret } from "@/lib/signed-out";
 import { checkFailureLimit, clientIp, mailFailureRules, mailRules, pruneRateLimit, refundRateLimit, takeRateLimit } from "@/lib/rate-limit";
 // 발송 실패 뒤 재요청 대기(초)와 실패 문구는 화면과 함께 쓴다. 대기는 짧게 두되 0이면 실패하는 주소로 요청을 쏟아부을 수 있다.
 import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE } from "@/lib/wait-send";
@@ -17,7 +18,7 @@ export class VerificationError extends Error {}
 
 function hashCode(email: string, code: string) {
   return createHash("sha256")
-    .update(`${email.toLowerCase()}:${code}:${process.env.AUTH_SECRET ?? ""}`)
+    .update(`${email.toLowerCase()}:${code}:${hashSecret()}`)
     .digest("hex");
 }
 

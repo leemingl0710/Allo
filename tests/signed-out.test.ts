@@ -1,6 +1,6 @@
 import { encode } from "next-auth/jwt";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addSignedOut, isSessionCookie, sessionId, SIGNED_OUT_LIMIT, signedOutIds } from "@/lib/signed-out";
+import { addSignedOut, hashSecret, isSessionCookie, sessionId, SIGNED_OUT_LIMIT, signedOutIds } from "@/lib/signed-out";
 
 const SECRET = "test-secret";
 const NAME = "authjs.session-token";
@@ -40,6 +40,27 @@ describe("sessionId", () => {
   it("세션이 없거나 풀 수 없으면 null", async () => {
     expect(await sessionId(new Headers())).toBeNull();
     expect(await sessionId(new Headers({ cookie: `${NAME}=broken` }))).toBeNull();
+  });
+});
+
+describe("hashSecret", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("AUTH_SECRET을 가장 먼저 쓰고, 없으면 Auth.js가 쓰는 다른 이름의 값을 쓴다", () => {
+    vi.stubEnv("AUTH_SECRET", "main");
+    vi.stubEnv("NEXTAUTH_SECRET", "old");
+    vi.stubEnv("AUTH_SECRET_1", "rotated");
+    expect(hashSecret()).toBe("main");
+    vi.stubEnv("AUTH_SECRET", undefined);
+    expect(hashSecret()).toBe("old");
+    vi.stubEnv("NEXTAUTH_SECRET", undefined);
+    expect(hashSecret()).toBe("rotated");
+  });
+
+  it.each([undefined, ""])("비밀값이 없으면(%s) 오류를 낸다", (value) => {
+    vi.stubEnv("AUTH_SECRET", value);
+    vi.stubEnv("NEXTAUTH_SECRET", undefined);
+    expect(() => hashSecret()).toThrow(/AUTH_SECRET/);
   });
 });
 

@@ -30,10 +30,17 @@ export function isSessionCookie(name: string) {
 export const isSecureCookie = (name: string) => name.startsWith(SECURE_PREFIX);
 
 /** Auth.js가 쓰는 비밀값. 예전 이름(NEXTAUTH_SECRET)과, 둘 다 없을 때 쓰는 교체용 이름(AUTH_SECRET_1~3)도 받는다 */
-function authSecrets() {
+export function authSecrets() {
   const main = process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET;
   if (main) return [main];
   return [process.env.AUTH_SECRET_3, process.env.AUTH_SECRET_2, process.env.AUTH_SECRET_1].filter((s) => s !== undefined && s !== "") as string[];
+}
+
+/** DB에 남기는 값(인증번호, 요청 제한 기록)을 해시할 때 섞는 비밀값. 없으면 비밀값 없이 해시하지 않고 오류를 낸다 */
+export function hashSecret() {
+  const [secret] = authSecrets();
+  if (!secret) throw new Error("비밀값이 없습니다. AUTH_SECRET 환경 변수를 설정하세요.");
+  return secret;
 }
 
 /** 요청의 세션 id. 로그인할 때 정해져 연장해도 바뀌지 않는다. 세션이 없거나 풀 수 없으면 null */
