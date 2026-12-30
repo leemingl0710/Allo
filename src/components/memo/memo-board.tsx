@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { unstable_rethrow, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createMemo, deleteMemo, getEditableMemo, toggleMemoPin, updateMemo } from "@/server/actions/memos";
 import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, Textarea, metaText, modalFooter } from "@/components/ui";
@@ -205,20 +205,22 @@ export function MemoBoard({
   async function togglePin(m: MemoDTO) {
     const pinned = !m.pinned;
     setPins((prev) => ({ ...prev, [m.id]: { pinned } }));
-    let saved = false;
+    const settle = (saved: boolean) =>
+      setPins((prev) => {
+        // 그사이 다시 눌렀으면 그 값은 건드리지 않는다
+        if (prev[m.id]?.pinned !== pinned) return prev;
+        const next = { ...prev };
+        if (saved) next[m.id] = { pinned, saved };
+        else delete next[m.id];
+        return next;
+      });
     try {
-      saved = handleResult(await toggleMemoPin(m.id, pinned));
-    } catch {
+      settle(handleResult(await toggleMemoPin(m.id, pinned)));
+    } catch (e) {
+      settle(false);
+      unstable_rethrow(e); // 로그인이 풀려 다른 화면으로 보내는 응답은 Next에 맡긴다
       toast("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
     }
-    setPins((prev) => {
-      // 그사이 다시 눌렀으면 그 값은 건드리지 않는다
-      if (prev[m.id]?.pinned !== pinned) return prev;
-      const next = { ...prev };
-      if (saved) next[m.id] = { pinned, saved };
-      else delete next[m.id];
-      return next;
-    });
   }
   // 방금 바꾼 메모는 서버 정렬(최근 수정 순)처럼 묶음의 맨 앞에 둔다
   const shown = memos

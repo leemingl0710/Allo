@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import { Pencil, Plus, Trash2 } from "lucide-react";
+import { unstable_rethrow } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createTodo, deleteTodo, toggleTodo, updateTodo } from "@/server/actions/todos";
 import { getProjectMembersForForm } from "@/server/actions/reads";
@@ -109,13 +110,13 @@ export function TodoRow({
         onChange={async (e) => {
           const next = e.target.checked;
           setDone(next);
-          let ok = false;
           try {
-            ok = handleResult(await toggleTodo(t.id, next));
-          } catch {
+            if (!handleResult(await toggleTodo(t.id, next))) setDone(!next);
+          } catch (e) {
+            setDone(!next);
+            unstable_rethrow(e); // 로그인이 풀려 다른 화면으로 보내는 응답은 Next에 맡긴다
             toast("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
           }
-          if (!ok) setDone(!next);
         }}
         className="size-5 sm:size-[1.125rem]"
         aria-label={`${t.title} 완료`}

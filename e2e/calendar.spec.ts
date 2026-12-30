@@ -114,6 +114,9 @@ test("달력에서 바꾼 일정은 뒤로 가기로 되살린 화면에도 반�
   await signup(page, `뒤로${id}`, `bk${id}@e2e.test`);
   await go(page, "/today");
   await expect(page.getByText("오늘 일정이 없습니다.")).toBeVisible();
+  // 달력까지 두 번 옮겨 두고, 나중에 뒤로를 연달아 두 번 누른다 (첫 새로고침이 버려져도 다시 받아야 한다)
+  await page.getByRole("complementary").getByRole("link", { name: "메모" }).click();
+  await expect(page.getByRole("heading", { name: "메모" })).toBeVisible();
   await page.getByRole("complementary").getByRole("link", { name: "달력" }).click();
   await expect(page.locator(".fc-daygrid-day").first()).toBeVisible();
   await page.waitForLoadState("networkidle");
@@ -126,7 +129,10 @@ test("달력에서 바꾼 일정은 뒤로 가기로 되살린 화면에도 반�
   await dialog.getByLabel("종료일").fill(today);
   await dialog.getByRole("button", { name: "추가", exact: true }).last().click();
   await expect(page.locator(".fc-event", { hasText: `오늘일정${id}` })).toBeVisible();
-  await page.goBack();
+  await page.evaluate(() => {
+    history.back();
+    setTimeout(() => history.back(), 30);
+  });
   await expect(page).toHaveURL(/\/today/);
   await expect(page.getByText(`오늘일정${id}`)).toBeVisible();
 });
