@@ -194,6 +194,24 @@ test("설정에서 인증번호를 요청한 뒤 이메일을 바꾸면 이전 �
   await expect.poll(toasts).toEqual([sending, sending, "새 이메일로 인증번호를 보냈습니다."]);
 });
 
+test("설정에서 다시 요청이 거절되어도 먼저 보낸 메일의 결과는 알린다", async ({ page }) => {
+  const id = uid();
+  await signup(page, `거절${id}`, `j${id}@e2e.test`);
+  await go(page, "/settings");
+  const next = `j2${id}@e2e.test`;
+  const again = page.getByRole("button", { name: "인증번호 다시 받기" });
+  // 첫 발송 결과를 기다리는 사이 다시 요청해 대기 시간 안내를 받고, 그 뒤 첫 발송이 실패로 끝난다
+  await holdSendStatus(page, async () => {
+    await again.click();
+    await db.emailVerification.updateMany({ where: { email: next }, data: { sentAt: null, sendFailedAt: null } });
+  });
+  await page.getByLabel("이메일 (로그인 ID)").fill(next);
+  await page.getByRole("button", { name: "인증번호 받기" }).click();
+  await expect(page.getByRole("status").filter({ hasText: /초 후에 다시 요청할 수 있습니다/ })).toBeVisible();
+  await db.emailVerification.updateMany({ where: { email: next }, data: { sentAt: null, sendFailedAt: new Date() } });
+  await expect(page.getByRole("status").filter({ hasText: "인증 메일을 보내지 못했습니다." })).toBeVisible();
+});
+
 test("이메일 변경은 새 주소 인증 필요", async ({ page }) => {
   const id = uid();
   await signup(page, `변경${id}`, `c${id}@e2e.test`);

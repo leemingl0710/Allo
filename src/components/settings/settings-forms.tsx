@@ -21,7 +21,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
 
   async function sendCode() {
     setBusy(true);
-    const seq = ++sendSeq.current;
+    const before = sendSeq.current;
     const to = email.trim().toLowerCase();
     const res = await requestEmailChangeCode(email);
     setBusy(false);
@@ -29,6 +29,9 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
     setSentTo(to);
     setCode("");
     const id = res.ok ? res.data : undefined;
+    // 새 요청이 받아들여졌을 때만 이전 확인을 버린다. 요청하는 사이 주소를 바꿨으면 이번 결과도 알리지 않는다
+    if (sendSeq.current !== before) return;
+    const seq = ++sendSeq.current;
     const status = id ? await waitForSend(() => emailChangeCodeStatus(id), () => sendSeq.current !== seq) : "unknown";
     // 실패로 남았어도 메일은 왔을 수 있으니 번호 입력칸은 그대로 둔다
     if (status === "failed") toast(SEND_FAILED_MESSAGE, "error");
@@ -43,11 +46,11 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
-        // 저장하면 인증 기록이 지워지므로, 아직 돌고 있는 발송 확인이 '기록 없음'으로 알리지 않게 버린다
-        sendSeq.current++;
         const ok = handleResult(await updateProfile({ name, email, code: emailChanged ? code : undefined }), "개인정보를 수정했습니다.");
         setBusy(false);
         if (ok) {
+          // 저장하면 인증 기록이 지워지므로, 아직 돌고 있는 발송 확인이 '기록 없음'으로 알리지 않게 버린다
+          sendSeq.current++;
           setSentTo(null);
           setCode("");
         }
