@@ -2,12 +2,14 @@ import { cache } from "react";
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { authConfig } from "./auth.config";
 import { db } from "@/lib/db";
+import { addSignedOut, sessionId, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
+const nextAuth = NextAuth({
   ...authConfig,
   providers: [
     Credentials({
@@ -26,6 +28,25 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     }),
   ],
 });
+
+export const { handlers, auth, signIn } = nextAuth;
+
+/** 로그아웃. 늦게 온 응답이 세션 쿠키를 되살려도 무효가 되도록 로그아웃한 세션을 적어 둔다 (src/lib/signed-out.ts) */
+export async function signOut({ redirectTo }: { redirectTo: string }) {
+  const h = await headers();
+  const id = await sessionId(new Headers(h));
+  if (id) {
+    const jar = await cookies();
+    jar.set(SIGNED_OUT_COOKIE, addSignedOut(jar.get(SIGNED_OUT_COOKIE)?.value, id), {
+      path: "/",
+      maxAge: SIGNED_OUT_MAX_AGE,
+      httpOnly: true,
+      sameSite: "lax",
+      secure: h.get("x-forwarded-proto") === "https",
+    });
+  }
+  await nextAuth.signOut({ redirectTo });
+}
 
 /** 로그인한 사용자(DB에 실제로 존재)를 반환. 없으면 로그인 페이지로. 같은 화면 요청 안에서는 한 번만 조회한다. */
 export const requireUser = cache(async () => {

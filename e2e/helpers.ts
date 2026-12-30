@@ -81,6 +81,14 @@ export async function createProject(page: Page, name: string) {
   return page.url().split("/projects/")[1].split("?")[0];
 }
 
+/** 할 일 목록 맨 아래 '새 작업' 줄을 열어 할 일을 추가한다 */
+export async function addTodo(page: Page, title: string) {
+  await page.getByRole("button", { name: "새 작업" }).click();
+  await page.getByLabel("새 할 일").fill(title);
+  await page.getByRole("button", { name: "추가", exact: true }).click();
+  await expect(page.getByText(title)).toBeVisible();
+}
+
 /** 회사 관리자 화면에서 초대 링크를 만들고(이미 있으면 그대로) 코드를 돌려준다 */
 export async function createInvite(page: Page) {
   await go(page, "/settings");

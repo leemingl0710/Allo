@@ -15,15 +15,23 @@ export const EVENT_PUSH_RETRY_MS = 10 * 60_000;
 /** 알림을 한 쿼리로 다루는 최대 건수 (Postgres 매개변수 개수 제한) */
 const SAVE_CHUNK = 1_000;
 
-let configured = false;
+let configured: boolean | undefined;
+/** 푸시를 보낼 수 있는지. 설정이 잘못되어 있으면 한 번만 경고하고 푸시 없이 계속한다. */
 function configure() {
-  if (configured) return true;
+  if (configured !== undefined) return configured;
   const pub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
   const priv = process.env.VAPID_PRIVATE_KEY;
   if (!pub || !priv) return false;
-  webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:admin@example.com", pub, priv);
-  configured = true;
-  return true;
+  try {
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:admin@example.com", pub, priv);
+    configured = true;
+  } catch (e) {
+    // web-push는 오류 문구 뒤에 설정값을 붙이므로 첫 문장만 남긴다
+    const reason = e instanceof Error ? e.message.split(". ")[0] : "알 수 없는 오류";
+    console.warn(`VAPID 설정이 잘못되어 브라우저 푸시를 보내지 않습니다 (${reason}). VAPID_SUBJECT는 mailto: 또는 https:// 로 시작해야 합니다.`);
+    configured = false;
+  }
+  return configured;
 }
 
 export type NotifyInput = { userId: string; type: string; title: string; body?: string; link?: string; dedupKey?: string };
@@ -97,8 +105,9 @@ export async function pushPending() {
   await pushNotifications(list);
 }
 
+/** 푸시 설정이 없거나 잘못되어 보내지 못하면 false */
 export async function sendPush(userId: string, payload: PushPayload) {
-  await sendPushes([{ userId, payload }]);
+  return sendPushes([{ userId, payload }]);
 }
 
 class PushTimeout extends Error {}
@@ -137,8 +146,10 @@ function batched(load: (keys: string[]) => Promise<string[]>) {
 /** id가 있으면 저장된 알림이다. 보내기 직전에 pushedAt을 채운 실행만 보내므로 겹쳐 실행돼도 두 번 가지 않는다. */
 type PushItem = { id?: string; userId: string; payload: PushPayload };
 
+/** 푸시 설정이 없거나 잘못되어 있으면 아무것도 하지 않고 false */
 async function sendPushes(items: PushItem[]) {
-  if (!items.length || !configure()) return;
+  if (!items.length) return true;
+  if (!configure()) return false;
   const subs = await db.pushSubscription.findMany({ where: { userId: { in: [...new Set(items.map((i) => i.userId))] } } });
   const byUser = new Map<string, typeof subs>();
   for (const s of subs) byUser.set(s.userId, [...(byUser.get(s.userId) ?? []), s]);
@@ -146,7 +157,7 @@ async function sendPushes(items: PushItem[]) {
   const noTarget = items.flatMap((i) => (i.id && !byUser.has(i.userId) ? i.id : []));
   if (noTarget.length)
     await db.notification.updateMany({ where: { id: { in: noTarget }, pushedAt: null }, data: { pushedAt: new Date() } });
-  if (!subs.length) return;
+  if (!subs.length) return true;
 
   const claim = batched(async (ids) => {
     const rows = await db.notification.updateManyAndReturn({
@@ -249,4 +260,5 @@ async function sendPushes(items: PushItem[]) {
     expired.size ? db.pushSubscription.deleteMany({ where: { id: { in: [...expired] } } }) : null,
     recovered.size ? db.pushSubscription.updateMany({ where: { id: { in: [...recovered] } }, data: { stalledAt: null } }) : null,
   ]).catch((e) => console.error("push error", e));
+  return true;
 }

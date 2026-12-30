@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createProject, go, signup, uid } from "./helpers";
+import { addTodo, createProject, go, signup, uid } from "./helpers";
 
 test("팀원 초대 · 권한 · 삭제, 개인 자료 비공개", async ({ browser }) => {
   const id = uid();
@@ -29,17 +29,15 @@ test("팀원 초대 · 권한 · 삭제, 개인 자료 비공개", async ({ brow
 
   // 편집자: 할 일 추가 가능
   await go(b, `/projects/${pid}?tab=todos`);
-  await b.getByLabel("할 일", { exact: true }).fill(`팀할일${id}`);
-  await b.getByRole("button", { name: "추가", exact: true }).click();
-  await expect(b.getByText(`팀할일${id}`)).toBeVisible();
+  await addTodo(b, `팀할일${id}`);
 
-  // A가 B를 뷰어로 변경 → B는 추가 입력창이 없음
+  // A가 B를 뷰어로 변경 → B는 추가 줄이 없음
   await go(a, `/projects/${pid}?tab=members`);
   await a.getByLabel(`팀원${id} 역할`).selectOption("VIEWER");
   await expect(a.getByText("역할을 변경했습니다.")).toBeVisible();
   await go(b, `/projects/${pid}?tab=todos`);
   await expect(b.getByText(`팀할일${id}`)).toBeVisible();
-  await expect(b.getByLabel("할 일", { exact: true })).toHaveCount(0);
+  await expect(b.getByRole("button", { name: "새 작업" })).toHaveCount(0);
 
   // A의 통합 검색에 B의 개인 메모가 나오지 않음
   await go(a, `/search?q=${encodeURIComponent(`비밀${id}`)}`);
