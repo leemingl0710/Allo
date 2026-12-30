@@ -83,6 +83,7 @@ function handle(socket: Socket) {
 
 const mail = { to: "to@example.test", subject: "제목", html: "<p>본문</p>", text: "본문" };
 let sendMail: typeof import("@/lib/email").sendMail;
+let MailAccountError: typeof import("@/lib/email").MailAccountError;
 let MailUncertainError: typeof import("@/lib/email").MailUncertainError;
 
 beforeEach(async () => {
@@ -100,7 +101,7 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   // 공유 풀이 테스트 사이에 남지 않게 모듈을 새로 읽는다
   vi.resetModules();
-  ({ sendMail, MailUncertainError } = await import("@/lib/email"));
+  ({ sendMail, MailAccountError, MailUncertainError } = await import("@/lib/email"));
 });
 
 afterEach(async () => {
@@ -118,7 +119,17 @@ describe("Resend 발송 오류", () => {
     vi.stubEnv("RESEND_API_KEY", "re_fake");
   });
   afterEach(() => vi.unstubAllGlobals());
-  const reject = (status: number) => async () => Response.json({ name: "x", message: "x", statusCode: status }, { status });
+  const reject = (status: number, name = "x") => async () => Response.json({ name, message: "x", statusCode: status }, { status });
+
+  it.each([
+    [403, "invalid_api_key", true],
+    [429, "daily_quota_exceeded", true],
+    [429, "rate_limit_exceeded", false],
+    [422, "validation_error", false],
+  ] as const)("%i %s의 계정 문제 여부는 %s", async (status, name, account) => {
+    vi.stubGlobal("fetch", vi.fn(reject(status, name)));
+    expect((await failure()) instanceof MailAccountError).toBe(account);
+  });
 
   it.each([
     ["응답을 받지 못하면 알 수 없음", async () => { throw new TypeError("fetch failed"); }, true],
@@ -228,6 +239,24 @@ describe("Gmail 발송: 오류가 난 단계별 다시 보내기", () => {
     faults = [{ stage: "EHLO", act: "hang" }, { stage: "body", act: "hang" }];
     expect(await failure()).toBeInstanceOf(MailUncertainError);
     expect({ connections, bodies }).toEqual({ connections: 2, bodies: 1 });
+  });
+
+  it.each([
+    ["AUTH", "535 5.7.8 bad credentials", true],
+    ["AUTH", "454 4.7.0 Too many login attempts", true],
+    ["MAIL", "550 5.4.5 Daily user sending limit exceeded", true],
+    ["DATA", "550 5.4.5 Daily user sending limit exceeded", true],
+    ["body", "421 4.7.28 unusual rate", true],
+    ["RCPT", "550 5.1.1 no such user", false],
+    ["RCPT", "452 4.2.2 over quota", false],
+    ["RCPT", "450 4.2.1 receiving too quickly", false],
+    ["AUTH", "hang", false],
+  ] as const)("%s에서 %s로 실패하면 계정 문제인지 가린다 (%s)", async (stage, act, account) => {
+    faults = Array.from({ length: 4 }, () => ({ stage, act }));
+    const e = await failure();
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(MailUncertainError);
+    expect(e instanceof MailAccountError).toBe(account);
   });
 
   it.each([

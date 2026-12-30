@@ -325,7 +325,7 @@ model EmailVerification {
 /// 요청 제한 기록: 인증 메일을 요청할 때마다 key별로 한 줄. 하루 지난 기록은 요청 때 지운다 (src/lib/rate-limit.ts)
 model RateLimitHit {
   id        String   @id @default(cuid())
-  /// "ip:해시" / "user:해시" / "mail:total"
+  /// "ip:해시" / "user:해시" / "mail:total" / 발송 실패("fail-…", "mail:fail-total") / 발송 멈춤("mail:pause")
   key       String
   createdAt DateTime @default(now())
 

@@ -22,7 +22,8 @@ vi.mock("@/lib/db", () => {
   };
   // 요청 제한 기록: key와 id만 가린다 (창을 세는 규칙은 rate-limit.test.ts에서 확인)
   const rateLimitHit = {
-    findMany: async ({ where }: { where: { key: string } }) => state.hits.filter((h) => h.key === where.key).reverse(),
+    findMany: async ({ where }: { where: { key: string; createdAt: { gt: Date } } }) =>
+      state.hits.filter((h) => h.key === where.key && h.createdAt > where.createdAt.gt).reverse(),
     createMany: async ({ data }: { data: typeof state.hits }) => void state.hits.push(...data),
     deleteMany: async ({ where }: { where: { id?: { in: string[] } } }) => {
       if (where.id) state.hits = state.hits.filter((h) => !where.id!.in.includes(h.id!));
@@ -32,6 +33,7 @@ vi.mock("@/lib/db", () => {
   return { db: { ...tx, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
 });
 vi.mock("@/lib/email", () => ({
+  MailAccountError: class extends Error {},
   MailUncertainError: class extends Error {},
   mailConfigured: () => true,
   sendsRealMail: () => true,
@@ -39,9 +41,9 @@ vi.mock("@/lib/email", () => ({
   verificationMail: (to: string, code: string) => ({ to, subject: "", html: "", text: code }),
 }));
 
-const { MailUncertainError, sendMail } = await import("@/lib/email");
+const { MailAccountError, MailUncertainError, sendMail } = await import("@/lib/email");
 const { checkCode, issueCode, sendStatus } = await import("@/lib/verification");
-const { mailRules, MAIL_LIMITS } = await import("@/lib/rate-limit");
+const { mailRules, MAIL_DOWN_MESSAGE, MAIL_LIMITS } = await import("@/lib/rate-limit");
 const { SEND_FAILED_MESSAGE, waitForSend } = await import("@/lib/wait-send");
 
 const EMAIL = "a@example.test";
@@ -123,6 +125,42 @@ describe("인증 메일 발송 결과", () => {
     await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow("요청이 너무 많습니다. 10분 후에 다시 시도해 주세요.");
     expect(sendMail).not.toHaveBeenCalled();
     expect([count("mail:total"), count("ip:")]).toEqual([0, 0]);
+  });
+
+  it("계정 문제가 되풀이되면 그때마다 발송을 멈춰 바로 실패로 알리고, 5분이 지나면 다시 보낸다", async () => {
+    const passPause = () => {
+      for (const h of state.hits) h.createdAt = new Date(h.createdAt.getTime() - 5 * 60_000);
+      passCooldown();
+    };
+    for (let i = 0; i < 3; i++) {
+      await issue(new MailAccountError("535"));
+      expect(await sendStatus("v1", "SIGNUP")).toBe("failed");
+      passCooldown();
+      vi.mocked(sendMail).mockClear();
+      await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow(MAIL_DOWN_MESSAGE);
+      expect(sendMail).not.toHaveBeenCalled();
+      passPause();
+    }
+    await issue(); // 메일 복구
+    expect(await sendStatus("v1", "SIGNUP")).toBe("sent");
+    expect([count("mail:total"), count("mail:pause")]).toEqual([1, 3]);
+  });
+
+  it("요청을 받은 뒤 발송이 멈추면 보내지 않고 실패로 알리며, 요청·실패·멈춤 어느 것으로도 세지 않는다", async () => {
+    vi.mocked(sendMail).mockClear();
+    await issueCode(EMAIL, "SIGNUP");
+    state.hits.push({ key: "mail:pause", createdAt: new Date() }); // 먼저 보낸 다른 메일이 로그인에 실패했다
+    await state.after!();
+    expect(sendMail).not.toHaveBeenCalled();
+    expect(await sendStatus("v1", "SIGNUP")).toBe("failed");
+    expect(state.hits.map((h) => h.key)).toEqual(["mail:pause"]);
+  });
+
+  it("다른 확실한 실패나 알 수 없는 결과로는 멈추지 않는다", async () => {
+    await issue(new Error("550"));
+    passCooldown();
+    await issue(new MailUncertainError("x"));
+    expect(count("mail:pause")).toBe(0);
   });
 
   it("메일이 갔을 수 있으면 횟수를 돌려주지 않는다", async () => {

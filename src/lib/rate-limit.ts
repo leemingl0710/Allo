@@ -21,18 +21,28 @@ export const MAIL_LIMITS = {
 /**
  * 발송 실패 제한. 확실히 실패한 요청은 위의 횟수에서 빼 주는 대신 여기에 따로 센다: 실패하는 주소로 요청을 쏟아붓지 못하게.
  * 메일 장애가 풀린 뒤 오래 막히지 않도록 요청 제한보다 넉넉히 두고, 하루 단위로는 세지 않는다.
- * 서비스 전체 상한은 두지 않는다: 장애 동안 쌓인 실패로 모든 사람이 다시 막힌다.
  */
 export const MAIL_FAILURE_LIMITS = {
   ip: [{ ms: 10 * MIN, max: 20 }, { ms: HOUR, max: 60 }],
   user: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 30 }],
   /** 받는 주소 하나. 요청자를 가리지 않고 세므로, 남이 채워도 주소 주인이 오래 막히지 않게 짧은 창만 둔다 */
   email: [{ ms: 10 * MIN, max: 10 }],
+  /** 서비스 전체 (한 시간에 600번꼴). 장애가 끝난 뒤 모두가 오래 막히지 않게 넉넉히, 짧은 창으로만 둔다 */
+  total: [{ ms: 10 * MIN, max: 100 }],
 } satisfies Record<string, Window[]>;
 
 export const TOTAL_LIMIT_MESSAGE = "요청이 많아 잠시 후 다시 시도해 주세요.";
 
+/** 메일을 보낼 수 없는 동안의 안내: 발송 설정이 없거나, 멈춘 중이거나, 실패가 전체 상한만큼 쌓였을 때 */
+export const MAIL_DOWN_MESSAGE = "인증 메일을 보낼 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의해 주세요.";
+
 export type RateRule = { key: string; windows: Window[]; message: (waitMs: number) => string };
+
+/**
+ * 발송 멈춤: 메일 계정 문제(MailAccountError)가 나면 한 줄 남기고, 그 뒤 5분 동안은 보내지 않는다.
+ * 로그인 실패나 한도 초과가 되풀이되면 메일 서비스가 계정을 잠가 장애가 길어질 수 있다. 시간이 지나면 저절로 풀린다.
+ */
+export const MAIL_PAUSE_RULE: RateRule = { key: "mail:pause", windows: [{ ms: 5 * MIN, max: 1 }], message: () => MAIL_DOWN_MESSAGE };
 
 /**
  * 요청자 IP. x-forwarded-for의 첫 값 → x-real-ip → x-vercel-forwarded-for 순으로 처음 나온 올바른 주소를 쓴다.
@@ -87,11 +97,12 @@ export function mailRules(by: Requester): RateRule[] {
 
 /** 인증 메일 요청 하나에 적용할 발송 실패 제한. IP를 세지 않는 경우는 mailRules와 같다 */
 export function mailFailureRules(by: Requester & { email: string }): RateRule[] {
-  const { ip, userId, email } = by;
+  const { ip, userId, email, realMail } = by;
   const rules: RateRule[] = [];
   if (countsIp(by)) rules.push({ key: hashed("fail-ip", ipKeyValue(ip)), windows: MAIL_FAILURE_LIMITS.ip, message: waitMessage });
   if (userId) rules.push({ key: hashed("fail-user", userId), windows: MAIL_FAILURE_LIMITS.user, message: waitMessage });
   rules.push({ key: hashed("fail-email", email.toLowerCase()), windows: MAIL_FAILURE_LIMITS.email, message: waitMessage });
+  if (realMail) rules.push({ key: "mail:fail-total", windows: MAIL_FAILURE_LIMITS.total, message: () => MAIL_DOWN_MESSAGE });
   return rules;
 }
 

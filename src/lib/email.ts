@@ -70,6 +70,25 @@ export function isConnectionError(e: unknown) {
 /** 메일이 도착했는지 알 수 없는 발송 오류. 다시 보내면 두 통이 갈 수 있어 실패로 단정하지 않는다. */
 export class MailUncertainError extends Error {}
 
+/** 받는 사람과 상관없이 메일 계정 문제로 보내지 못한 확실한 실패. 고쳐지기 전에는 다음 메일도 실패한다. */
+export class MailAccountError extends Error {}
+
+/**
+ * 로그인 실패나 계정의 발송 한도 초과인지. 되풀이하면 Google이 계정을 잠글 수 있다.
+ * (550 5.4.5: 하루 한도 초과, 4.7.28/5.7.28: 너무 잦은 발송. 받는 사람 쪽 한도인 4.2.1·4.2.2·5.2.2는 넣지 않는다)
+ */
+export function isAccountError(e: unknown) {
+  const { code, responseCode, response } = (e ?? {}) as { code?: unknown; responseCode?: unknown; response?: unknown };
+  return (
+    code === "EAUTH" ||
+    (typeof responseCode === "number" && [454, 530, 534, 535].includes(responseCode)) ||
+    (typeof response === "string" && /^\d{3}[ -](5\.4\.5|[45]\.7\.28)\b/.test(response))
+  );
+}
+
+/** Resend가 API 키나 계정의 발송 한도 때문에 거절한 오류 이름 (잠깐의 속도 제한인 rate_limit_exceeded는 넣지 않는다) */
+const RESEND_ACCOUNT_ERRORS = ["missing_api_key", "invalid_api_key", "restricted_api_key", "daily_quota_exceeded", "monthly_quota_exceeded"];
+
 /**
  * 서버가 메일을 받지 않은 것이 확실한 오류인지.
  * nodemailer(8.0.11)는 시간 초과·끊김 오류의 command를 연결 때든 본문을 다 보낸 뒤든 똑같이 "CONN"으로 남긴다.
@@ -189,7 +208,7 @@ async function sendViaGmail(mail: Mail, user: string, pass: string) {
       throw new MailUncertainError(e instanceof Error ? e.message : "메일 발송 결과를 알 수 없음");
     }
     console.error("메일 발송 실패 (Gmail SMTP)", e);
-    throw new Error(e instanceof Error ? e.message : "메일 발송 실패");
+    throw new (isAccountError(e) ? MailAccountError : Error)(e instanceof Error ? e.message : "메일 발송 실패");
   }
 }
 
@@ -209,7 +228,7 @@ async function sendViaResend(mail: Mail, key: string) {
       throw new MailUncertainError(error.message);
     }
     console.error("메일 발송 실패 (Resend)", error);
-    throw new Error(error.message);
+    throw new (RESEND_ACCOUNT_ERRORS.includes(error.name) ? MailAccountError : Error)(error.message);
   }
 }
 

@@ -3,8 +3,10 @@ import {
   checkFailureLimit,
   clientIp,
   ipBucket,
+  MAIL_DOWN_MESSAGE,
   MAIL_FAILURE_LIMITS,
   MAIL_LIMITS,
+  MAIL_PAUSE_RULE,
   mailFailureRules,
   mailRules,
   pruneRateLimit,
@@ -121,7 +123,27 @@ describe("발송 실패 되돌리기", () => {
     const before = rows.map((r) => r.id);
     await failOnce(tx, 0);
     expect(rows.slice(0, 3).map((r) => r.id)).toEqual(before);
-    expect(rows.slice(3).map((r) => r.key.split(":")[0])).toEqual(["fail-ip", "fail-user", "fail-email"]);
+    expect(rows.slice(3).map((r) => r.key.split(":")[0])).toEqual(["fail-ip", "fail-user", "fail-email", "mail"]);
+  });
+
+  it("IP와 주소가 모두 달라도 서비스 전체 실패 상한에서 막고, 10분이 지나면 풀린다", async () => {
+    const { tx } = fakeTx();
+    const rules = (n: number) => mailFailureRules({ ip: ipOf(n), realMail: true, email: `t${n}@example.test` });
+    const { max } = MAIL_FAILURE_LIMITS.total[0];
+    for (let i = 0; i < max; i++) {
+      expect(await checkFailureLimit(tx, rules(i), at(0))).toBeNull();
+      await refundRateLimit(tx, [], rules(i), at(0));
+    }
+    expect(await checkFailureLimit(tx, rules(max), at(10 * MIN - 1))).toBe(MAIL_DOWN_MESSAGE);
+    expect(await checkFailureLimit(tx, rules(max), at(10 * MIN))).toBeNull();
+  });
+
+  it("발송을 멈추면 5분 동안 막고 저절로 풀린다", async () => {
+    const { tx } = fakeTx();
+    expect(await checkFailureLimit(tx, [MAIL_PAUSE_RULE], at(0))).toBeNull();
+    await refundRateLimit(tx, [], [MAIL_PAUSE_RULE], at(0));
+    expect(await checkFailureLimit(tx, [MAIL_PAUSE_RULE], at(5 * MIN - 1))).toBe(MAIL_DOWN_MESSAGE);
+    expect(await checkFailureLimit(tx, [MAIL_PAUSE_RULE], at(5 * MIN))).toBeNull();
   });
 
   it("실패가 상한만큼 쌓이면 막고, 창이 지나면 풀린다", async () => {
