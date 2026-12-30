@@ -119,6 +119,22 @@ test("로그아웃 뒤 늦게 온 응답이 세션 쿠키를 되살려도 로그
   await expect(page).toHaveURL(/\/today/);
 });
 
+test("다른 계정으로 로그인했다 로그아웃한 뒤에도 먼저 로그아웃한 세션은 되살아나지 않는다", async ({ page, context }) => {
+  const id = uid();
+  await signup(page, `먼저${id}`, `f${id}@e2e.test`);
+  const late = (await context.cookies()).filter(isSession);
+  await go(page, "/logout");
+  await expect(page).toHaveURL(/\/login/);
+  await signup(page, `나중${id}`, `g${id}@e2e.test`);
+  await go(page, "/logout");
+  await expect(page).toHaveURL(/\/login/);
+
+  await context.addCookies(late);
+  await go(page, "/today");
+  await expect(page).toHaveURL(/\/login/);
+  expect((await context.cookies()).filter(isSession)).toEqual([]);
+});
+
 test("새로고침 없이 앱 안에서 이동해도 세션이 연장된다", async ({ page, context }) => {
   const id = uid();
   await signup(page, `연장${id}`, `x${id}@e2e.test`);

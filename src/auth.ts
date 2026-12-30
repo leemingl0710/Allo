@@ -6,7 +6,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { authConfig } from "./auth.config";
 import { db } from "@/lib/db";
-import { sessionId, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
+import { addSignedOut, sessionId, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
 
 const nextAuth = NextAuth({
@@ -35,14 +35,16 @@ export const { handlers, auth, signIn } = nextAuth;
 export async function signOut({ redirectTo }: { redirectTo: string }) {
   const h = await headers();
   const id = await sessionId(new Headers(h));
-  if (id)
-    (await cookies()).set(SIGNED_OUT_COOKIE, id, {
+  if (id) {
+    const jar = await cookies();
+    jar.set(SIGNED_OUT_COOKIE, addSignedOut(jar.get(SIGNED_OUT_COOKIE)?.value, id), {
       path: "/",
       maxAge: SIGNED_OUT_MAX_AGE,
       httpOnly: true,
       sameSite: "lax",
       secure: h.get("x-forwarded-proto") === "https",
     });
+  }
   await nextAuth.signOut({ redirectTo });
 }
 

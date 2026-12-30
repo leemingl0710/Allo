@@ -1,6 +1,6 @@
 import { encode } from "next-auth/jwt";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isSessionCookie, sessionId } from "@/lib/signed-out";
+import { addSignedOut, isSessionCookie, sessionId, SIGNED_OUT_LIMIT, signedOutIds } from "@/lib/signed-out";
 
 const SECRET = "test-secret";
 const NAME = "authjs.session-token";
@@ -29,6 +29,22 @@ describe("sessionId", () => {
   it("세션이 없거나 풀 수 없으면 null", async () => {
     expect(await sessionId(new Headers())).toBeNull();
     expect(await sessionId(new Headers({ cookie: `${NAME}=broken` }))).toBeNull();
+  });
+});
+
+describe("로그아웃한 세션 목록", () => {
+  it("최근 것부터 정해진 수만 남기고 오래된 것부터 버린다", () => {
+    const ids = Array.from({ length: SIGNED_OUT_LIMIT + 2 }, () => crypto.randomUUID());
+    const value = ids.reduce<string | undefined>(addSignedOut, undefined);
+    expect(signedOutIds(value)).toEqual(ids.slice(2).reverse());
+    expect(encodeURIComponent(value!).length).toBeLessThan(200);
+  });
+
+  it("같은 세션은 한 번만 적고, 하나만 적던 예전 값도 읽는다", () => {
+    expect(addSignedOut("a.b", "b")).toBe("b.a");
+    expect(addSignedOut("legacy:u", "a")).toBe("a.legacy:u");
+    expect(signedOutIds(undefined)).toEqual([]);
+    expect(signedOutIds("")).toEqual([]);
   });
 });
 

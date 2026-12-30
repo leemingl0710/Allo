@@ -1,7 +1,7 @@
 import { getToken } from "next-auth/jwt";
 
 /**
- * 이 브라우저에서 마지막으로 로그아웃한 세션의 id를 담는 쿠키.
+ * 이 브라우저에서 최근에 로그아웃한 세션의 id들을 담는 쿠키 (최근 것부터, 점으로 구분).
  *
  * Auth.js는 모든 요청에서 세션 쿠키를 다시 심어 연장한다. 그래서 로그아웃 전에 출발한 요청(프리페치·화면 이동 등)의
  * 응답이 로그아웃 뒤에 도착하면 지운 세션 쿠키가 되살아난다. 이미 떠난 응답은 막을 수 없으므로,
@@ -10,6 +10,15 @@ import { getToken } from "next-auth/jwt";
 export const SIGNED_OUT_COOKIE = "allo.signed-out";
 /** 되살아난 세션 쿠키(기본 30일)보다 오래 남긴다 */
 export const SIGNED_OUT_MAX_AGE = 31 * 24 * 60 * 60;
+/** 기억할 세션 수. 여러 계정으로 잇달아 로그아웃해도 먼저 로그아웃한 세션을 알아보고, 쿠키는 200자 안팎으로 유지한다 */
+export const SIGNED_OUT_LIMIT = 5;
+
+/** 쿠키 값에 적힌 로그아웃한 세션 id들 (최근 것부터) */
+export const signedOutIds = (value?: string) => (value ? value.split(".") : []);
+
+/** 로그아웃한 세션을 맨 앞에 더한 쿠키 값. 넘치면 오래된 것부터 버린다 */
+export const addSignedOut = (value: string | undefined, id: string) =>
+  [id, ...signedOutIds(value).filter((x) => x !== id)].slice(0, SIGNED_OUT_LIMIT).join(".");
 
 const SECURE_PREFIX = "__Secure-";
 
