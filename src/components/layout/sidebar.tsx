@@ -126,6 +126,7 @@ export function Sidebar({ projects }: { projects: P[] }) {
             <li key={p.id} className="group relative">
               <Link
                 href={`/projects/${p.id}`}
+                prefetch={false} // 위 메뉴와 같은 이유. 프로젝트 수만큼 요청이 나가던 것도 없앤다
                 className={clsx(
                   "relative flex h-9 items-center gap-2.5 rounded-lg pl-3.5 pr-9 text-sm transition-colors",
                   path.startsWith(`/projects/${p.id}`) ? "font-medium text-slate-900" : "text-slate-600 hover:bg-slate-200/50 hover:text-slate-900",

@@ -23,7 +23,7 @@ export function LeaveCard({ leave, isAdmin }: { leave: LeaveSummary; isAdmin: bo
         <p className="text-sm text-slate-500">
           입사일이 등록되지 않아 연차가 지급되지 않았습니다.{" "}
           {leave.personal || isAdmin ? (
-            <Link href={leave.personal ? "/settings#personal-leave" : "/settings#company-admin"} className="text-brand-600 hover:underline">
+            <Link href={leave.personal ? "/settings#personal-leave" : "/settings#company-admin"} prefetch={false} className="text-brand-600 hover:underline">
               설정에서 입사일 입력하기
             </Link>
           ) : (

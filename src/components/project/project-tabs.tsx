@@ -42,6 +42,7 @@ export function ProjectTabs({
         <Link
           key={t.key}
           href={`/projects/${projectId}?tab=${t.key}`}
+          prefetch={false} // 이유는 사이드바 메뉴와 같다
           aria-current={current === t.key ? "page" : undefined}
           className={clsx(
             "whitespace-nowrap px-3 py-2.5 text-sm font-medium transition-colors focus-visible:-outline-offset-2",
