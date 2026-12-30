@@ -301,7 +301,9 @@ test("달력: 두 일정을 연달아 옮겨도 먼저 저장한 응답 때문�
     await route.continue();
   });
   await drag("가", cell);
+  await expect(day(cell).locator(".fc-event", { hasText: `가일정${id}` })).toBeVisible();
   await drag("나", cell + 1);
+  await expect(day(cell + 1).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
   const saved = page.waitForResponse((r) => r.request().method() === "POST");
   releaseFirst();
   await saved;
@@ -315,12 +317,55 @@ test("달력: 두 일정을 연달아 옮겨도 먼저 저장한 응답 때문�
   const back = page.waitForResponse("**/api/calendar*");
   await page.locator(".fc-prev-button").click();
   await back;
+  // 돌아와도, 필터를 바꿔도 저장 중인 일정은 옮긴 자리에 있다
+  const moved = day(cell + 1).locator(".fc-event", { hasText: `나일정${id}` });
+  await expect(moved).toBeVisible();
+  const filtered = page.waitForResponse("**/api/calendar*");
+  await page.getByRole("button", { name: "개인", exact: true }).click();
+  await filtered;
+  await page.waitForTimeout(500);
+  await expect(moved).toBeVisible();
   const reload = page.waitForResponse("**/api/calendar*");
   releaseSecond();
   await reload;
   await expect(page.locator(".fc-event", { hasText: id })).toHaveCount(2);
   await expect(day(cell).locator(".fc-event", { hasText: `가일정${id}` })).toBeVisible();
   await expect(day(cell + 1).locator(".fc-event", { hasText: `나일정${id}` })).toBeVisible();
+});
+
+test("달력: 옮긴 일정의 저장이 실패하면, 그사이 다시 그렸어도 제자리로 한 번만 돌아온다", async ({ page }) => {
+  const id = uid();
+  const email = `back${id}@e2e.test`;
+  await page.setViewportSize({ width: 1280, height: 1400 });
+  await signup(page, `되돌림${id}`, email);
+  const me = await db.user.findUniqueOrThrow({ where: { email } });
+  const start = new Date();
+  await db.event.create({ data: { title: `실패일정${id}`, start, end: new Date(start.getTime() + 60_000), ownerId: me.id } });
+  await go(page, "/calendar");
+  const event = page.locator(".fc-event", { hasText: `실패일정${id}` });
+  const from = (await event.boundingBox())!;
+  const target = page.locator(".fc-daygrid-day").nth(freeCell());
+  const to = (await target.boundingBox())!;
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route("**/calendar", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await held;
+    await route.abort();
+  });
+  await page.mouse.move(from.x + 10, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await page.mouse.up();
+  const filtered = page.waitForResponse("**/api/calendar*");
+  await page.getByRole("button", { name: "개인", exact: true }).click();
+  await filtered;
+  await expect(target.locator(".fc-event", { hasText: `실패일정${id}` })).toBeVisible();
+  await page.route("**/api/calendar*", (route) => route.fulfill({ status: 500, body: "" }));
+  release();
+  await expect(page.getByText("저장하지 못했습니다.", { exact: false })).toBeVisible();
+  await expect(page.locator(".fc-day-today .fc-event", { hasText: `실패일정${id}` })).toBeVisible();
+  await expect(event).toHaveCount(1);
 });
 
 test("GET /api/calendar: 로그인이 필요하고, 볼 수 없는 프로젝트의 일정은 나오지 않는다", async ({ browser }) => {

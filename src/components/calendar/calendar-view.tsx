@@ -207,15 +207,17 @@ export function CalendarView({
     });
 
   // 조건(기간 · 범위 · 프로젝트 · 상태 · 반복)이 같으면 받아 둔 응답을 다시 쓴다: 공휴일 표시나 색상 기준만 바꿀 때는 서버에 묻지 않는다
-  const received = useRef<{ key: string; data: Promise<CalendarData> } | null>(null);
+  const received = useRef<{ key: string; sentAt: number; data: Promise<CalendarData> } | null>(null);
   // FullCalendar가 부르는 소스가 읽는 필터. 저장된 필터를 읽기 전에는 null이고, 그동안은 불러오지 않는다
   const applied = useRef<Filters | null>(null);
   const redraw = useCallback(() => ref.current?.getApi().refetchEvents(), []);
-  /** 끌어서 옮긴 뒤 저장 중인 일정 수. 그동안 받은 응답에는 옮기기 전 시각이 들어 있을 수 있어 모두 끝난 뒤에 다시 불러온다 */
-  const moving = useRef(0);
+  /** 끌어서 옮긴 일정(id별). 저장이 끝나기 전에 보낸 요청의 응답에는 옮기기 전 시각이 들어 있을 수 있어, 그릴 때 덮어쓴다 */
+  const moves = useRef(new Map<string, { start: string; end: string; savedAt: number | null }>());
+  /** 요청을 보낸 때와 저장이 끝난 때의 순서 */
+  const clock = useRef(0);
   const refetch = useCallback(() => {
     received.current = null;
-    if (moving.current === 0) redraw();
+    redraw();
   }, [redraw]);
   // 저장된 필터를 읽었을 때 한 번, 그 뒤로는 필터가 바뀔 때마다. 소스를 갈아 끼우지 않아 새 일정이 올 때까지 지금 일정이 남아 있다
   useEffect(() => {
@@ -231,23 +233,27 @@ export function CalendarView({
   }, [router]);
   async function saveMove(info: EventDropArg | EventResizeDoneArg) {
     const it = info.event.extendedProps as CalendarItem;
+    const old = info.oldEvent;
     const range = { start: info.event.start!.toISOString(), end: (info.event.end ?? info.event.start)!.toISOString() };
-    moving.current++;
+    const move = { ...range, savedAt: null as number | null };
+    moves.current.set(it.event.id, move);
     let ok = false;
     try {
       ok = handleResult(await moveEvent(it.event.id, range.start, range.end, { refresh: false }));
     } catch (e) {
       unstable_rethrow(e); // 로그인이 풀려 다른 화면으로 보내는 응답은 Next에 맡긴다
       toast("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
-    } finally {
-      moving.current--;
     }
+    // 저장하는 사이 달력이 다시 그려졌을 수 있어 info.event 대신 지금 떠 있는 일정을 찾는다. 그사이 또 옮겼으면 그 저장이 맡는다
+    const now = moves.current.get(it.event.id) === move ? ref.current?.getApi().getEventById(it.key) : null;
     if (ok) {
+      move.savedAt = ++clock.current;
       // 다시 불러오기 전에 창을 열어도 옮긴 시각이 보이게 한다. 예전 시각으로 열리면 저장할 때 되돌아간다
-      info.event.setExtendedProp("event", { ...it.event, ...range });
+      now?.setExtendedProp("event", { ...it.event, ...range });
       changed();
     } else {
-      info.revert();
+      if (moves.current.get(it.event.id) === move) moves.current.delete(it.event.id);
+      now?.setDates(old.start!, old.end, { allDay: old.allDay });
       refetch();
     }
   }
@@ -270,7 +276,7 @@ export function CalendarView({
     const request = ++latest.current;
     const key = calendarSearchParams({ start: arg.start, end: arg.end, ...f });
     if (received.current?.key !== key) {
-      const entry = { key, data: fetchCalendar(key) };
+      const entry = { key, sentAt: ++clock.current, data: fetchCalendar(key) };
       received.current = entry;
       // 실패한 응답은 남겨 두지 않는다
       entry.data.catch(() => received.current === entry && (received.current = null));
@@ -283,9 +289,12 @@ export function CalendarView({
     const before = drawn.current && drawn.current.start <= arg.start && drawn.current.end >= arg.end ? drawn.current : null;
     const sameFilters = before?.filters === filterKey;
     const look = `${f.holidays}:${f.colorBy}`;
+    const { sentAt, data: response } = received.current!;
     let data: CalendarData;
     try {
-      data = await received.current!.data;
+      data = await response;
+      // 저장이 끝난 뒤에 보낸 요청이면 응답에 옮긴 시각이 들어 있다
+      for (const [id, m] of moves.current) if (m.savedAt !== null && m.savedAt < sentAt) moves.current.delete(id);
       if (request === latest.current && !(data.companyDays && data.leaves)) {
         received.current = null; // 다음에 그릴 때 다시 받는다
         toast("회사 공유일이나 연차를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
@@ -298,10 +307,11 @@ export function CalendarView({
       console.error(e);
       data = { events: sameFilters ? shownItems(ref.current) : [], companyDays: null, leaves: null };
     }
-    // 받는 사이 일정을 옮기고 있으면 지금 화면을 그대로 둔다. 다른 달이나 필터로 바꿨으면 그린다 (저장이 끝나면 saveMove가 다시 불러온다)
-    if (moving.current > 0 && sameFilters) throw new Error("일정을 옮기는 중입니다.");
     // 읽지 못한 공유일 · 연차는 그려 둔 것을 쓴다 (필터와 상관없다)
-    const events = data.events;
+    const events = data.events.map((it) => {
+      const m = moves.current.get(it.event.id);
+      return m ? { ...it, occurrenceStart: m.start, occurrenceEnd: m.end, event: { ...it.event, start: m.start, end: m.end } } : it;
+    });
     const companyDays = data.companyDays ?? before?.companyDays ?? [];
     const leaves = data.leaves ?? before?.leaves ?? [];
     if (request === latest.current) drawn.current = { filters: filterKey, look, start: arg.start, end: arg.end, companyDays, leaves };
