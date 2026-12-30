@@ -36,10 +36,12 @@ vi.mock("@/lib/db", () => {
         upsert: async ({ create }: { create: { job: string; doneAt: Date } }) => (mem.run = create),
       },
       notification: {
-        findMany: async ({ where }: { where: { dedupKey?: { in: string[] }; createdAt?: { gte: Date } } }) => {
+        findMany: async ({ where }: { where: { dedupKey?: { in: string[] }; createdAt?: { gte: Date }; OR?: { createdAt?: { gte: Date } }[] } }) => {
           if (!where.dedupKey) {
             mem.calls.push("notification.pending");
-            return mem.notifications.filter((n) => !n.pushedAt && !n.readAt && (n.createdAt as Date) >= where.createdAt!.gte);
+            const eventSince = where.OR![1].createdAt!.gte;
+            const since = (n: Row) => (n.type === "EVENT_REMINDER" ? eventSince : where.createdAt!.gte);
+            return mem.notifications.filter((n) => !n.pushedAt && !n.readAt && (n.createdAt as Date) >= since(n));
           }
           const { in: keys } = where.dedupKey;
           mem.calls.push("notification.findMany");
@@ -88,6 +90,7 @@ const send = vi.hoisted(() => vi.fn());
 vi.mock("web-push", () => ({ setVapidDetails: vi.fn(), sendNotification: send }));
 
 import {
+  EVENT_PUSH_RETRY_MS,
   PUSH_BATCH_TIMEOUT_MS,
   PUSH_CONCURRENCY,
   PUSH_RETRY_MS,
@@ -339,6 +342,33 @@ describe("보내지 못한 푸시 이어 보내기", () => {
     mem.notifications[2].pushedAt = new Date();
     await pushPending();
     expect(titles()).toEqual(["u1-3"]);
+  });
+
+  it("일정 알림은 더 짧은 기한까지만 이어 보낸다", async () => {
+    mem.subs = [sub("u1")];
+    await saveNotifications(["old", "new"].map((title) => ({ userId: "u1", type: "EVENT_REMINDER", title })));
+    mem.notifications[0].createdAt = new Date(Date.now() - EVENT_PUSH_RETRY_MS - 1_000);
+    mem.notifications[1].createdAt = new Date(Date.now() - EVENT_PUSH_RETRY_MS + 5_000);
+    await pushPending();
+    expect(titles()).toEqual(["new"]);
+  });
+
+  it("묶음이 끝나 가서 덜 기다린 구독은 멈춘 것으로 표시하지 않는다", async () => {
+    vi.useFakeTimers();
+    mem.subs = [sub("u1", "first"), ...Array.from({ length: PUSH_CONCURRENCY }, (_, i) => sub("u1", `more${i}`))];
+    const list = saved(1);
+    await vi.advanceTimersByTimeAsync(1);
+    // 첫 전송이 시간을 거의 다 써서 묶음 제한 직전에 마지막 브라우저 차례가 온다
+    send.mockImplementationOnce(() => {
+      vi.setSystemTime(Date.now() + PUSH_BATCH_TIMEOUT_MS - 1_000);
+      return Promise.resolve({});
+    });
+    send.mockImplementation((s: { endpoint: string }) => (s.endpoint.endsWith(`more${PUSH_CONCURRENCY - 1}`) ? never() : Promise.resolve({})));
+    const done = vi.fn();
+    void pushNotifications(await list).then(done);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(done).toHaveBeenCalled();
+    expect(mem.subs.every((s) => !s.stalledAt)).toBe(true);
   });
 
   it("보낼 브라우저가 없는 알림은 끝난 것으로 표시해, 나중에 푸시를 켜도 보내지 않는다", async () => {

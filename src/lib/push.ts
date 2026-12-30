@@ -10,6 +10,8 @@ export const PUSH_CONCURRENCY = 20;
 export const PUSH_BATCH_TIMEOUT_MS = 30_000;
 /** 보내지 못한 푸시를 이어 보내는 기한. 더 오래된 알림은 알림 센터에만 남긴다 */
 export const PUSH_RETRY_MS = 60 * 60_000;
+/** 일정 알림은 늦으면 틀린 말("지금 시작")이 되므로 더 짧게 둔다 (알림 작업이 지난 일정을 되돌아보는 시간과 같다) */
+export const EVENT_PUSH_RETRY_MS = 10 * 60_000;
 /** 알림을 한 쿼리로 다루는 최대 건수 (Postgres 매개변수 개수 제한) */
 const SAVE_CHUNK = 1_000;
 
@@ -76,9 +78,15 @@ export async function pushNotifications(list: SavedNotification[]) {
 /** 아직 푸시하지 않은 알림을 모두 보낸다: 방금 저장한 것과, 앞선 실행이 시간 제한이나 중단으로 남긴 것 */
 export async function pushPending() {
   if (!configure()) return;
+  const since = (ms: number) => ({ gte: new Date(Date.now() - ms) });
   const list = await db.notification
     .findMany({
-      where: { pushedAt: null, readAt: null, createdAt: { gte: new Date(Date.now() - PUSH_RETRY_MS) } },
+      where: {
+        pushedAt: null,
+        readAt: null,
+        createdAt: since(PUSH_RETRY_MS),
+        OR: [{ type: { not: "EVENT_REMINDER" } }, { createdAt: since(EVENT_PUSH_RETRY_MS) }],
+      },
       orderBy: { createdAt: "asc" },
       select: SAVED_FIELDS,
     })
@@ -179,6 +187,7 @@ async function sendPushes(items: PushItem[]) {
       count.skipped++;
       return;
     }
+    let timeout = PUSH_TIMEOUT_MS;
     try {
       if (item.id) {
         const mine = claimed ?? claim(item.id);
@@ -189,7 +198,7 @@ async function sendPushes(items: PushItem[]) {
         gone.add(sub.id);
         return;
       }
-      const timeout = Math.max(1, Math.min(PUSH_TIMEOUT_MS, deadline - Date.now()));
+      timeout = Math.max(1, Math.min(PUSH_TIMEOUT_MS, deadline - Date.now()));
       await withTimeout(
         webpush.sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify(item.payload), {
           timeout,
@@ -205,9 +214,10 @@ async function sendPushes(items: PushItem[]) {
         expired.add(sub.id);
       }
       else if (e instanceof PushTimeout || (e as Error).message === "Socket timeout") {
+        count.timedOut++;
+        if (timeout < PUSH_TIMEOUT_MS) return; // 묶음이 끝나 가서 덜 기다린 것이라 멈춘 구독으로 보지 않는다
         stalled.add(sub.id);
         recovered.delete(sub.id);
-        count.timedOut++;
         // 묶음이 끝나기 전에 프로세스가 멈춰도 다음 실행이 뒤로 미루도록 바로 남긴다
         await markStalled(sub.id).catch((e) => console.error("push error", e));
       } else {
