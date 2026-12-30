@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { requireProject } from "@/lib/authz";
 import { canManageMember, ROLE_LABEL, type Role } from "@/lib/permissions";
 import { pushNotifications, saveNotifications, type NotifyInput } from "@/lib/push";
+import { inviteRules, takeRateLimit } from "@/lib/rate-limit";
 import { markDueTodosChanged } from "@/lib/reminders";
 import { inviteSchema, ROLES } from "@/lib/validators";
 import { handOverProjectItems } from "../authorship";
@@ -26,7 +27,10 @@ export async function inviteMember(projectId: string, input: unknown) {
     const myRole = await requireProject(user.id, projectId, "manageMembers");
     const { email, role } = inviteSchema.parse(input);
     if (role === "ADMIN" && myRole !== "OWNER") throw new ForbiddenError("관리자 초대는 소유자만 할 수 있습니다.");
-    const invitee = await db.user.findUnique({ where: { email } });
+    // 가입 여부를 찾기 전에 세고 따로 저장한다: 초대하지 못한 요청도 횟수에 남는다
+    const { limited } = await db.$transaction((tx) => takeRateLimit(tx, inviteRules(user.id)));
+    if (limited) throw new UserError(limited);
+    const invitee = await db.user.findUnique({ where: { email }, select: { id: true } });
     if (!invitee) throw new UserError("해당 이메일로 가입한 사용자가 없습니다.");
     const already = await db.projectMember.findUnique({
       where: { projectId_userId: { projectId, userId: invitee.id } },
@@ -35,7 +39,7 @@ export async function inviteMember(projectId: string, input: unknown) {
     const pending = await db.projectInvite.findFirst({ where: { projectId, inviteeId: invitee.id, status: "PENDING" } });
     if (pending) throw new UserError("이미 초대를 보냈습니다.");
     const project = await db.project.findUniqueOrThrow({ where: { id: projectId }, select: { name: true } });
-    const invite = await db.projectInvite.create({ data: { projectId, inviterId: user.id, inviteeId: invitee.id, role } });
+    const invite = await db.projectInvite.create({ data: { projectId, inviterId: user.id, inviteeId: invitee.id, email, role } });
     await notify({
       userId: invitee.id,
       type: "INVITE",
@@ -74,10 +78,12 @@ export async function respondInvite(inviteId: string, accept: boolean) {
       });
       await markDueTodosChanged(tx, inv.projectId, user.id);
     });
+    // 거절했으면 이름 대신 초대할 때 입력한 이메일로 알린다
+    const who = accept ? user.name : (inv.email ?? "초대한 사용자");
     await notify({
       userId: inv.inviterId,
       type: "INVITE_RESPONSE",
-      title: `${user.name}님이 '${inv.project.name}' 초대를 ${accept ? "수락" : "거절"}했습니다`,
+      title: `${who}님이 '${inv.project.name}' 초대를 ${accept ? "수락" : "거절"}했습니다`,
       link: `/projects/${inv.projectId}?tab=members`,
     });
     revalidatePath("/", "layout");

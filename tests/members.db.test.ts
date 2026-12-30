@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import bcrypt from "bcryptjs";
 import { PrismaClient, type Role } from "@prisma/client";
+import { INVITE_LIMITS, inviteRules } from "@/lib/rate-limit";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -27,7 +28,10 @@ describe.skipIf(!url)("프로젝트 멤버 (DB)", () => {
   let members: typeof import("@/server/actions/members");
   let profile: typeof import("@/server/actions/profile");
   let passwordHash: string;
-  const clean = () => db.user.deleteMany({ where: { id: { startsWith: "mdt_" } } });
+  const clean = async () => {
+    await db.user.deleteMany({ where: { id: { startsWith: "mdt_" } } });
+    await db.rateLimitHit.deleteMany({ where: { key: { in: ["mdt_owner", "mdt_admin"].map((id) => inviteRules(id)[0].key) } } });
+  };
 
   beforeAll(async () => {
     db = new PrismaClient({ datasourceUrl: url });
@@ -130,6 +134,30 @@ describe.skipIf(!url)("프로젝트 멤버 (DB)", () => {
     expect(await withdraw("owner", { [P]: "mdt_editor" })).toMatchObject({ ok: true });
     expect(await authors()).toEqual(each("editor"));
     expect(await db.projectMember.findUniqueOrThrow({ where: { projectId_userId: { projectId: P, userId: "mdt_editor" } } })).toMatchObject({ role: "OWNER" });
+  });
+
+  it("대기 중인 초대는 입력한 이메일만, 멤버를 관리할 수 있는 역할에게만 준다", async () => {
+    const { getProjectMembers } = await import("@/server/queries");
+    expect(await as("admin", () => members.inviteMember(P, { email: "MDT_guest@test.local", role: "EDITOR" }))).toMatchObject({ ok: true });
+    await db.user.update({ where: { id: "mdt_guest" }, data: { email: "mdt_new@test.local" } });
+    for (const role of ["OWNER", "ADMIN"] as const) {
+      const { invites } = await getProjectMembers(P, role);
+      expect(invites).toEqual([{ id: expect.any(String), role: "EDITOR", createdAt: expect.any(Date), email: "mdt_guest@test.local" }]);
+    }
+    for (const role of ["EDITOR", "VIEWER"] as const) expect(await getProjectMembers(P, role)).toMatchObject({ invites: [], members: { length: 3 } });
+    // 거절해도 이름은 알리지 않는다
+    const { id } = await db.projectInvite.findFirstOrThrow({ where: { projectId: P } });
+    expect(await as("guest", () => members.respondInvite(id, false))).toMatchObject({ ok: true });
+    const [n] = await db.notification.findMany({ where: { userId: "mdt_admin", type: "INVITE_RESPONSE" } });
+    expect(n.title).toBe(`mdt_guest@test.local님이 '${P}' 초대를 거절했습니다`);
+  });
+
+  it("초대 요청 횟수를 사람마다 제한한다", async () => {
+    const [{ max }] = INVITE_LIMITS;
+    const invite = (who: string) => as(who, () => members.inviteMember(P, { email: "mdt_none@test.local", role: "EDITOR" }));
+    for (let i = 0; i < max; i++) expect(await invite("owner")).toMatchObject({ error: "해당 이메일로 가입한 사용자가 없습니다." });
+    expect(await invite("owner")).toMatchObject({ ok: false, error: expect.stringContaining("요청이 너무 많습니다") });
+    expect(await invite("admin")).toMatchObject({ error: "해당 이메일로 가입한 사용자가 없습니다." });
   });
 
   it("마이그레이션은 이미 떠난 사람의 자료만 소유자에게 넘긴다", async () => {

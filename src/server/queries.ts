@@ -5,6 +5,7 @@ import { accessibleProjectIds } from "@/lib/authz";
 import { expandEvents } from "@/lib/recurrence";
 import { addDays, fromDateOnly, startOfAppDay, toDateOnly } from "@/lib/dates";
 import { afterMemoCursor, MEMO_PAGE_SIZE, memoOrder, splitMemoPage, type MemoCursor, type MemoFilter } from "@/lib/memo-list";
+import { can, type Role } from "@/lib/permissions";
 import type { EventStatus, Prisma } from "@prisma/client";
 
 export const getSidebarProjects = cache(async (userId: string) => {
@@ -160,19 +161,21 @@ export async function getProjectTodos(projectId: string, doneLimit: number) {
   return { todos: [...open, ...done], openTotal: open.length, doneTotal };
 }
 
-/** 멤버 탭 */
-export async function getProjectMembers(projectId: string) {
+/** 멤버 탭. 대기 중인 초대는 멤버를 관리할 수 있는 역할에게만 준다 (받은 사람이 수락하기 전이라 입력한 이메일만) */
+export async function getProjectMembers(projectId: string, role: Role) {
   const [members, invites] = await Promise.all([
     db.projectMember.findMany({
       where: { projectId },
       select: { role: true, user: { select: { id: true, name: true, email: true } } },
       orderBy: { joinedAt: "asc" },
     }),
-    db.projectInvite.findMany({
-      where: { projectId, status: "PENDING" },
-      select: { id: true, role: true, createdAt: true, invitee: { select: { name: true, email: true } } },
-      orderBy: { createdAt: "desc" },
-    }),
+    can(role, "manageMembers")
+      ? db.projectInvite.findMany({
+          where: { projectId, status: "PENDING" },
+          select: { id: true, role: true, createdAt: true, email: true },
+          orderBy: { createdAt: "desc" },
+        })
+      : [],
   ]);
   return { members, invites };
 }

@@ -120,6 +120,8 @@ model ProjectInvite {
   inviteeId String
   role      Role         @default(EDITOR)
   status    InviteStatus @default(PENDING)
+  /// 초대한 사람이 입력한 이메일. 수락하기 전에는 이 값만 보여 준다
+  email     String?
   createdAt DateTime     @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
