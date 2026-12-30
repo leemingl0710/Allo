@@ -1,0 +1,44 @@
+import type { Prisma } from "@prisma/client";
+import { db } from "@/lib/db";
+
+/** 한 계정에 둘 수 있는 구독(브라우저) 수. 넘으면 오래된 것부터 지운다 */
+export const MAX_PUSH_SUBSCRIPTIONS = 20;
+
+/**
+ * 브라우저가 구독 주소로 주는 푸시 서비스. 새 브라우저를 지원하려면 여기에 더한다.
+ * `*.`로 시작하면 하위 도메인만 받는다.
+ */
+const PUSH_HOSTS = [
+  "fcm.googleapis.com", // Chrome · Edge(Android) · Samsung Internet · Opera
+  "android.googleapis.com", // 예전 Chrome
+  "jmt17.google.com", // 일부 Android Chrome
+  "*.push.services.mozilla.com", // Firefox
+  "*.push.apple.com", // Safari
+  "*.notify.windows.com", // Edge(Windows)
+];
+
+/**
+ * https이고 알려진 푸시 서비스이며, 계정 정보나 포트가 붙지 않은 주소.
+ * JS와 PostgreSQL(`~`)에서 함께 쓰므로 두 쪽에서 뜻이 같은 문법만 쓴다.
+ */
+const PATTERN = `^https://(${PUSH_HOSTS.map((h) => h.replaceAll(".", "[.]").replace("*", "([a-z0-9-]+[.])*[a-z0-9-]+")).join("|")})/`;
+const VALID = new RegExp(PATTERN);
+
+export const isPushEndpoint = (endpoint: string) => VALID.test(endpoint);
+
+type Client = Pick<Prisma.TransactionClient, "pushSubscription">;
+
+/** 계정의 구독을 최근 것부터 상한만큼만 남긴다. keep(방금 저장한 주소)은 오래됐어도 남긴다 */
+export async function trimPushSubscriptions(client: Client, userId: string, keep?: string) {
+  const extra = await client.pushSubscription.findMany({
+    where: { userId, endpoint: { not: keep } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    skip: MAX_PUSH_SUBSCRIPTIONS - (keep ? 1 : 0),
+    select: { id: true },
+  });
+  if (extra.length) await client.pushSubscription.deleteMany({ where: { id: { in: extra.map((s) => s.id) } } });
+}
+
+/** 주소를 검사하기 전에 저장된 구독 중 알려진 푸시 서비스가 아닌 것을 지운다. 알림을 보내기 전에 부른다 */
+export const deleteUnknownPushSubscriptions = () =>
+  db.$executeRaw`DELETE FROM "PushSubscription" WHERE "endpoint" !~ ${PATTERN}`;

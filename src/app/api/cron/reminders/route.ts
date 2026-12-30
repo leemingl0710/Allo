@@ -1,3 +1,4 @@
+import { deleteUnknownPushSubscriptions } from "@/lib/push-endpoint";
 import { runReminders } from "@/lib/reminders";
 
 /**
@@ -8,5 +9,7 @@ export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
   if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`)
     return new Response("Unauthorized", { status: 401 });
+  // 정리에 실패해도 알림은 보낸다
+  await deleteUnknownPushSubscriptions().catch((e) => console.error("푸시 구독 정리 실패", e));
   return Response.json(await runReminders());
 }

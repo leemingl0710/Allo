@@ -30,6 +30,9 @@ export const MAIL_FAILURE_LIMITS = {
   email: [{ ms: 10 * MIN, max: 10 }],
 } satisfies Record<string, Window[]>;
 
+/** 테스트 알림: 사용자 하나. 여러 기기를 바꿔 가며 확인해도 걸리지 않게 둔다 */
+export const TEST_PUSH_LIMIT: Window[] = [{ ms: 10 * MIN, max: 10 }, { ms: DAY, max: 50 }];
+
 export const TOTAL_LIMIT_MESSAGE = "요청이 많아 잠시 후 다시 시도해 주세요.";
 
 export type RateRule = { key: string; windows: Window[]; message: (waitMs: number) => string };
@@ -94,6 +97,11 @@ export function mailFailureRules(by: Requester & { email: string }): RateRule[] 
   rules.push({ key: hashed("fail-email", email.toLowerCase()), windows: MAIL_FAILURE_LIMITS.email, message: waitMessage });
   return rules;
 }
+
+/** 테스트 알림 요청 하나에 적용할 제한 */
+export const testPushRules = (userId: string): RateRule[] => [
+  { key: hashed("test-push", userId), windows: TEST_PUSH_LIMIT, message: waitMessage },
+];
 
 export function waitMessage(waitMs: number) {
   const min = Math.max(1, Math.ceil(waitMs / MIN));
