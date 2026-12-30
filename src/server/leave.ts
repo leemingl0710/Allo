@@ -26,14 +26,14 @@ export type LeavePolicyOwner = { companyId: string } | { userId: string };
 /** 연차 사용 여부(isLeaveEnabled)를 정하는 데 필요한 칸 */
 export const leaveEnabledSelect = { companyId: true, leaveEnabled: true, company: { select: { leaveEnabled: true } } } satisfies Prisma.UserSelect;
 
-/** 그 사용자에게 연차 기능이 켜져 있는지 (규칙은 isLeaveEnabled) */
-export async function getLeaveEnabled(userId: string, client: Client = db) {
-  return isLeaveEnabled(await client.user.findUniqueOrThrow({ where: { id: userId }, select: leaveEnabledSelect }));
+/** requireUser()가 읽어 둔 값으로: 연차 기능이 꺼져 있으면 거절한다 (다시 조회하지 않는다) */
+export function assertLeaveEnabled(user: Parameters<typeof isLeaveEnabled>[0]) {
+  if (!isLeaveEnabled(user)) throw new UserError("연차 기능이 꺼져 있습니다.");
 }
 
-/** 연차를 만들거나 바꾸는 액션에서: 꺼져 있으면 거절한다 */
+/** 연차를 만들거나 바꾸는 액션에서: 지금 DB 값으로 확인해 꺼져 있으면 거절한다 (트랜잭션 안의 재확인에도 쓴다) */
 export async function requireLeaveEnabled(userId: string, client: Client = db) {
-  if (!(await getLeaveEnabled(userId, client))) throw new UserError("연차 기능이 꺼져 있습니다.");
+  assertLeaveEnabled(await client.user.findUniqueOrThrow({ where: { id: userId }, select: leaveEnabledSelect }));
 }
 
 /** 개인 계정의 연차 기록이 있는지 (입사일, 또는 보관되지 않은 개인 지급·사용 내역) */

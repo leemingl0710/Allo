@@ -32,11 +32,16 @@ export const requireUser = cache(async () => {
   const session = await auth();
   const id = session?.user?.id;
   if (!id) redirect("/login");
-  const user = await db.user.findUnique({
-    where: { id },
-    select: { id: true, email: true, name: true, isCompanyAdmin: true, companyId: true },
-  });
+  // company를 user의 select에 넣으면 사용자를 읽은 뒤 회사를 차례로 읽는다. 모든 화면이 기다리는 조회라 나란히 보낸다
+  const [user, company] = await Promise.all([
+    db.user.findUnique({
+      where: { id },
+      select: { id: true, email: true, name: true, isCompanyAdmin: true, companyId: true, leaveEnabled: true },
+    }),
+    db.company.findFirst({ where: { members: { some: { id } } }, select: { leaveEnabled: true } }),
+  ]);
   // 세션 쿠키는 있는데 사용자가 없으면 /login ↔ /today 무한 리다이렉트가 생기므로 세션부터 지운다
   if (!user) redirect("/logout");
-  return user;
+  // 연차를 쓰는지는 isLeaveEnabled(user)로 확인한다 (leaveEnabled는 개인 계정일 때만 쓰는 값)
+  return { ...user, company };
 });

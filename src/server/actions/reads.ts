@@ -29,7 +29,7 @@ export async function getEventMemos(eventId: string) {
 }
 
 import { getCalendarEvents, getCompanyDaysBetween } from "@/server/queries";
-import { getLeaveEnabled } from "@/server/leave";
+import { isLeaveEnabled } from "@/lib/company";
 import { getHolidaysBetween } from "@/lib/holidays";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
 import { canCancelLeave } from "@/lib/leave";
@@ -120,7 +120,7 @@ export async function fetchMyLeaves(input: unknown) {
   if (q.end.getTime() - q.start.getTime() > 1000 * DAY_MS) throw new Error("범위가 너무 넓습니다.");
   const start = appToday(q.start);
   const end = nextDay(appToday(new Date(q.end.getTime() - 1)));
-  if (!(await getLeaveEnabled(user.id))) return [];
+  if (!isLeaveEnabled(user)) return [];
   const today = appToday();
   const rows = await db.leaveUsage.findMany({
     where: { userId: user.id, companyId: user.companyId, archivedAt: null, status: "USED", startDate: { lt: fromDateOnly(end) }, endDate: { gte: fromDateOnly(start) } },
