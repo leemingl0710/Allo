@@ -50,6 +50,11 @@ for (const [label, size] of [["모바일", { width: 390, height: 844 }], ["데�
     const [t, s] = [(await rejected.boundingBox())!, (await save.boundingBox())!];
     expect(t.x < s.x + s.width && s.x < t.x + t.width && t.y < s.y + s.height && s.y < t.y + t.height).toBe(false);
 
+    // 창 배경 위에 뜬 토스트를 눌러도 창이 닫혀 적은 내용이 사라지지 않는다
+    await page.mouse.click(t.x + t.width / 2, t.y + t.height / 2);
+    await expect(dialog.getByLabel("제목")).toHaveValue(`일정${id}`);
+    await expect(dialog).toHaveAttribute("open");
+
     // 토스트가 떠 있는 동안 창을 새로 열어도 가려지지 않는다
     await dialog.getByRole("textbox", { name: "종료일" }).fill("2027-01-12");
     await save.click();

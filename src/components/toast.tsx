@@ -29,6 +29,17 @@ function raise(el: HTMLElement) {
   el.showPopover();
 }
 
+/**
+ * 화면의 이 자리에 토스트가 떠 있는가. 창이 열려 있으면 창 바깥의 토스트는 눌리지 않고 그 뒤의 창 배경이 눌리므로,
+ * 토스트를 누른 것을 창 닫기로 받아들이지 않으려고 쓴다.
+ */
+export function isOverToast(x: number, y: number) {
+  return [...document.querySelectorAll("[data-toast]")].some((el) => {
+    const r = el.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+  });
+}
+
 export function Toaster() {
   const region = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<Toast[]>([]);
@@ -71,6 +82,7 @@ export function Toaster() {
         <div
           key={t.id}
           role="status"
+          data-toast
           className={clsx(
             "pointer-events-auto flex max-w-sm items-start gap-2 rounded-lg px-3.5 py-2.5 text-sm font-medium text-white shadow-pop",
             t.kind === "error" ? "bg-red-700" : "bg-slate-900",
