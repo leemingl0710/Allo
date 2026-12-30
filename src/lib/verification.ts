@@ -114,6 +114,16 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
   return created.id;
 }
 
+/**
+ * 만료되고 하루가 지난 인증 기록을 지운다 (알림 작업이 부른다).
+ * 재요청 대기(RESEND_COOLDOWN_SEC)와 발송 결과(sendStatus)는 만료 전에만 쓰고,
+ * 하루 동안은 남겨 두어 늦게 입력해도 "만료되었습니다"라고 알린다.
+ */
+export async function deleteExpiredVerifications(now = new Date()) {
+  const { count } = await db.emailVerification.deleteMany({ where: { expiresAt: { lt: new Date(now.getTime() - 24 * 60 * 60_000) } } });
+  return count;
+}
+
 export type SendStatus = "pending" | "sent" | "failed" | "unknown" | "none";
 
 /**

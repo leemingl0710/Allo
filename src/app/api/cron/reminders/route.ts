@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { errorLabel } from "@/lib/error-label";
 import { deleteUnknownPushSubscriptions } from "@/lib/push-endpoint";
 import { runReminders } from "@/lib/reminders";
+import { deleteExpiredVerifications } from "@/lib/verification";
 
 const sha256 = (s: string) => createHash("sha256").update(s).digest();
 /** 길이가 같은 해시로 바꿔 일정한 시간에 비교한다 */
@@ -16,6 +17,9 @@ export async function GET(req: Request) {
   if (!secret || !sameSecret(req.headers.get("authorization") ?? "", `Bearer ${secret}`))
     return new Response("Unauthorized", { status: 401 });
   // 정리에 실패해도 알림은 보낸다
-  await deleteUnknownPushSubscriptions().catch((e) => console.error("푸시 구독 정리 실패", errorLabel(e)));
+  await Promise.all([
+    deleteUnknownPushSubscriptions().catch((e) => console.error("푸시 구독 정리 실패", errorLabel(e))),
+    deleteExpiredVerifications().catch((e) => console.error("만료된 인증 기록 정리 실패", errorLabel(e))),
+  ]);
   return Response.json(await runReminders());
 }
