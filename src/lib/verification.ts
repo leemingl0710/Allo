@@ -4,9 +4,19 @@ import { headers } from "next/headers";
 import { after } from "next/server";
 import type { Prisma, VerificationPurpose } from "@prisma/client";
 import { db } from "@/lib/db";
-import { MailUncertainError, mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
+import { MailAccountError, MailUncertainError, mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
 import { errorLabel } from "@/lib/error-label";
-import { checkFailureLimit, clientIp, mailFailureRules, mailRules, pruneRateLimit, refundRateLimit, takeRateLimit } from "@/lib/rate-limit";
+import {
+  checkFailureLimit,
+  clientIp,
+  MAIL_DOWN_MESSAGE,
+  MAIL_PAUSE_RULE,
+  mailFailureRules,
+  mailRules,
+  pruneRateLimit,
+  refundRateLimit,
+  takeRateLimit,
+} from "@/lib/rate-limit";
 // 발송 실패 뒤 재요청 대기(초)와 실패 문구는 화면과 함께 쓴다. 대기는 짧게 두되 0이면 실패하는 주소로 요청을 쏟아부을 수 있다.
 import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE } from "@/lib/wait-send";
 
@@ -34,6 +44,7 @@ function scopeOf(email: string, purpose: VerificationPurpose, userId?: string) {
  * 인증번호를 만들어 메일로 보낸다. 같은 범위의 이전 번호는 무효가 된다.
  * 주소별 쿨다운에 더해 요청자(IP·사용자)별 횟수와 전체 발송량도 제한한다 (src/lib/rate-limit.ts).
  * 발송이 확실히 실패한 요청은 그 횟수에서 빼고, 실패 횟수로 따로 제한한다.
+ * 메일 계정 문제(로그인 실패, 한도 초과)로 실패하면 몇 분 동안 발송을 멈추고, 그동안의 요청은 바로 실패로 알린다.
  * 메일은 응답 뒤에 보낸다. 발송 설정이 없으면 바로 오류를 내고, 응답 뒤 발송 결과는 기록에 남겨
  * 화면이 sendStatus로 확인한다(실패면 번호 확인 때도 다시 요청하라고 알린다).
  * 돌려주는 id는 발송 결과를 물어볼 때 쓴다 (주소만으로는 남의 가입 진행 여부를 알 수 없게).
@@ -42,7 +53,7 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
   if (purpose === "CHANGE_EMAIL" && !userId) throw new Error("CHANGE_EMAIL requires userId");
   if (!mailConfigured()) {
     console.error("메일 발송 설정이 없습니다. GMAIL_USER/GMAIL_APP_PASSWORD 또는 RESEND_API_KEY를 설정하세요.");
-    throw new VerificationError("인증 메일을 보낼 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의해 주세요.");
+    throw new VerificationError(MAIL_DOWN_MESSAGE);
   }
   const scope = scopeOf(email, purpose, userId);
   const by = { ip: clientIp(await headers()), userId: scope.userId ?? undefined, realMail: sendsRealMail() };
@@ -69,7 +80,7 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
       if (wait > 0) throw new VerificationError(`${wait}초 후에 다시 요청할 수 있습니다.`);
     }
     // 이전 번호를 지우기 전에 확인한다: 제한에 걸려도 이미 받은 번호는 계속 쓸 수 있다
-    const failing = await checkFailureLimit(tx, failureRules);
+    const failing = await checkFailureLimit(tx, [MAIL_PAUSE_RULE, ...failureRules]);
     if (failing) throw new VerificationError(failing);
     const taken = await takeRateLimit(tx, rules);
     if (taken.limited !== null) throw new VerificationError(taken.limited);
@@ -88,7 +99,11 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
   after(() => pruneRateLimit(db).catch((err) => console.error("요청 제한 기록 정리 실패", errorLabel(err))));
   // SMTP 왕복(2~4초)을 기다리지 않고 바로 응답한다. 실제 발송은 응답을 보낸 뒤에 이어서 한다.
   after(async () => {
+    let paused = false;
     try {
+      // 요청을 받은 뒤에 먼저 보낸 메일이 계정 문제로 실패했으면 보내지 않는다 (확인하지 못하면 그대로 보낸다)
+      paused = !!(await checkFailureLimit(db, [MAIL_PAUSE_RULE]).catch(() => null));
+      if (paused) throw new Error("메일 계정 문제로 발송을 잠시 멈춘 상태입니다.");
       await sendMail(verificationMail(email, code, purpose));
     } catch (e) {
       console.error("인증 메일 발송 실패", errorLabel(e));
@@ -101,9 +116,11 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
         .updateMany({ where: { id: created.id }, data })
         .catch((err) => console.error("인증 메일 발송 실패 기록 저장 실패", errorLabel(err)));
       // 메일이 나가지 않았으므로 요청 횟수를 돌려준다. 나갔을 수 있으면 발송 한도를 썼을 수 있어 그대로 센다
+      // 멈춘 동안 보내 보지도 않은 요청은 실패로도 세지 않는다 (세면 멈춤이 계속 늘어나고 요청자만 막힌다)
+      const failures = paused ? [] : e instanceof MailAccountError ? [...failureRules, MAIL_PAUSE_RULE] : failureRules;
       if (!uncertain)
         await db
-          .$transaction((tx) => refundRateLimit(tx, created.hitIds, failureRules), { maxWait: 10_000 })
+          .$transaction((tx) => refundRateLimit(tx, created.hitIds, failures), { maxWait: 10_000 })
           .catch((err) => console.error("요청 제한 기록 되돌리기 실패", errorLabel(err)));
       return;
     }

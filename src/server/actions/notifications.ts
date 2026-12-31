@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { auth, requireUser } from "@/auth";
 import { db } from "@/lib/db";
-import { deleteUnknownPushSubscriptions, isPushEndpoint, lockPushSubscriptions, trimPushSubscriptions } from "@/lib/push-endpoint";
+import { deleteUnknownPushSubscriptionsOf, isPushEndpoint, lockPushSubscriptions, trimPushSubscriptions } from "@/lib/push-endpoint";
 import { takeRateLimit, testPushRules } from "@/lib/rate-limit";
 import { run, UserError } from "../action-utils";
 import { z } from "zod";
@@ -51,14 +51,22 @@ export async function savePushSubscription(input: unknown) {
       // 이미 있는 구독은 내 것이거나 키(p256dh·auth)까지 같을 때만 고친다.
       // 키는 구독한 브라우저만 알기 때문에 endpoint만 아는 다른 사용자는 구독을 가로챌 수 없다.
       // 연결되면 true, 같은 endpoint가 다른 사용자에게 다른 키로 남아 있어 연결할 수 없으면 false
-      const claim = async () =>
-        (
-          await tx.pushSubscription.updateMany({
-            where: { endpoint: s.endpoint, OR: [{ userId: user.id }, { p256dh: s.keys.p256dh, auth: s.keys.auth }] },
-            // 앱을 열 때마다 다시 저장하므로 시각도 새로 적어, 상한을 넘을 때 요즘 쓰지 않는 브라우저부터 지우게 한다
-            data: { userId: user.id, p256dh: s.keys.p256dh, auth: s.keys.auth, createdAt: new Date() },
-          })
-        ).count > 0;
+      const claim = async () => {
+        const now = new Date();
+        // 앱을 열 때마다 다시 저장하므로 쓴 시각을 새로 적어, 상한을 넘을 때 요즘 쓰지 않는 브라우저부터 지우게 한다.
+        // 연결한 시각(createdAt)은 그대로 두어야 아직 보내지 못한 알림을 이어 보낸다
+        const own = await tx.pushSubscription.updateMany({
+          where: { endpoint: s.endpoint, userId: user.id },
+          data: { p256dh: s.keys.p256dh, auth: s.keys.auth, lastUsedAt: now },
+        });
+        if (own.count) return true;
+        // 다른 계정에서 넘어온 구독은 지금 연결한 것으로 친다
+        const moved = await tx.pushSubscription.updateMany({
+          where: { endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth },
+          data: { userId: user.id, createdAt: now, lastUsedAt: now },
+        });
+        return moved.count > 0;
+      };
       const create = async () =>
         (
           await tx.pushSubscription.createMany({
@@ -116,15 +124,15 @@ export async function sendTestPush() {
   return run(async () => {
     const user = await requireUser();
     const { sendPush } = await import("@/lib/push");
-    await deleteUnknownPushSubscriptions();
+    const { limited } = await db.$transaction((tx) => takeRateLimit(tx, testPushRules(user.id)));
+    if (limited !== null) throw new UserError(limited);
     await db.$transaction(async (tx) => {
       await lockPushSubscriptions(tx, user.id);
+      await deleteUnknownPushSubscriptionsOf(tx, user.id);
       await trimPushSubscriptions(tx, user.id);
     });
     const n = await db.pushSubscription.count({ where: { userId: user.id } });
     if (!n) throw new UserError("이 계정에 등록된 푸시 구독이 없습니다.");
-    const { limited } = await db.$transaction((tx) => takeRateLimit(tx, testPushRules(user.id)));
-    if (limited !== null) throw new UserError(limited);
     const sent = await sendPush(user.id, { title: "Allo 테스트 알림", body: "푸시 알림이 정상적으로 동작합니다.", link: "/today" });
     if (!sent) throw new UserError("서버의 푸시 설정이 올바르지 않아 보내지 못했습니다.");
   });

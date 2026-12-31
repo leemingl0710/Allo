@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 
-/** 한 계정에 둘 수 있는 구독(브라우저) 수. 넘으면 연결한 지 오래된 것부터 지운다 */
+/** 한 계정에 둘 수 있는 구독(브라우저) 수. 넘으면 쓴 지 오래된 것부터 지운다 */
 export const MAX_PUSH_SUBSCRIPTIONS = 20;
 
 /**
@@ -30,11 +30,11 @@ export const isPushEndpoint = (endpoint: string) => VALID.test(endpoint);
 export const lockPushSubscriptions = (tx: Pick<Prisma.TransactionClient, "$executeRaw">, userId: string) =>
   tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`push:${userId}`}))`;
 
-/** lockPushSubscriptions로 잠근 트랜잭션에서 부른다. 계정의 구독을 최근에 연결한 것(createdAt)부터 상한만큼만 남긴다. keep(방금 저장한 주소)은 늘 남긴다 */
+/** lockPushSubscriptions로 잠근 트랜잭션에서 부른다. 계정의 구독을 최근에 쓴 것(lastUsedAt)부터 상한만큼만 남긴다. keep(방금 저장한 주소)은 늘 남긴다 */
 export async function trimPushSubscriptions(tx: Pick<Prisma.TransactionClient, "pushSubscription">, userId: string, keep?: string) {
   const extra = await tx.pushSubscription.findMany({
     where: { userId, endpoint: { not: keep } },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    orderBy: [{ lastUsedAt: "desc" }, { id: "desc" }],
     skip: MAX_PUSH_SUBSCRIPTIONS - (keep ? 1 : 0),
     select: { id: true },
   });
@@ -42,6 +42,10 @@ export async function trimPushSubscriptions(tx: Pick<Prisma.TransactionClient, "
   if (extra.length) await tx.pushSubscription.deleteMany({ where: { userId, id: { in: extra.map((s) => s.id) } } });
 }
 
-/** 주소를 검사하기 전에 저장된 구독 중 알려진 푸시 서비스가 아닌 것을 지운다. 알림을 보내기 전에 부른다 */
+/** 주소를 검사하기 전에 저장된 구독 중 알려진 푸시 서비스가 아닌 것을 지운다. 알림 작업이 부른다 */
 export const deleteUnknownPushSubscriptions = () =>
   db.$executeRaw`DELETE FROM "PushSubscription" WHERE "endpoint" !~ ${PATTERN}`;
+
+/** 위와 같되 한 계정의 구독만 지운다 */
+export const deleteUnknownPushSubscriptionsOf = (tx: Pick<Prisma.TransactionClient, "$executeRaw">, userId: string) =>
+  tx.$executeRaw`DELETE FROM "PushSubscription" WHERE "userId" = ${userId} AND "endpoint" !~ ${PATTERN}`;

@@ -14,6 +14,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": state.ip }) }));
 vi.mock("next/server", () => ({ after: (fn: () => Promise<unknown>) => void state.after.push(fn) }));
 vi.mock("@/lib/email", () => ({
+  MailAccountError: class extends Error {},
   MailUncertainError: class extends Error {},
   mailConfigured: () => true,
   sendsRealMail: () => true,
@@ -66,11 +67,26 @@ describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
     expect(await burst("a", 70)).toBe(60);
     expect(await total()).toBe(60);
     await flush();
-    expect(await db.rateLimitHit.count({ where: { NOT: { key: { startsWith: "fail-" } } } })).toBe(0);
-    expect(await db.rateLimitHit.count({ where: { key: { startsWith: "fail-" } } })).toBe(120);
+    expect(await db.rateLimitHit.count({ where: { key: { not: { contains: "fail-" } } } })).toBe(0);
+    expect(await db.rateLimitHit.count({ where: { key: { contains: "fail-" } } })).toBe(180);
     vi.mocked(email.sendMail).mockResolvedValue(undefined);
     expect(await burst("b", 5)).toBe(5);
     await flush();
+    expect(await total()).toBe(5);
+  }, 60_000);
+
+  it("로그인에 실패하면 이미 받은 요청까지 멈추고, 5분이 지나면 다시 보낸다", async () => {
+    const send = vi.mocked(email.sendMail).mockReset().mockRejectedValue(new email.MailAccountError("535"));
+    expect(await burst("d", 30)).toBe(30);
+    for (const fn of state.after.splice(0)) await fn(); // 하나씩 보내면 첫 실패 뒤로는 보내지 않는다
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await total()).toBe(0);
+    expect(await burst("e", 5)).toBe(0);
+    await db.rateLimitHit.updateMany({ where: { key: "mail:pause" }, data: { createdAt: new Date(Date.now() - 5 * 60_000) } });
+    send.mockResolvedValue(undefined);
+    expect(await burst("f", 5)).toBe(5);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(6);
     expect(await total()).toBe(5);
   }, 60_000);
 
