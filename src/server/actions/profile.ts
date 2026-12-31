@@ -3,7 +3,7 @@
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
-import { reissueSession, rememberDevice, requireUser, signOut } from "@/auth";
+import { reissueSession, rememberDevice, requireUser, signOutByUser } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
@@ -93,9 +93,10 @@ export async function logoutAllDevices() {
       db.user.update({ where: { id: user.id }, data: { sessionVersion: { increment: 1 } } }),
       db.pushSubscription.deleteMany({ where: { userId: user.id } }),
     ]);
+    return user.id;
   });
   if (!res.ok) return res;
-  await signOut({ redirectTo: "/login" });
+  await signOutByUser({ userId: res.data ?? null, redirectTo: "/login" });
   return res;
 }
 
@@ -160,8 +161,9 @@ export async function deleteAccount(input: unknown) {
         await new Promise((r) => setTimeout(r, Math.random() * 20 * 2 ** attempt));
       }
     }
+    return user.id;
   });
   if (!res.ok) return res;
-  await signOut({ redirectTo: "/login?withdrawn=1" });
+  await signOutByUser({ userId: res.data ?? null, redirectTo: "/login?withdrawn=1" });
   return res;
 }

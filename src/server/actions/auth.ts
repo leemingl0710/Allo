@@ -5,7 +5,7 @@ import { AuthError, CredentialsSignin } from "next-auth";
 import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
 import { after } from "next/server";
-import { LoginLimitedError, signIn, signOut } from "@/auth";
+import { liveUserId, LoginLimitedError, signIn, signOutByUser } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { codeSchema, emailSchema, loginSchema, signupSchema, usernameSchema } from "@/lib/validators";
@@ -174,5 +174,10 @@ export async function loginAction(_: LoginState, form: FormData): Promise<LoginS
 }
 
 export async function logoutAction() {
-  await signOut({ redirectTo: "/login" });
+  // 확인하지 못해도 로그아웃은 한다. 이때는 임시저장을 남긴다 (기한이 지나면 지워진다)
+  const userId = await liveUserId().catch((e) => {
+    console.error("로그아웃할 세션 확인 실패", errorLabel(e));
+    return null;
+  });
+  await signOutByUser({ userId, redirectTo: "/login" });
 }

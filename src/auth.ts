@@ -8,6 +8,7 @@ import { authConfig } from "./auth.config";
 import { db } from "@/lib/db";
 import { sendsRealMail } from "@/lib/email";
 import { KNOWN_DEVICE_COOKIE, KNOWN_DEVICE_MAX_AGE, knownDeviceId, knownDeviceValue, readKnownDevice } from "@/lib/known-device";
+import { LOGGED_OUT_USER_COOKIE } from "@/lib/memo-drafts";
 import { clientIp, loginAccountRule, loginByCodeRules, loginCodeAccountRule, loginRules } from "@/lib/rate-limit";
 import { addSignedOut, reissuedSessionCookies, RENEWED_SESSION_COOKIE, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
@@ -100,6 +101,30 @@ export async function signOut({ redirectTo }: { redirectTo: string }) {
     });
   }
   await nextAuth.signOut({ redirectTo });
+}
+
+/**
+ * 사용자가 직접 누른 로그아웃 · 탈퇴. userId는 방금까지 쓸 수 있던 세션의 사용자이고, 이미 끝난 세션이면 null이다.
+ * 쓸 수 있던 세션일 때만 그 사용자를 브라우저에 알려 메모 임시저장을 지우게 한다 (src/lib/memo-drafts.ts의 endSession).
+ */
+export async function signOutByUser({ userId, redirectTo }: { userId: string | null; redirectTo: string }) {
+  if (userId)
+    (await cookies()).set(LOGGED_OUT_USER_COOKIE, userId, {
+      path: "/",
+      maxAge: 60,
+      httpOnly: false, // 화면의 스크립트가 읽고 바로 지운다
+      sameSite: "lax",
+      secure: (await headers()).get("x-forwarded-proto") === "https",
+    });
+  await signOut({ redirectTo });
+}
+
+/** 이 요청의 세션이 아직 쓸 수 있으면 그 사용자 id, 이미 끝났으면 null */
+export async function liveUserId() {
+  const session = await auth();
+  if (!session?.user?.id) return null;
+  const user = await db.user.findUnique({ where: { id: session.user.id }, select: { sessionVersion: true } });
+  return user && (await isLiveSession(session, user)) ? session.user.id : null;
 }
 
 /** 세션이 끝나지 않았는지. 비밀번호를 바꾸거나 모든 기기에서 로그아웃하면 그 전에 로그인한 세션은 번호가 달라 끝난 것으로 본다 */
