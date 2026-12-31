@@ -44,5 +44,7 @@ export async function verifyPassword(plain: string, stored: string | null): Prom
     bcrypt.compare(plain, bcryptHash ?? DUMMY_BCRYPT),
   ]);
   if (cost) return { ok: argon2Ok, needsRehash: cost.memoryCost < ARGON2.memoryCost || cost.timeCost < ARGON2.timeCost };
-  return { ok: bcryptHash !== null && bcryptOk, needsRehash: bcryptHash !== null };
+  // bcrypt는 앞 72바이트만 비교한다. 그만큼 긴 비밀번호는 뒤를 잘못 써도 맞다고 나오므로, 입력한 값으로 새 해시를 만들면 안 된다
+  const wholeCompared = Buffer.byteLength(plain) < 72;
+  return { ok: bcryptHash !== null && bcryptOk, needsRehash: bcryptHash !== null && wholeCompared };
 }

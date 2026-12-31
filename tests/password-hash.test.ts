@@ -24,6 +24,13 @@ describe("비밀번호 해시", () => {
     expect((await verifyPassword("wrong", stored)).ok).toBe(false);
   });
 
+  it("72바이트 이상이면 bcrypt가 뒤를 보지 않으므로 새로 만들라고 하지 않는다", async () => {
+    const long = await bcrypt.hash("a".repeat(80), 4);
+    for (const n of [72, 79, 80]) expect(await verifyPassword("a".repeat(n), long)).toEqual({ ok: true, needsRehash: false });
+    expect((await verifyPassword("a".repeat(71), long)).ok).toBe(false);
+    expect(await verifyPassword("a".repeat(71), await bcrypt.hash("a".repeat(71), 4))).toEqual({ ok: true, needsRehash: true });
+  });
+
   it.each([
     ["메모리가 적은", { memoryCost: 8192, timeCost: 2 }, true],
     ["반복이 적은", { memoryCost: 19456, timeCost: 1 }, true],
