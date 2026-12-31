@@ -134,13 +134,15 @@ export async function requestLoginCode(rawLogin: string) {
           where: login.includes("@") ? { email: login } : { username: login },
           select: { id: true, email: true },
         });
-        if (!user || !(await checkFailureLimit(db, [loginAccountRule(user.id)]))) return;
-        await issueCode(user.email, "LOGIN_DEVICE", undefined, id).catch(async (e) => {
-          if (!(e instanceof VerificationError)) throw e;
-          // 재요청 대기나 발송 한도에 걸렸다. 화면에는 알리지 않고, 이미 보낸 번호를 쓸 수 있게 요청만 적어 둔다
-          console.warn("새 기기 로그인 인증번호를 새로 보내지 않음", e.message);
-          await openLoginRequest(id, user.email);
-        });
+        if (!user) return;
+        const issued =
+          (await checkFailureLimit(db, [loginAccountRule(user.id)])) &&
+          (await issueCode(user.email, "LOGIN_DEVICE", undefined, id).catch((e) =>
+            // 재요청 대기나 발송 한도에 걸린 것은 화면에 알리지 않는다
+            console.warn("새 기기 로그인 인증번호를 새로 보내지 않음", e instanceof VerificationError ? e.message : errorLabel(e)),
+          ));
+        // 새로 보내지 않았으면 이미 보낸 번호를 쓸 수 있게 요청만 적어 둔다
+        if (!issued) await openLoginRequest(id, user.email);
       } catch (e) {
         console.error("새 기기 로그인 인증번호 발급 실패", errorLabel(e));
       }

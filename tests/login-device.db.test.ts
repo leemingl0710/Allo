@@ -211,6 +211,15 @@ describe.skipIf(!url)("계정 보호 중 새 기기 로그인 (DB)", () => {
     expect(compare).not.toHaveBeenCalled();
   });
 
+  it("요청한 순간에 보호가 풀려 있어 새로 보내지 않았어도, 이미 받은 번호를 쓸 수 있다", async () => {
+    await request();
+    await db.rateLimitHit.deleteMany({ where: { key: loginAccountRule(user.id).key } });
+    const { data: codeId } = await request();
+    expect(state.codes).toHaveLength(1);
+    await protect(user.id);
+    expect(await login({ code: state.codes[0].code, codeId })).toMatchObject({ id: user.id });
+  });
+
   it("인증번호를 넣어도 IP별 제한은 그대로 센다", async () => {
     const { data: codeId } = await request();
     for (let i = 0; i < 10; i++) await expect(login({ code: "abc", codeId })).rejects.toMatchObject(rejected);

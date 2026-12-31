@@ -27,7 +27,8 @@ test("계정 보호 중에는 이메일 인증번호로 이 기기를 등록하�
   await submitLogin(other, email, "password123!");
   await expect(other.getByText("인증번호가 올바르지 않거나 만료되었습니다.", { exact: false })).toBeVisible();
   await expect(other.getByLabel("인증번호")).toHaveValue("");
-  await other.getByLabel("인증번호").fill(code);
+  await other.getByLabel("인증번호").fill(` ${code} `); // 앞뒤 공백까지 붙여 넣어도 된다
+  await expect(other.getByLabel("인증번호")).toHaveValue(code);
   await submitLogin(other, email, "password123!");
   await expect(other).toHaveURL(/\/today/);
 
