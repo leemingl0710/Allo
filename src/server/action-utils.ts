@@ -2,6 +2,7 @@ import "server-only";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import { ForbiddenError } from "@/lib/authz";
+import { errorLabel } from "@/lib/error-label";
 import { VerificationError } from "@/lib/verification";
 
 export type ActionResult<T = undefined> = { ok: true; data?: T } | { ok: false; error: string };
@@ -31,7 +32,7 @@ export async function run<T>(fn: () => Promise<T>): Promise<ActionResult<T>> {
       return { ok: false, error: "다른 요청과 동시에 처리되어 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요." };
     // next/navigation redirect 등은 다시 던진다
     if (e && typeof e === "object" && "digest" in e) throw e;
-    console.error(e);
+    console.error("서버 액션 오류", errorLabel(e));
     return { ok: false, error: "처리 중 오류가 발생했습니다." };
   }
 }
