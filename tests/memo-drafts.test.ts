@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { claimDrafts, draftsKey, endSession, LOGGED_OUT_USER_COOKIE, markLeftDrafts, readStoredDrafts } from "@/lib/memo-drafts";
 
-const HOUR = 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
 const [U1, U2] = [draftsKey("u1"), draftsKey("u2")];
 const DRAFTS = { "new:general": { memoId: null, savedAt: "2026-12-01T00:00:00.000Z" } };
 const store = new Map<string, string>();
@@ -86,19 +86,19 @@ describe("남은 임시저장", () => {
 
   it("기한 안에 다시 로그인하면 이어서 쓰고 기한은 없어진다", () => {
     markLeftDrafts();
-    vi.advanceTimersByTime(24 * HOUR - 1);
+    vi.advanceTimersByTime(3 * DAY - 1);
     expect(readStoredDrafts(U1)).toMatchObject(DRAFTS);
     claimDrafts("u1");
     expect(read(U1)).toEqual(DRAFTS);
-    vi.advanceTimersByTime(48 * HOUR);
+    vi.advanceTimersByTime(6 * DAY);
     expect(readStoredDrafts(U1)).toEqual(DRAFTS);
   });
 
-  it("24시간이 지나면 없는 것으로 보고, 로그인 화면이나 로그인한 화면에서 지운다", () => {
+  it("3일이 지나면 없는 것으로 보고, 로그인 화면이나 로그인한 화면에서 지운다", () => {
     markLeftDrafts();
-    vi.advanceTimersByTime(12 * HOUR);
+    vi.advanceTimersByTime(1.5 * DAY);
     markLeftDrafts(); // 로그인 화면을 다시 열어도 기한은 늘지 않는다
-    vi.advanceTimersByTime(12 * HOUR);
+    vi.advanceTimersByTime(1.5 * DAY);
     expect(readStoredDrafts(U1)).toBeNull();
     const left = new Map(store);
     markLeftDrafts();

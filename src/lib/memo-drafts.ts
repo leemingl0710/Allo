@@ -1,7 +1,7 @@
 /**
  * 메모 화면(memo-board.tsx)이 이 브라우저(localStorage)에 두는 임시저장의 규칙.
  * - 쓸 수 있는 세션에서 로그아웃하거나 탈퇴하면 지운다.
- * - 이미 끝난 세션에서 로그아웃하면 남긴다. 같은 사용자가 24시간 안에 다시 로그인하면 이어서 쓴다.
+ * - 이미 끝난 세션에서 로그아웃하면 남긴다. 같은 사용자가 3일 안에 다시 로그인하면 이어서 쓴다.
  * - 다른 사용자가 로그인하면 지운다.
  */
 const PREFIX = "allo:memo-drafts:";
@@ -9,7 +9,7 @@ export const draftsKey = (userId: string) => `${PREFIX}${userId}`;
 
 /** 임시저장과 함께 적는, 세션이 끝난 채 남겨진 때(ms). 없으면(쓰는 중이거나 예전 형식) 기한이 없다 */
 const LEFT_AT = "leftAt";
-const LEFT_DRAFTS_MAX_AGE = 24 * 60 * 60 * 1000;
+const LEFT_DRAFTS_MAX_AGE = 3 * 24 * 60 * 60 * 1000;
 
 /** 방금 로그아웃 · 탈퇴한 사용자 id. 그때까지 쓸 수 있던 세션일 때만 서버가 넣는다 (src/auth.ts의 signOutByUser) */
 export const LOGGED_OUT_USER_COOKIE = "allo.logged-out-user";
