@@ -9,7 +9,7 @@ import { db } from "@/lib/db";
 import { sendsRealMail } from "@/lib/email";
 import { KNOWN_DEVICE_COOKIE, KNOWN_DEVICE_MAX_AGE, knownDeviceId, knownDeviceValue, readKnownDevice } from "@/lib/known-device";
 import { clientIp, loginRules } from "@/lib/rate-limit";
-import { addSignedOut, reissuedSessionCookie, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
+import { addSignedOut, reissuedSessionCookies, RENEWED_SESSION_COOKIE, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
 import { takeAttempt } from "@/server/attempts";
 
@@ -71,8 +71,9 @@ export async function rememberDevice(user: { id: string; sessionVersion: number 
 export async function signOut({ redirectTo }: { redirectTo: string }) {
   const h = await headers();
   const id = await sessionId(new Headers(h));
+  const jar = await cookies();
+  jar.delete(RENEWED_SESSION_COOKIE);
   if (id) {
-    const jar = await cookies();
     jar.set(SIGNED_OUT_COOKIE, addSignedOut(jar.get(SIGNED_OUT_COOKIE)?.value, id), {
       path: "/",
       maxAge: SIGNED_OUT_MAX_AGE,
@@ -94,8 +95,8 @@ export async function isLiveSession(session: Session, user: { sessionVersion: nu
 
 /** 다른 기기의 세션을 끝낸 뒤 이 기기는 계속 쓰도록 새 번호로 세션을 다시 발급한다 */
 export async function reissueSession(sessionVersion: number) {
-  const cookie = await reissuedSessionCookie(new Headers(await headers()), sessionVersion);
-  if (cookie) (await cookies()).set(cookie.name, cookie.value, cookie.options);
+  const jar = await cookies();
+  for (const { name, value, options } of await reissuedSessionCookies(new Headers(await headers()), sessionVersion)) jar.set(name, value, options);
 }
 
 /** 로그인한 사용자(DB에 실제로 존재)를 반환. 없으면 로그인 페이지로. 같은 화면 요청 안에서는 한 번만 조회한다. */

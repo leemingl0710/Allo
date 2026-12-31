@@ -58,6 +58,44 @@ test("비밀번호를 바꾸면 이 기기는 그대로 쓰고 다른 기기는 
   await expect(other).toHaveURL(/\/today/);
 });
 
+test("비밀번호를 바꾼 뒤 늦게 온 응답이 예전 세션 쿠키를 되살려도 이 기기는 계속 쓰고, 로그아웃하면 끝난다", async ({ page, browser }) => {
+  const id = uid();
+  const email = `l${id}@e2e.test`;
+  await signup(page, `늦음${id}`, email);
+  await go(page, "/settings");
+  await page.waitForLoadState("networkidle");
+  const late = await sessionCookies(page); // 바꾸기 전에 출발한 요청의 응답이 심을 쿠키
+  await page.getByLabel("현재 비밀번호").fill("password123!");
+  await page.getByLabel("새 비밀번호").first().fill("newpassword1!");
+  await page.getByLabel("새 비밀번호 확인").fill("newpassword1!");
+  await page.getByRole("button", { name: "비밀번호 변경" }).click();
+  await expect(page.getByText("비밀번호를 변경했습니다.")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+
+  // 열려 있던 화면에서 저장해도, 새로 열어도 이어서 쓴다
+  await page.context().addCookies(late);
+  await page.getByLabel("이름").fill(`이어씀${id}`);
+  await page.getByRole("button", { name: "저장" }).first().click();
+  await expect.poll(async () => (await db.user.findUniqueOrThrow({ where: { email } })).name).toBe(`이어씀${id}`);
+  await page.waitForLoadState("networkidle");
+  await page.context().addCookies(late);
+  await go(page, "/today");
+  await expect(page).toHaveURL(/\/today/);
+
+  // 같은 예전 쿠키를 가진 다른 기기는 쓸 수 없다
+  const other = await (await browser.newContext()).newPage();
+  await other.context().addCookies(late);
+  await go(other, "/today");
+  await expect(other).toHaveURL(/\/login/);
+
+  await page.waitForLoadState("networkidle");
+  await logout(page);
+  await page.context().addCookies(late);
+  await go(page, "/today");
+  await expect(page).toHaveURL(/\/login/);
+  expect(await sessionCookies(page)).toEqual([]);
+});
+
 test("모든 기기에서 로그아웃하면 이 기기와 다른 기기가 모두 로그아웃된다", async ({ page, browser }) => {
   const id = uid();
   const email = `e${id}@e2e.test`;

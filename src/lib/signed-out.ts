@@ -1,4 +1,4 @@
-import { encode, getToken } from "next-auth/jwt";
+import { decode, encode, getToken, type JWT } from "next-auth/jwt";
 
 /**
  * 이 브라우저에서 최근에 로그아웃한 세션의 id들을 담는 쿠키 (최근 것부터, 점으로 구분).
@@ -19,6 +19,15 @@ export const signedOutIds = (value?: string) => (value ? value.split(".") : []);
 /** 로그아웃한 세션을 맨 앞에 더한 쿠키 값. 넘치면 오래된 것부터 버린다 */
 export const addSignedOut = (value: string | undefined, id: string) =>
   [id, ...signedOutIds(value).filter((x) => x !== id)].slice(0, SIGNED_OUT_LIMIT).join(".");
+
+/**
+ * 비밀번호를 바꾸며 이 기기에 새로 발급한 세션을 한 벌 더 담아 두는 쿠키 (세션 쿠키처럼 서명·암호화한 값).
+ *
+ * 바꾸기 전에 출발한 요청의 응답이 늦게 도착하면 예전 세션 쿠키가 새 세션 쿠키를 덮어쓴다. 이 쿠키는 비밀번호를 바꿀 때만
+ * 심으므로 덮어쓰이지 않고, 미들웨어가 이것으로 새 세션을 되돌린다. 로그아웃하면 지운다.
+ * 다른 기기에는 없고, 그 뒤에 또 끝낸 세션이면 되돌려도 번호가 달라 쓸 수 없다.
+ */
+export const RENEWED_SESSION_COOKIE = "allo.renewed-session";
 
 const SECURE_PREFIX = "__Secure-";
 
@@ -58,22 +67,40 @@ export const sessionVersionOf = (token: Record<string, unknown>) => (typeof toke
 /** 세션 유지 기간(초). Auth.js의 기본값과 같다 */
 const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
 
-/** 요청의 세션을 새 세션 id와 번호로 다시 만든 쿠키. 세션이 없으면 null */
-export async function reissuedSessionCookie(headers: Headers, sessionVersion: number) {
-  const token = await sessionToken(headers);
-  if (!token) return null;
-  const secure = usesSecureCookie(headers);
-  const name = `${secure ? SECURE_PREFIX : ""}authjs.session-token`;
+async function encodedCookie(name: string, token: JWT, secure: boolean) {
   return {
     name,
-    value: await encode({
-      token: { ...token, sid: crypto.randomUUID(), sv: sessionVersion },
-      secret: authSecrets(),
-      salt: name,
-      maxAge: SESSION_MAX_AGE,
-    }),
+    value: await encode({ token, secret: authSecrets(), salt: name, maxAge: SESSION_MAX_AGE }),
     options: { path: "/", httpOnly: true, sameSite: "lax" as const, secure, maxAge: SESSION_MAX_AGE },
   };
+}
+
+/** 요청이 쓰는 이름의 세션 쿠키 */
+function sessionCookie(headers: Headers, token: JWT) {
+  const secure = usesSecureCookie(headers);
+  return encodedCookie(`${secure ? SECURE_PREFIX : ""}authjs.session-token`, token, secure);
+}
+
+/** 요청의 세션을 새 세션 id와 번호로 다시 만든 세션 쿠키와, 되돌릴 때 쓸 RENEWED_SESSION_COOKIE. 세션이 없으면 빈 배열 */
+export async function reissuedSessionCookies(headers: Headers, sessionVersion: number) {
+  const current = await sessionToken(headers);
+  if (!current) return [];
+  const token = { ...current, sid: crypto.randomUUID(), sv: sessionVersion };
+  return Promise.all([sessionCookie(headers, token), encodedCookie(RENEWED_SESSION_COOKIE, token, usesSecureCookie(headers))]);
+}
+
+/** 요청의 세션이 renewed(RENEWED_SESSION_COOKIE의 값)에 담긴 같은 사용자의 세션보다 예전 것이면, 그 새 세션의 쿠키. 아니면 null */
+export async function restoredSessionCookie(headers: Headers, renewed: string | undefined) {
+  if (!renewed) return null;
+  const current = await sessionToken(headers);
+  if (!current) return null;
+  try {
+    const token = await decode({ token: renewed, secret: authSecrets(), salt: RENEWED_SESSION_COOKIE });
+    if (!token || token.uid !== current.uid || sessionVersionOf(token) <= sessionVersionOf(current)) return null;
+    return await sessionCookie(headers, token);
+  } catch {
+    return null; // 변조됐거나 기한이 지났거나 비밀값이 바뀌었다
+  }
 }
 
 /** 요청의 세션 id. 로그인할 때 정해져 연장해도 바뀌지 않는다. 세션이 없거나 풀 수 없으면 null */
