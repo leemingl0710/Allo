@@ -45,18 +45,17 @@ vi.mock("@/lib/db", () => {
   const tx = { emailVerification, rateLimitHit, $queryRaw, $executeRaw: async () => 0 };
   return { db: { ...tx, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
 });
-vi.mock("@/lib/email", () => ({
-  MailAccountError: class extends Error {},
-  MailUncertainError: class extends Error {},
+vi.mock("@/lib/email", async (original) => ({
+  ...(await original<typeof import("@/lib/email")>()), // 오류 종류는 진짜를 쓴다
   mailConfigured: () => true,
   sendsRealMail: () => true,
   sendMail: vi.fn(),
   verificationMail: (to: string, code: string) => ({ to, subject: "", html: "", text: code }),
 }));
 
-const { MailAccountError, MailUncertainError, sendMail } = await import("@/lib/email");
+const { MailAccountError, MailRecipientError, MailUncertainError, sendMail } = await import("@/lib/email");
 const { checkCode, issueCode, sendStatus } = await import("@/lib/verification");
-const { mailRules, MAIL_DOWN_MESSAGE, MAIL_LIMITS } = await import("@/lib/rate-limit");
+const { mailRules, MAIL_DOWN_MESSAGE, MAIL_FAILURE_LIMITS, MAIL_LIMITS } = await import("@/lib/rate-limit");
 const { SEND_FAILED_MESSAGE, waitForSend } = await import("@/lib/wait-send");
 
 const EMAIL = "a@example.test";
@@ -140,6 +139,25 @@ describe("인증 메일 발송 결과", () => {
     expect([count("mail:total"), count("ip:")]).toEqual([0, 0]);
   });
 
+  it("받는 쪽 실패는 요청 횟수와 전체 발송량에 성공처럼 남기고 전체 실패로는 세지 않으며, 주소·IP의 실패 상한에는 그대로 센다", async () => {
+    for (let i = 0; i < 10; i++) {
+      await issue(new MailRecipientError("550"));
+      expect(await sendStatus("v1", "SIGNUP")).toBe("failed");
+      passCooldown();
+    }
+    expect([count("mail:total"), count("mail:fail-total"), count("ip:"), count("fail-ip"), count("fail-email")]).toEqual([10, 0, 10, 10, 10]);
+    await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow("요청이 너무 많습니다. 10분 후에 다시 시도해 주세요.");
+  });
+
+  it("보내는 쪽 실패는 서비스 전체 실패로 세고, 상한이 차면 막는다", async () => {
+    const { max } = MAIL_FAILURE_LIMITS.total[0];
+    state.hits = Array.from({ length: max - 1 }, () => ({ key: "mail:fail-total", createdAt: new Date() }));
+    await issue(new Error("x"));
+    expect(count("mail:fail-total")).toBe(max);
+    passCooldown();
+    await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow(MAIL_DOWN_MESSAGE);
+  });
+
   it("계정 문제가 되풀이되면 그때마다 발송을 멈춰 바로 실패로 알리고, 5분이 지나면 다시 보낸다", async () => {
     const passPause = () => {
       for (const h of state.hits) h.createdAt = new Date(h.createdAt.getTime() - 5 * 60_000);
@@ -157,6 +175,27 @@ describe("인증 메일 발송 결과", () => {
     await issue(); // 메일 복구
     expect(await sendStatus("v1", "SIGNUP")).toBe("sent");
     expect([count("mail:total"), count("mail:pause")]).toEqual([1, 3]);
+  });
+
+  it("Resend가 API 키를 거절해도 발송을 멈춘다", async () => {
+    const real = await vi.importActual<typeof import("@/lib/email")>("@/lib/email");
+    vi.stubEnv("GMAIL_USER", "");
+    vi.stubEnv("RESEND_API_KEY", "re_fake");
+    // 실제로 보내지 않는다
+    const fetch = vi.fn(async () => Response.json({ name: "validation_error", message: "API key is invalid", statusCode: 401 }, { status: 401 }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      vi.mocked(sendMail).mockImplementation(real.sendMail);
+      await issueCode(EMAIL, "SIGNUP");
+      await state.after!();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(count("mail:pause")).toBe(1);
+      passCooldown();
+      await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow(MAIL_DOWN_MESSAGE);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("요청을 받은 뒤 발송이 멈추면 보내지 않고 실패로 알리며, 요청·실패·멈춤 어느 것으로도 세지 않는다", async () => {

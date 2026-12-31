@@ -74,6 +74,9 @@ export class MailUncertainError extends Error {}
 /** 받는 사람과 상관없이 메일 계정 문제로 보내지 못한 확실한 실패. 고쳐지기 전에는 다음 메일도 실패한다. */
 export class MailAccountError extends Error {}
 
+/** 받는 주소 하나의 문제(없는 주소, 가득 찬 메일함 등)로 보내지 못한 확실한 실패. 다른 주소로 가는 메일은 보낼 수 있다. */
+export class MailRecipientError extends Error {}
+
 /**
  * 로그인 실패나 계정의 발송 한도 초과인지. 되풀이하면 Google이 계정을 잠글 수 있다.
  * 로그인 중의 4xx는 Gmail의 일시적인 문제일 수 있어, 시도가 너무 많다는 답(454 4.7.0 Too many login attempts)과
@@ -88,7 +91,54 @@ export function isAccountError(e: unknown) {
 }
 
 /** Resend가 API 키나 계정의 발송 한도 때문에 거절한 오류 이름 (잠깐의 속도 제한인 rate_limit_exceeded는 넣지 않는다) */
-const RESEND_ACCOUNT_ERRORS = ["missing_api_key", "invalid_api_key", "restricted_api_key", "daily_quota_exceeded", "monthly_quota_exceeded"];
+const RESEND_ACCOUNT_ERRORS = [
+  "missing_api_key",
+  "invalid_api_key",
+  "restricted_api_key",
+  "suspended_api_key",
+  "invalid_permission",
+  "daily_quota_exceeded",
+  "monthly_quota_exceeded",
+];
+
+/**
+ * Resend가 API 키나 계정 문제로 거절했는지. 없거나 지운 키는 전용 이름이 아니라 validation_error로 온다
+ * (발송은 401, Authorization 헤더가 잘못되면 400. https://resend.com/docs/api-reference/errors).
+ * 401은 모두 인증 실패이므로 이름과 상관없이 넣고, 400은 필드 오류와 이름이 같아 문구로 가린다.
+ */
+function isResendAccountError({ name, message, statusCode }: { name: string; message: string; statusCode: number | null }) {
+  return statusCode === 401 || RESEND_ACCOUNT_ERRORS.includes(name) || (name === "validation_error" && /^api key is invalid/i.test(message));
+}
+
+/**
+ * 받는 주소 하나의 문제로 거절된 오류인지. 분명하지 않으면 보내는 쪽 문제로 보고 false를 돌려준다 (서비스 전체 실패 상한에 센다).
+ * SMTP는 어느 명령에서 거절됐는지와 세부 코드(RFC 3463)를 함께 본다. MAIL FROM의 거절은 같은 코드라도 보내는 주소의 문제다.
+ * - X.1.x: 받는 주소·도메인이 없거나 잘못됨 (X.1.7·X.1.8은 보내는 주소라 제외). X.1.0은 뜻이 넓어 RCPT TO에서만 본다
+ * - X.2.x: 받는 메일함이 꺼졌거나, 가득 찼거나, 너무 자주 받음 (5.2.3은 메일 크기라 제외)
+ * - 5.5.2·5.5.4: 문법 오류. RCPT TO에서만 받는 주소의 문제다
+ * - 세부 코드가 없는 거절, 정책 거절(X.7.x), 421(연결 종료)은 보내는 쪽 문제일 수 있어 제외한다
+ * nodemailer가 보내기 전에 거른 받는 주소는 응답 없이 command가 "API"인 EENVELOPE로 온다.
+ * Resend는 to 필드의 validation_error만 넣는다 (도메인 미인증 같은 우리 설정 문제도 같은 이름으로 온다).
+ */
+export function isRecipientError(e: unknown) {
+  if (isAccountError(e)) return false;
+  const { name, code, command, message, response, responseCode, statusCode, rejectedErrors } = (e ?? {}) as Record<string, unknown>;
+  if (name === "validation_error")
+    return (statusCode === 400 || statusCode === 422) && typeof message === "string" && /^invalid `to` field/i.test(message);
+  if (code === "EENVELOPE" && command === "API")
+    return (Array.isArray(rejectedErrors) && rejectedErrors.length > 0) || (typeof message === "string" && message.startsWith("Invalid recipient "));
+  if (typeof response !== "string" || responseCode === 421) return false;
+  const status = /^[45]\d\d[ -]([45]\.\d{1,3}\.\d{1,3})\b/.exec(response)?.[1];
+  if (!status) return false;
+  if (command === "RCPT TO" && /^([45]\.1\.0|5\.5\.[24])$/.test(status)) return true;
+  return (command === "RCPT TO" || command === "DATA") && /^[45]\.(1\.([1-6]|10)|2\.[0124])$/.test(status);
+}
+
+/** 확실한 실패를 원인에 맞는 오류로 바꾼다 */
+function failureOf(e: unknown, account: boolean) {
+  const message = (e as { message?: unknown } | null)?.message;
+  return new (account ? MailAccountError : isRecipientError(e) ? MailRecipientError : Error)(typeof message === "string" ? message : "메일 발송 실패");
+}
 
 /**
  * 서버가 메일을 받지 않은 것이 확실한 오류인지.
@@ -208,7 +258,7 @@ async function sendViaGmail(mail: Mail, user: string, pass: string) {
       throw new MailUncertainError(e instanceof Error ? e.message : "메일 발송 결과를 알 수 없음");
     }
     console.error("메일 발송 실패 (Gmail SMTP)", errorLabel(e));
-    throw new (isAccountError(e) ? MailAccountError : Error)(e instanceof Error ? e.message : "메일 발송 실패");
+    throw failureOf(e, isAccountError(e));
   }
 }
 
@@ -228,7 +278,7 @@ async function sendViaResend(mail: Mail, key: string) {
       throw new MailUncertainError(error.message);
     }
     console.error("메일 발송 실패 (Resend)", errorLabel(error));
-    throw new (RESEND_ACCOUNT_ERRORS.includes(error.name) ? MailAccountError : Error)(error.message);
+    throw failureOf(error, isResendAccountError(error));
   }
 }
 

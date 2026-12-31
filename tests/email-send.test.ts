@@ -89,6 +89,7 @@ function handle(socket: Socket) {
 const mail = { to: "to@example.test", subject: "제목", html: "<p>본문</p>", text: "본문" };
 let sendMail: typeof import("@/lib/email").sendMail;
 let MailAccountError: typeof import("@/lib/email").MailAccountError;
+let MailRecipientError: typeof import("@/lib/email").MailRecipientError;
 let MailUncertainError: typeof import("@/lib/email").MailUncertainError;
 
 beforeEach(async () => {
@@ -107,7 +108,7 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   // 공유 풀이 테스트 사이에 남지 않게 모듈을 새로 읽는다
   vi.resetModules();
-  ({ sendMail, MailAccountError, MailUncertainError } = await import("@/lib/email"));
+  ({ sendMail, MailAccountError, MailRecipientError, MailUncertainError } = await import("@/lib/email"));
 });
 
 afterEach(async () => {
@@ -125,16 +126,32 @@ describe("Resend 발송 오류", () => {
     vi.stubEnv("RESEND_API_KEY", "re_fake");
   });
   afterEach(() => vi.unstubAllGlobals());
-  const reject = (status: number, name = "x") => async () => Response.json({ name, message: "x", statusCode: status }, { status });
+  const reject = (status: number, name = "x", message = "x") => async () => Response.json({ name, message, statusCode: status }, { status });
 
   it.each([
-    [403, "invalid_api_key", true],
-    [429, "daily_quota_exceeded", true],
-    [429, "rate_limit_exceeded", false],
-    [422, "validation_error", false],
-  ] as const)("%i %s의 계정 문제 여부는 %s", async (status, name, account) => {
-    vi.stubGlobal("fetch", vi.fn(reject(status, name)));
+    [401, "validation_error", "API key is invalid", true],
+    [400, "validation_error", "API key is invalid", true],
+    [401, "missing_api_key", "Missing API Key", true],
+    [401, "restricted_api_key", "This API key is restricted to only send emails.", true],
+    [403, "restricted_api_key", "API key is not active", true],
+    [403, "suspended_api_key", "This API key is suspended", true],
+    [403, "invalid_permission", "Access token is missing required scopes.", true],
+    [403, "invalid_api_key", "API key is invalid", true],
+    [429, "daily_quota_exceeded", "You have exceeded your daily email sending quota.", true],
+    [429, "rate_limit_exceeded", "Too many requests.", false],
+    [400, "validation_error", "An error was found with one or more fields in the request.", false],
+    [403, "validation_error", "The `example.test` domain is not verified. Please, add and verify your domain.", false],
+  ] as const)("%i %s(%s)의 계정 문제 여부는 %s", async (status, name, message, account) => {
+    vi.stubGlobal("fetch", vi.fn(reject(status, name, message)));
     expect((await failure()) instanceof MailAccountError).toBe(account);
+  });
+
+  it.each([
+    ["Invalid `to` field. The email address needs to follow the `email@example.com` format.", true],
+    ["Invalid `from` field. The email address needs to follow the `email@example.com` format.", false],
+  ])("422 %s의 받는 쪽 문제 여부는 %s", async (message, recipient) => {
+    vi.stubGlobal("fetch", vi.fn(reject(422, "validation_error", message)));
+    expect((await failure()) instanceof MailRecipientError).toBe(recipient);
   });
 
   it.each([
@@ -283,6 +300,29 @@ describe("Gmail 발송: 오류가 난 단계별 다시 보내기", () => {
     expect(e).toBeInstanceOf(Error);
     expect(e).not.toBeInstanceOf(MailUncertainError);
     expect(connections).toBe(1);
+  });
+
+  it.each([
+    ["RCPT", "550 5.1.1 no such user", false, true],
+    ["RCPT", "550 5.1.1 no such user", true, true],
+    ["RCPT", "452 4.2.2 over quota", true, true],
+    ["body", "550 5.1.1 no such user", false, true],
+    ["RCPT", "550 5.7.1 relaying denied", true, false],
+    ["MAIL", "550 5.1.0 sender rejected", true, false],
+    ["DATA", "554 5.3.0 refused", true, false],
+  ] as const)("%s에서 %s로 실패하면(PIPELINING %s) 받는 쪽 문제인지 가린다 (%s)", async (stage, act, pipelined, recipient) => {
+    pipelining = pipelined;
+    faults = [{ stage, act }];
+    const e = await failure();
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(MailUncertainError);
+    expect(e instanceof MailRecipientError).toBe(recipient);
+  });
+
+  it("보낼 수 없는 모양의 주소는 연결하기 전에 받는 쪽 문제로 알린다", async () => {
+    const e = await sendMail({ ...mail, to: "a b@@example.test" }).then(() => null, (err: unknown) => err);
+    expect(e).toBeInstanceOf(MailRecipientError);
+    expect(bodies).toBe(0);
   });
 });
 
