@@ -1,6 +1,7 @@
 import https from "node:https";
 import * as webpush from "web-push";
 import { db } from "@/lib/db";
+import { errorLabel } from "@/lib/error-label";
 import {
   claimDeliveries,
   type Delivery,
@@ -9,6 +10,7 @@ import {
   settleNotifications,
   startedDeliveries,
 } from "@/lib/push-delivery";
+import { isPushEndpoint } from "@/lib/push-endpoint";
 
 /** 한 건을 기다리는 최대 시간 */
 export const PUSH_TIMEOUT_MS = 5_000;
@@ -177,7 +179,13 @@ const parseKey = (key: string): Delivery => {
 async function sendPushes(items: PushItem[]) {
   if (!items.length) return true;
   if (!configure()) return false;
-  const subs = await db.pushSubscription.findMany({ where: { userId: { in: [...new Set(items.map((i) => i.userId))] } } });
+  const saved = await db.pushSubscription.findMany({ where: { userId: { in: [...new Set(items.map((i) => i.userId))] } } });
+  // 저장할 때 주소를 확인하기 전부터 있던 구독도 있으므로, 보내기 전에 다시 확인해 알려진 푸시 서비스에만 보낸다
+  const subs = saved.filter((s) => isPushEndpoint(s.endpoint));
+  if (subs.length < saved.length) {
+    const unknown = saved.filter((s) => !isPushEndpoint(s.endpoint)).map((s) => s.id);
+    await db.pushSubscription.deleteMany({ where: { id: { in: unknown } } }).catch((e) => console.error("push error", errorLabel(e)));
+  }
   const byUser = new Map<string, typeof subs>();
   for (const s of subs) byUser.set(s.userId, [...(byUser.get(s.userId) ?? []), s]);
   const ids = items.flatMap((i) => i.id ?? []);

@@ -17,6 +17,8 @@ vi.mock("@/lib/db", () => ({
     },
   },
 }));
+// 가짜 서버(localhost)로도 보낼 수 있게 한다. 주소 확인은 reminders.test.ts와 push-delivery.db.test.ts가 본다
+vi.mock("@/lib/push-endpoint", () => ({ isPushEndpoint: () => true }));
 
 import { PUSH_CONCURRENCY, sendPush } from "@/lib/push";
 import { generateVAPIDKeys } from "web-push";

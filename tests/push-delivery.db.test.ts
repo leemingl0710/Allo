@@ -37,7 +37,7 @@ describe.skipIf(!url)("기기별 푸시 기록 (DB)", () => {
     send.mockReset().mockResolvedValue({});
     vi.spyOn(console, "error").mockImplementation(() => {});
     await db.user.createMany({ data: ["a", "b"].map((n) => ({ id: `pdt_${n}`, email: `pdt_${n}@test.local`, name: n, passwordHash: "x" })) });
-    await db.pushSubscription.createMany({ data: ["pc", "phone"].map((n) => ({ id: `pdt_${n}`, userId: "pdt_a", endpoint: `https://push.test/pdt_${n}`, p256dh: "p", auth: "a" })) });
+    await db.pushSubscription.createMany({ data: ["pc", "phone"].map((n) => ({ id: `pdt_${n}`, userId: "pdt_a", endpoint: `https://fcm.googleapis.com/fcm/send/pdt_${n}`, p256dh: "p", auth: "a" })) });
   });
 
   const save = (n: number) => push.saveNotifications(Array.from({ length: n }, (_, i) => ({ userId: "pdt_a", type: "T", title: `t${i}` })));
@@ -67,6 +67,20 @@ describe.skipIf(!url)("기기별 푸시 기록 (DB)", () => {
     expect(await unsent()).toBe(1);
     for (let i = 0; i < 4; i++) await push.pushNotifications(list);
     expect([to("pc"), to("phone")]).toEqual([1, delivery.PUSH_MAX_ATTEMPTS]);
+    expect(await unsent()).toBe(0);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("다시 보낼 차례인 구독도 알려진 푸시 서비스가 아니면 보내지 않고 지운다", async () => {
+    await save(1);
+    failPhone(new Error("Socket timeout"));
+    await push.pushPending();
+    expect(await unsent()).toBe(1);
+    await db.pushSubscription.update({ where: { id: "pdt_phone" }, data: { endpoint: "https://push.example.com/pdt_phone" } });
+    send.mockReset().mockResolvedValue({});
+    await push.pushPending();
+    expect(send).not.toHaveBeenCalled();
+    expect(await db.pushSubscription.findMany({ where: { userId: "pdt_a" }, select: { id: true } })).toEqual([{ id: "pdt_pc" }]);
     expect(await unsent()).toBe(0);
     expect(await rows()).toEqual([]);
   });

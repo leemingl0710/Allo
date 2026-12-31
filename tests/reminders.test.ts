@@ -142,7 +142,7 @@ import { PUSH_MAX_ATTEMPTS } from "@/lib/push-delivery";
 import { runReminders } from "@/lib/reminders";
 
 const kst = (s: string) => new Date(`${s}+09:00`);
-const sub = (userId: string, id = `s-${userId}`): Sub => ({ id, userId, endpoint: `https://push.test/${id}`, p256dh: "p", auth: "a", createdAt: new Date(0), stalledAt: null });
+const sub = (userId: string, id = `s-${userId}`): Sub => ({ id, userId, endpoint: `https://fcm.googleapis.com/fcm/send/${id}`, p256dh: "p", auth: "a", createdAt: new Date(0), stalledAt: null });
 const todo = (id: string, updatedAt: Date, extra: Row = {}) => ({
   id,
   title: id,
@@ -368,7 +368,7 @@ describe("전송 중에 구독의 주인이 바뀜", () => {
     await done;
     return send.mock.calls.slice(PUSH_CONCURRENCY).map(([s, payload]) => [s.endpoint, JSON.parse(payload).title]);
   };
-  const toC = [["https://push.test/s-c", "c-0"], ["https://push.test/s-c", "c-1"]];
+  const toC = [["https://fcm.googleapis.com/fcm/send/s-c", "c-0"], ["https://fcm.googleapis.com/fcm/send/s-c", "c-1"]];
 
   it("같은 브라우저에서 다른 계정으로 바꾸면 앞 사람의 알림을 보내지 않고 구독은 남긴다", async () => {
     expect(await sentAfter(() => (mem.subs[0].userId = "b"))).toEqual(toC);
@@ -509,6 +509,14 @@ describe("보내지 못한 푸시 이어 보내기", () => {
       expect(mem.deliveries).toEqual([]);
       const tags = send.mock.calls.map(([, payload]) => JSON.parse(payload).tag);
       expect(new Set(tags)).toEqual(new Set([mem.notifications[0].id])); // 두 번 가도 화면에는 하나만 남는다
+    });
+
+    it("알려진 푸시 서비스가 아닌 구독에는 보내지 않고 지운다", async () => {
+      mem.subs = [sub("u1", "pc"), { ...sub("u1", "old"), endpoint: "https://push.example.com/old" }];
+      await saved(2);
+      await pushPending();
+      expect([to("pc"), to("old"), unsent()]).toEqual([2, 0, 0]);
+      expect(mem.subs.map((s) => s.id)).toEqual(["pc"]);
     });
 
     it("계속 응답하지 않으면 정한 횟수까지만 보내고 끝낸다", async () => {
