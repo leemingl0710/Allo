@@ -87,6 +87,34 @@ describe.skipIf(!url)("1900년 이전 일정 옮기기 (DB)", () => {
     expect((await get(ev.id)).exdates).toEqual([]);
   });
 
+  it("1900년 이전에 시작한 반복 일정을 옮겨도 달력에 보이는 요일과 주가 그대로다", async () => {
+    // 0~99년의 경계와 일요일(한 주 밀리지 않는 요일), 한국 시간으로만 0100년인 시작을 함께 본다
+    const cases: [string, string][] = [
+      ...["0026-03-11", "0026-03-15", "0099-06-10", "0099-12-31", "0100-01-01", "0100-06-10"].map((d): [string, string] => [d, "FREQ=WEEKLY;INTERVAL=2"]),
+      ["0026-03-11", "FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,TH,SU"],
+      ["0026-03-15", "FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,TH,SU"],
+      ["0026-03-11", "FREQ=WEEKLY;INTERVAL=1"],
+      ["1850-05-08", "FREQ=WEEKLY;INTERVAL=1"],
+      ["1850-05-08", "FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,FR"],
+      ["0026-03-11", "FREQ=DAILY;INTERVAL=5"],
+      ["0026-03-11", "FREQ=MONTHLY;INTERVAL=5"],
+      ["0096-02-29", "FREQ=MONTHLY;INTERVAL=1"],
+    ];
+    const events = [];
+    for (const [day, rrule] of cases) events.push(await add(kst(`${day}T08:00:00`), rrule));
+    const before = events.map(shownBefore);
+
+    await migrate();
+    for (const [i, ev] of events.entries()) {
+      const moved = await get(ev.id);
+      const name = cases[i].join(" ");
+      expect(before[i].length, name).toBeGreaterThan(0);
+      expect(shownAfter(moved), name).toEqual(before[i]);
+      expect(moved.start >= kst("1900-01-01T00:00:00"), name).toBe(true);
+      expect(moved.end.getTime() - moved.start.getTime(), name).toBe(HOUR);
+    }
+  }, 60_000);
+
   it("범위 안의 일정은 그대로 둔다", async () => {
     const events = [
       await add(kst("1900-01-01T00:00:00"), "FREQ=MONTHLY;INTERVAL=1;UNTIL=20270320T235959Z"),
