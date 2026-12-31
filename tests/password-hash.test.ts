@@ -1,7 +1,12 @@
-import { hash } from "@node-rs/argon2";
+import { hash, parseOptions, verify } from "@node-rs/argon2";
 import bcrypt from "bcryptjs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { hashPassword, verifyPassword } from "@/lib/password-hash";
+
+vi.mock("@node-rs/argon2", async (original) => {
+  const argon2 = await original<typeof import("@node-rs/argon2")>();
+  return { ...argon2, verify: vi.fn(argon2.verify) };
+});
 
 const PW = "비밀번호a1!";
 
@@ -31,5 +36,20 @@ describe("비밀번호 해시", () => {
     const argon2i = await hash(PW, { algorithm: 1 });
     for (const stored of [null, "", "-", PW, "$2b$10$short", "$argon2id$v=19$broken", argon2i])
       expect(await verifyPassword(PW, stored)).toEqual({ ok: false, needsRehash: false });
+  });
+
+  it("계정이 없든, bcrypt든, argon2id든 같은 비용의 argon2id와 bcrypt를 한 번씩 확인한다", async () => {
+    const compare = vi.spyOn(bcrypt, "compare");
+    const { memoryCost, timeCost, parallelism } = parseOptions(await hashPassword(PW));
+    for (const stored of [null, "-", await bcrypt.hash(PW, 10), await hashPassword(PW)]) {
+      vi.mocked(verify).mockClear();
+      compare.mockClear();
+      await verifyPassword("wrong", stored);
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(parseOptions(vi.mocked(verify).mock.calls[0][0])).toMatchObject({ algorithm: 2, memoryCost, timeCost, parallelism });
+      expect(compare).toHaveBeenCalledTimes(1);
+      expect(bcrypt.getRounds(compare.mock.calls[0][1])).toBe(10);
+    }
+    compare.mockRestore();
   });
 });

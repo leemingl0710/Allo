@@ -9,7 +9,11 @@ import bcrypt from "bcryptjs";
 /** OWASP가 권하는 argon2id 최소값: 메모리 19MiB, 반복 2회, 병렬 1 */
 const ARGON2 = { algorithm: 2 /* Argon2id */, memoryCost: 19456, timeCost: 2, parallelism: 1 };
 
-/** 계정이 없을 때 대신 비교하는 해시. 어떤 비밀번호인지는 아무도 모른다 */
+/**
+ * 저장된 해시가 그 방식이 아닐 때 대신 비교하는 해시. 어떤 비밀번호인지는 아무도 모르고, 비용은 실제 해시와 같다.
+ * ARGON2를 바꾸면 DUMMY_ARGON2도 같은 비용으로 새로 만든다.
+ */
+const DUMMY_ARGON2 = "$argon2id$v=19$m=19456,t=2,p=1$DnHF+Hxm/p4sFPPFJac5rA$gE2U+gdSRKhsb/xtBipqz01HBj6Q0c8GI95uMxQcJj0";
 const DUMMY_BCRYPT = "$2b$10$On6VUE9LQSUGv5sNckojuuk8bq02MQpRVvMr2r5eGu0gx2kcRKcIq";
 
 const isBcrypt = (stored: string) => /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/.test(stored);
@@ -27,15 +31,18 @@ function argon2idCost(stored: string) {
 export const hashPassword = (plain: string) => hash(plain, ARGON2);
 
 /**
- * 비밀번호가 저장된 해시와 맞는지 본다. 계정이 없으면 stored에 null을 넘긴다: 해시를 확인하는 일은 똑같이 하고 틀렸다고 답한다.
+ * 비밀번호가 저장된 해시와 맞는지 본다. 계정이 없으면 stored에 null을 넘긴다.
+ * 걸린 시간으로 계정이 있는지, 어떤 방식의 해시인지 알 수 없게 언제나 argon2id와 bcrypt를 한 번씩 함께 확인한다.
  * needsRehash는 지금 기준보다 약한 해시라 새로 만들어 저장해야 하는지. 모르는 형식의 해시는 언제나 틀렸다고 답한다.
  */
 export async function verifyPassword(plain: string, stored: string | null): Promise<{ ok: boolean; needsRehash: boolean }> {
   const cost = stored === null ? null : argon2idCost(stored);
-  if (stored !== null && cost) {
-    return { ok: await verify(stored, plain), needsRehash: cost.memoryCost < ARGON2.memoryCost || cost.timeCost < ARGON2.timeCost };
-  }
-  const known = stored !== null && isBcrypt(stored);
-  const ok = await bcrypt.compare(plain, known ? stored : DUMMY_BCRYPT);
-  return { ok: known && ok, needsRehash: known };
+  const argon2Hash = cost ? stored : null;
+  const bcryptHash = stored !== null && isBcrypt(stored) ? stored : null;
+  const [argon2Ok, bcryptOk] = await Promise.all([
+    verify(argon2Hash ?? DUMMY_ARGON2, plain),
+    bcrypt.compare(plain, bcryptHash ?? DUMMY_BCRYPT),
+  ]);
+  if (cost) return { ok: argon2Ok, needsRehash: cost.memoryCost < ARGON2.memoryCost || cost.timeCost < ARGON2.timeCost };
+  return { ok: bcryptHash !== null && bcryptOk, needsRehash: bcryptHash !== null };
 }
