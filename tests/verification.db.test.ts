@@ -94,23 +94,35 @@ describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
     expect(await total()).toBe(5);
   }, 60_000);
 
-  it("받는 쪽 실패가 아무리 많아도 전체 실패 상한에 닿지 않고, 보내는 쪽 실패는 상한에서 막는다", async () => {
+  it("받는 쪽 실패는 전체 발송량을 성공처럼 채우고 전체 실패 상한은 채우지 않으며, 보내는 쪽 실패는 상한에서 막는다", async () => {
     const failTotal = () => db.rateLimitHit.count({ where: { key: "mail:fail-total" } });
     vi.mocked(email.sendMail).mockReset().mockRejectedValue(new email.MailRecipientError("550"));
-    for (const tag of ["g", "h", "i"]) {
-      expect(await burst(tag, 50)).toBe(50);
+    for (const [tag, accepted] of [["g", 50], ["h", 10], ["i", 0]] as const) {
+      expect(await burst(tag, 50)).toBe(accepted); // 전체 발송량은 한 시간에 60통까지
       await flush();
     }
-    expect(await failTotal()).toBe(0);
-    expect(await db.rateLimitHit.count({ where: failures })).toBe(300); // IP와 주소에는 그대로 센다
+    expect([await total(), await failTotal()]).toEqual([60, 0]);
+    expect(await db.rateLimitHit.count({ where: requests })).toBe(120); // IP의 요청 횟수도 그대로 둔다
+    expect(await db.rateLimitHit.count({ where: failures })).toBe(120); // IP와 주소의 실패에는 그대로 센다
     vi.mocked(email.sendMail).mockRejectedValue(new Error("down"));
-    await db.rateLimitHit.deleteMany({ where: failures });
+    await clean();
     for (const tag of ["j", "k"]) {
       expect(await burst(tag, 50)).toBe(50);
       await flush();
     }
-    expect(await failTotal()).toBe(100);
+    expect([await total(), await failTotal()]).toEqual([0, 100]);
     expect(await burst("l", 5)).toBe(0);
+  }, 60_000);
+
+  it("한 IP에서 받는 쪽 실패를 되풀이하면 전체 발송량보다 IP의 요청 제한에 먼저 걸린다", async () => {
+    vi.mocked(email.sendMail).mockReset().mockRejectedValue(new email.MailRecipientError("550"));
+    state.ip = "203.0.113.1";
+    for (let i = 0; i < 10; i++) {
+      await issueCode(`m${i}@vdt.test`, "SIGNUP");
+      await flush();
+    }
+    await expect(issueCode("m10@vdt.test", "SIGNUP")).rejects.toThrow("요청이 너무 많습니다.");
+    expect(await total()).toBe(10);
   }, 60_000);
 
   it("만료되고 하루가 지난 인증 기록만 지운다", async () => {

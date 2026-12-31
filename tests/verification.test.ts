@@ -139,13 +139,13 @@ describe("인증 메일 발송 결과", () => {
     expect([count("mail:total"), count("ip:")]).toEqual([0, 0]);
   });
 
-  it("받는 쪽 실패는 서비스 전체 실패로 세지 않고, 주소·IP의 실패 상한에는 그대로 센다", async () => {
+  it("받는 쪽 실패는 요청 횟수와 전체 발송량에 성공처럼 남기고 전체 실패로는 세지 않으며, 주소·IP의 실패 상한에는 그대로 센다", async () => {
     for (let i = 0; i < 10; i++) {
       await issue(new MailRecipientError("550"));
       expect(await sendStatus("v1", "SIGNUP")).toBe("failed");
       passCooldown();
     }
-    expect([count("mail:"), count("fail-ip"), count("fail-email")]).toEqual([0, 10, 10]);
+    expect([count("mail:total"), count("mail:fail-total"), count("ip:"), count("fail-ip"), count("fail-email")]).toEqual([10, 0, 10, 10, 10]);
     await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow("요청이 너무 많습니다. 10분 후에 다시 시도해 주세요.");
   });
 
