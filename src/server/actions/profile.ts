@@ -7,10 +7,11 @@ import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
 import { checkCode, consumeCode, issueCode, sendStatus } from "@/lib/verification";
-import { run, UserError } from "../action-utils";
+import { isWriteConflict, run, UserError } from "../action-utils";
 import { leaveCompanyBlock } from "@/lib/company";
 import { markDueTodosChanged } from "@/lib/reminders";
 import { getOwnedSharedProjects } from "../queries";
+import { handOverProjectItems } from "../authorship";
 import { z } from "zod";
 
 /** 새 이메일로 변경 인증번호 발송 */
@@ -81,8 +82,10 @@ export async function deleteAccount(input: unknown) {
     const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     if (!(await bcrypt.compare(password, u.passwordHash))) throw new UserError("비밀번호가 올바르지 않습니다.");
 
-    const shared = await getOwnedSharedProjects(user.id);
-    await db.$transaction(async (tx) => {
+    const withdraw = () => db.$transaction(async (tx) => {
+      // 이 사람의 자료가 동시에 추가되지 않게 잠근다: 이관한 뒤에 생긴 자료는 계정과 함께 지워진다
+      await tx.$executeRaw`SELECT 1 FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
+      const shared = await getOwnedSharedProjects(user.id, tx);
       // 회사의 마지막 관리자가 나가면 남은 구성원을 관리할 사람이 없다 (트랜잭션 안에서 다시 읽는다)
       const cur = await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true, isCompanyAdmin: true } });
       if (cur.companyId) {
@@ -94,7 +97,7 @@ export async function deleteAccount(input: unknown) {
         const block = leaveCompanyBlock({ isAdmin: cur.isCompanyAdmin, adminCount, memberCount });
         if (block) throw new UserError(`${block} (설정 → 회사 관리)`);
         // 마지막 구성원이면 회사(와 예전 구성원의 기록)는 남기고 초대만 끈다
-        if (memberCount === 1) await tx.company.update({ where: { id: companyId }, data: { inviteCode: null } });
+        if (memberCount === 1) await tx.company.update({ where: { id: companyId }, data: { inviteCode: null, inviteExpiresAt: null } });
       }
       for (const p of shared) {
         const decision = decisions[p.id];
@@ -104,33 +107,30 @@ export async function deleteAccount(input: unknown) {
           continue;
         }
         if (!p.members.some((m) => m.user.id === decision)) throw new UserError("잘못된 소유자 선택입니다.");
+        await tx.project.update({ where: { id: p.id }, data: { ownerId: decision } });
         await tx.projectMember.update({
           where: { projectId_userId: { projectId: p.id, userId: decision } },
           data: { role: "OWNER" },
         });
-        await tx.project.update({ where: { id: p.id }, data: { ownerId: decision } });
-        // 탈퇴자가 만든 일정/메모가 사라지지 않도록 소유자를 새 소유자로 이관
-        await tx.event.updateMany({ where: { projectId: p.id, ownerId: user.id }, data: { ownerId: decision } });
-        await tx.memo.updateMany({ where: { projectId: p.id, ownerId: user.id }, data: { ownerId: decision } });
-        await tx.todo.updateMany({ where: { projectId: p.id, createdById: user.id }, data: { createdById: decision } });
         await markDueTodosChanged(tx, p.id, decision); // 새 소유자가 보기 전용이었으면 받을 사람이 된다
       }
-      // 멤버로만 참여한 공유 프로젝트의 내 작성물도 프로젝트 소유자에게 이관 (팀 자료 보존)
-      const memberships = await tx.projectMember.findMany({
-        where: { userId: user.id, role: { not: "OWNER" } },
-        select: { projectId: true, project: { select: { ownerId: true } } },
-      });
-      for (const m of memberships) {
-        const to = m.project.ownerId;
-        await tx.event.updateMany({ where: { projectId: m.projectId, ownerId: user.id }, data: { ownerId: to } });
-        await tx.memo.updateMany({ where: { projectId: m.projectId, ownerId: user.id }, data: { ownerId: to } });
-        await tx.todo.updateMany({ where: { projectId: m.projectId, createdById: user.id }, data: { createdById: to } });
-      }
+      // 넘긴 프로젝트, 참여 중인 프로젝트, 예전에 나간 프로젝트에 남긴 자료를 모두 그 프로젝트 소유자에게 (팀 자료 보존)
+      await handOverProjectItems(tx, user.id);
       // 담당자를 미리 비운다. DB가 사용자를 지우며 비우면 updatedAt이 그대로라 마감 알림 작업이 받을 사람이 바뀐 것을 모른다
       await tx.todo.updateMany({ where: { assigneeId: user.id }, data: { assigneeId: null } });
       await tx.user.delete({ where: { id: user.id } }); // 개인 프로젝트·개인 자료는 cascade 삭제
       // 두 관리자가 동시에 탈퇴해 관리자 없는 회사가 남지 않게 직렬화
     }, { isolationLevel: "Serializable" });
+    // 여러 프로젝트를 읽고 쓰므로 다른 사람의 저장과 부딪히기 쉽다. 부딪히면 처음부터 몇 번 다시 한다
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await withdraw();
+        break;
+      } catch (e) {
+        if (!isWriteConflict(e) || attempt >= 5) throw e;
+        await new Promise((r) => setTimeout(r, Math.random() * 20 * 2 ** attempt));
+      }
+    }
   });
   if (!res.ok) return res;
   await signOut({ redirectTo: "/login?withdrawn=1" });

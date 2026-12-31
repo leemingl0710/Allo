@@ -1,4 +1,4 @@
-import { RRule, rrulestr, type Weekday } from "rrule";
+import { RRule, type Weekday } from "rrule";
 import { TZ_OFFSET_MIN } from "./timezone";
 
 export { TZ_OFFSET_MIN };
@@ -26,8 +26,60 @@ export type Occurrence<T> = T & {
   isRecurring: boolean;
 };
 
-function ruleFor(ev: RecurringLike) {
-  return rrulestr(ev.rrule!, { dtstart: toFloating(ev.start) });
+/** 반복 일정 한 회차의 최대 길이(일). 반복 주기가 이보다 길면 주기까지 허용한다 (석 달마다 석 달짜리 일정) */
+export const MAX_RECURRING_DAYS = 31;
+/** 이 규칙에서 한 회차의 최대 길이(일). 저장할 때 막고, 그 전에 저장된 더 긴 일정은 펼칠 때 여기까지로 줄인다 */
+export function maxOccurrenceDays(rrule: string) {
+  const r = parseRrule(rrule);
+  return Math.max(MAX_RECURRING_DAYS, r.interval * { DAILY: 1, WEEKLY: 7, MONTHLY: 31 }[r.freq]);
+}
+
+const DAY = 86_400_000;
+const mod = (n: number, m: number) => ((n % m) + m) % m;
+const sorted = (days: number[]) => [...new Set(days)].sort((a, b) => a - b);
+
+/**
+ * [from, to] 안의 회차 시작 시각들 (양 끝 포함, 이른 것부터).
+ * 시작일부터 하나씩 세지 않고 조회 범위 근처의 주기로 바로 건너뛰므로, 시작일이 아무리 오래전이어도 범위 길이만큼만 계산한다.
+ * 규칙 해석은 parseRrule과 같다 (DAILY·WEEKLY·MONTHLY). 결과는 rrule 라이브러리와 같다 (tests/recurrence.test.ts).
+ */
+function ruleStarts(ev: RecurringLike, from: Date, to: Date): Date[] {
+  const r = parseRrule(ev.rrule!);
+  const interval = Math.max(1, r.interval);
+  const base = toFloating(ev.start).getTime();
+  const lo = Math.max(base, toFloating(from).getTime());
+  const hi = Math.min(toFloating(to).getTime(), r.until ? toFloating(r.until).getTime() : Infinity);
+  const out: Date[] = [];
+  const add = (t: number) => {
+    if (t >= lo && t <= hi) out.push(fromFloating(new Date(t)));
+  };
+  const baseDay = Math.floor(base / DAY);
+  const time = base - baseDay * DAY;
+
+  if (r.freq === "DAILY") {
+    const step = interval * DAY;
+    for (let t = base + Math.ceil((lo - base) / step) * step; t <= hi; t += step) add(t);
+  } else if (r.freq === "WEEKLY") {
+    const weekday = mod(baseDay + 3, 7); // 0=월. 1970-01-01은 목요일
+    const weekdays = r.weekdays.length ? sorted(r.weekdays) : [weekday];
+    const step = interval * 7 * DAY;
+    const monday = (baseDay - weekday) * DAY;
+    for (let week = monday + Math.floor((lo - monday) / step) * step; week <= hi; week += step)
+      for (const d of weekdays) add(week + d * DAY + time);
+  } else {
+    const monthOf = (t: number) => new Date(t).getUTCFullYear() * 12 + new Date(t).getUTCMonth();
+    // Date.UTC는 0~99년을 1900년대로 읽으므로 연도를 따로 넣는다
+    const monthStart = (m: number) => new Date(0).setUTCFullYear(Math.floor(m / 12), mod(m, 12), 1);
+    const monthDays = r.monthDays.length ? r.monthDays : [new Date(base).getUTCDate()];
+    const first = monthOf(base);
+    for (let m = first + Math.floor((monthOf(lo) - first) / interval) * interval; monthStart(m) <= hi; m += interval) {
+      const start = monthStart(m);
+      const length = Math.round((monthStart(m + 1) - start) / DAY);
+      const days = monthDays.map((d) => (d < 0 ? length + d + 1 : d)).filter((d) => d >= 1 && d <= length);
+      for (const d of sorted(days)) add(start + (d - 1) * DAY + time);
+    }
+  }
+  return out;
 }
 
 /**
@@ -41,7 +93,6 @@ function overlapsRange(start: number, end: number, rangeStart: number, rangeEnd:
 
 /** [rangeStart, rangeEnd) 와 겹치는 모든 회차를 펼친다 */
 export function expandEvent<T extends RecurringLike>(ev: T, rangeStart: Date, rangeEnd: Date): Occurrence<T>[] {
-  const duration = ev.end.getTime() - ev.start.getTime();
   if (!ev.rrule) {
     const overlaps = overlapsRange(ev.start.getTime(), ev.end.getTime(), rangeStart.getTime(), rangeEnd.getTime());
     return overlaps
@@ -49,11 +100,8 @@ export function expandEvent<T extends RecurringLike>(ev: T, rangeStart: Date, ra
       : [];
   }
   const excluded = new Set(ev.exdates.map((d) => d.getTime()));
-  const from = toFloating(new Date(rangeStart.getTime() - duration));
-  const to = toFloating(rangeEnd);
-  return ruleFor(ev)
-    .between(from, to, true)
-    .map(fromFloating)
+  const duration = Math.min(ev.end.getTime() - ev.start.getTime(), maxOccurrenceDays(ev.rrule) * DAY);
+  return ruleStarts(ev, new Date(rangeStart.getTime() - duration), rangeEnd)
     .filter((s) => !excluded.has(s.getTime()))
     .filter((s) => overlapsRange(s.getTime(), s.getTime() + duration, rangeStart.getTime(), rangeEnd.getTime()))
     .map((s) => ({
@@ -83,10 +131,7 @@ export function expandEvents<T extends RecurringLike>(events: T[], rangeStart: D
 export function occurrenceStartsBetween(ev: RecurringLike, from: Date, to: Date): Date[] {
   if (!ev.rrule) return ev.start >= from && ev.start < to ? [ev.start] : [];
   const excluded = new Set(ev.exdates.map((d) => d.getTime()));
-  return ruleFor(ev)
-    .between(toFloating(from), toFloating(to), true)
-    .map(fromFloating)
-    .filter((s) => s >= from && s < to && !excluded.has(s.getTime()));
+  return ruleStarts(ev, from, to).filter((s) => s < to && !excluded.has(s.getTime()));
 }
 
 // ---------- 루틴 등록 폼 <-> RRULE ----------

@@ -234,7 +234,7 @@ async function memosTab({ id, userId, role, canEdit, sp }: TabContext) {
 }
 
 async function membersTab({ id, userId, role }: TabContext) {
-  const { members, invites } = await getProjectMembers(id);
+  const { members, invites } = await getProjectMembers(id, role);
   return (
     <MembersPanel
       projectId={id}

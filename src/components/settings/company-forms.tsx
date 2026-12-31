@@ -21,7 +21,7 @@ import {
 import { Badge, Button, Field, Input, Select } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
 import { annualDays, describePolicy, type LeavePolicyInput } from "@/lib/leave";
-import { formatDateOnly } from "@/lib/dates";
+import { formatDateOnly, formatFullDate } from "@/lib/dates";
 
 export const COMPANY_DAY_KIND = {
   CLOSED: { label: "휴무", cls: "bg-orange-50 text-orange-700" },
@@ -249,7 +249,7 @@ function MemberRow({ member: m, isMe, showHireDate }: { member: Member; isMe: bo
             className="text-red-600 hover:bg-red-50"
             aria-label={`${m.name} 내보내기`}
             onClick={async () => {
-              if (!confirm(`${m.name}님을 회사에서 내보낼까요?\n입사일과 관리자 지정이 지워지고, 연차 내역은 회사 기록으로 남습니다.`)) return;
+              if (!confirm(`${m.name}님을 회사에서 내보낼까요?\n입사일과 관리자 지정이 지워지고, 연차 내역은 회사 기록으로 남습니다. 초대 링크가 켜져 있으면 함께 꺼집니다.`)) return;
               handleResult(await removeMember(m.id), `${m.name}님을 회사에서 내보냈습니다.`);
             }}
           >
@@ -379,8 +379,8 @@ export function CompanyNameForm({ name }: { name: string }) {
   );
 }
 
-/** 초대 링크: 만들기 / 다시 만들기(예전 링크 무효) / 끄기 */
-export function InvitePanel({ inviteCode }: { inviteCode: string | null }) {
+/** 초대 링크: 만들기 / 다시 만들기(예전 링크 무효) / 끄기. expired: 기한이 지나 더 이상 쓸 수 없는 링크 */
+export function InvitePanel({ inviteCode, expiresAt, expired }: { inviteCode: string | null; expiresAt: string | null; expired: boolean }) {
   const [origin, setOrigin] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => setOrigin(window.location.origin), []);
@@ -395,7 +395,7 @@ export function InvitePanel({ inviteCode }: { inviteCode: string | null }) {
   return (
     <div className="space-y-2">
       <p className="text-label font-medium text-slate-700">초대 링크</p>
-      {inviteCode ? (
+      {inviteCode && !expired ? (
         <>
           <div className="flex gap-2">
             <Input readOnly value={link} aria-label="초대 링크 주소" onFocus={(e) => e.currentTarget.select()} className="min-w-0 flex-1 font-mono text-xs sm:text-xs" />
@@ -416,6 +416,7 @@ export function InvitePanel({ inviteCode }: { inviteCode: string | null }) {
             </Button>
           </div>
           <p className="text-xs text-slate-400">이 링크를 받은 사람은 가입하거나 로그인해 이 회사에 합류할 수 있습니다. 한 사람은 한 회사에만 속합니다.</p>
+          {expiresAt && <p className="text-xs text-slate-400">{formatFullDate(expiresAt)}까지 쓸 수 있습니다. 구성원을 내보내면 링크가 꺼집니다.</p>}
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => change(true, "새 초대 링크를 만들었습니다. 예전 링크는 더 이상 쓸 수 없습니다.")}>
               다시 만들기
@@ -427,7 +428,7 @@ export function InvitePanel({ inviteCode }: { inviteCode: string | null }) {
         </>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="text-sm text-slate-500">초대 링크가 꺼져 있습니다.</p>
+          <p className="text-sm text-slate-500">{inviteCode ? "초대 링크가 만료되었습니다." : "초대 링크가 꺼져 있습니다."}</p>
           <Button type="button" size="sm" disabled={busy} onClick={() => change(true, "초대 링크를 만들었습니다.")}>
             초대 링크 만들기
           </Button>

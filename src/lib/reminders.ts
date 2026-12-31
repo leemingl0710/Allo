@@ -68,25 +68,27 @@ export async function saveEventReminders(now = new Date()) {
 
 /**
  * 할 일 마감 알림 수신자.
- * 개인 할 일은 작성자. 프로젝트 할 일은 아직 멤버인 담당자 → 아직 멤버인 작성자 순이고,
- * 둘 다 나갔으면 일정 알림처럼 보기 전용이 아닌 멤버 전체에게 보낸다.
+ * 개인 할 일은 작성자. 프로젝트 할 일은 아직 멤버인 담당자가 먼저다.
+ * 담당자가 없으면, 떠난 멤버에게서 넘겨받은 할 일은 일정 알림처럼 보기 전용이 아닌 멤버 전체에게 보내고
+ * (작성자 칸의 소유자는 직접 만든 사람이 아니다) 나머지는 아직 멤버인 작성자, 작성자도 나갔으면 역시 멤버 전체에게 보낸다.
  */
 function todoRecipients(t: {
   assigneeId: string | null;
   createdById: string;
+  handedOver: boolean;
   project: { members: { userId: string; role: string }[] } | null;
 }) {
   if (!t.project) return [t.assigneeId ?? t.createdById];
   const members = t.project.members;
   const isMember = (userId: string) => members.some((m) => m.userId === userId);
   if (t.assigneeId && isMember(t.assigneeId)) return [t.assigneeId];
-  if (isMember(t.createdById)) return [t.createdById];
+  if (!t.handedOver && isMember(t.createdById)) return [t.createdById];
   return members.filter((m) => m.role !== "VIEWER").map((m) => m.userId);
 }
 
 /**
  * 멤버십이나 역할이 바뀐 뒤 같은 트랜잭션에서 부른다. 받을 사람이 달라질 수 있는 오늘·내일 마감 할 일
- * (userId가 만들었거나, 만든 사람이 이제 멤버가 아닌 것)을 고친 것으로 표시해 다음 알림 실행이 다시 보게 한다.
+ * (userId가 만들었거나, 떠난 멤버에게서 넘겨받았거나, 만든 사람이 이제 멤버가 아닌 것)을 고친 것으로 표시해 다음 알림 실행이 다시 보게 한다.
  */
 export async function markDueTodosChanged(tx: Prisma.TransactionClient, projectId: string, userId: string) {
   const today = startOfAppDay();
@@ -95,7 +97,7 @@ export async function markDueTodosChanged(tx: Prisma.TransactionClient, projectI
       projectId,
       done: false,
       dueDate: { gte: today, lt: addDays(today, 2) },
-      OR: [{ createdById: userId }, { createdBy: { memberships: { none: { projectId } } } }],
+      OR: [{ createdById: userId }, { handedOver: true }, { createdBy: { memberships: { none: { projectId } } } }],
     },
     data: { updatedAt: new Date() },
   });
