@@ -1,4 +1,4 @@
-import { TZ_OFFSET_MIN } from "./recurrence";
+import { TZ_OFFSET_MIN } from "./timezone";
 
 const OFF = TZ_OFFSET_MIN * 60_000;
 const DAY = 86_400_000;
