@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { after } from "next/server";
 import type { Prisma, VerificationPurpose } from "@prisma/client";
 import { db } from "@/lib/db";
-import { MailAccountError, MailUncertainError, mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
+import { MailAccountError, MailRecipientError, MailUncertainError, mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
 import { errorLabel } from "@/lib/error-label";
 import { hashSecret } from "@/lib/signed-out";
 import {
@@ -15,6 +15,7 @@ import {
   mailFailureRules,
   mailRules,
   pruneRateLimit,
+  recipientFailureRules,
   refundRateLimit,
   takeRateLimit,
 } from "@/lib/rate-limit";
@@ -47,6 +48,7 @@ function scopeOf(email: string, purpose: VerificationPurpose, userId?: string) {
  * 인증번호를 만들어 메일로 보낸다. 같은 범위의 이전 번호는 무효가 된다.
  * 주소별 쿨다운에 더해 요청자(IP·사용자)별 횟수와 전체 발송량도 제한한다 (src/lib/rate-limit.ts).
  * 발송이 확실히 실패한 요청은 그 횟수에서 빼고, 실패 횟수로 따로 제한한다.
+ * 받는 주소의 문제로 실패한 요청은 실제로 한 번 보낸 것이므로 성공한 발송처럼 횟수에 그대로 두고, 서비스 전체 실패 상한에는 세지 않는다.
  * 메일 계정 문제(로그인 실패, 한도 초과)로 실패하면 몇 분 동안 발송을 멈추고, 그동안의 요청은 바로 실패로 알린다.
  * 메일은 응답 뒤에 보낸다. 발송 설정이 없으면 바로 오류를 내고, 응답 뒤 발송 결과는 기록에 남겨
  * 화면이 sendStatus로 확인한다(실패면 번호 확인 때도 다시 요청하라고 알린다).
@@ -122,11 +124,16 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
         .updateMany({ where: { id: created.id }, data })
         .catch((err) => console.error("인증 메일 발송 실패 기록 저장 실패", errorLabel(err)));
       // 메일이 나가지 않았으므로 요청 횟수를 돌려준다. 나갔을 수 있으면 발송 한도를 썼을 수 있어 그대로 센다
+      // 받는 주소의 문제면 실제로 한 번 보낸 것이므로 성공한 발송처럼 그대로 세고, 실패로도 센다
       // 멈춘 동안 보내 보지도 않은 요청은 실패로도 세지 않는다 (세면 멈춤이 계속 늘어나고 요청자만 막힌다)
-      const failures = paused ? [] : e instanceof MailAccountError ? [...failureRules, MAIL_PAUSE_RULE] : failureRules;
+      const recipient = e instanceof MailRecipientError;
+      let failures = failureRules;
+      if (paused) failures = [];
+      else if (e instanceof MailAccountError) failures = [...failureRules, MAIL_PAUSE_RULE];
+      else if (recipient) failures = recipientFailureRules(failureRules);
       if (!uncertain)
         await db
-          .$transaction((tx) => refundRateLimit(tx, created.hitIds, failures), { maxWait: 10_000 })
+          .$transaction((tx) => refundRateLimit(tx, recipient ? [] : created.hitIds, failures), { maxWait: 10_000 })
           .catch((err) => console.error("요청 제한 기록 되돌리기 실패", errorLabel(err)));
       return;
     }

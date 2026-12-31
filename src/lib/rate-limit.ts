@@ -28,7 +28,7 @@ export const MAIL_FAILURE_LIMITS = {
   user: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 30 }],
   /** 받는 주소 하나. 요청자를 가리지 않고 세므로, 남이 채워도 주소 주인이 오래 막히지 않게 짧은 창만 둔다 */
   email: [{ ms: 10 * MIN, max: 10 }],
-  /** 서비스 전체 (한 시간에 600번꼴). 장애가 끝난 뒤 모두가 오래 막히지 않게 넉넉히, 짧은 창으로만 둔다 */
+  /** 서비스 전체 (한 시간에 600번꼴). 보내는 쪽 문제로 실패한 것만 센다. 장애가 끝난 뒤 모두가 오래 막히지 않게 넉넉히, 짧은 창으로만 둔다 */
   total: [{ ms: 10 * MIN, max: 100 }],
 } satisfies Record<string, Window[]>;
 
@@ -64,7 +64,7 @@ export const TEST_PUSH_LIMIT: Window[] = [{ ms: 10 * MIN, max: 10 }, { ms: DAY, 
 
 export const TOTAL_LIMIT_MESSAGE = "요청이 많아 잠시 후 다시 시도해 주세요.";
 
-/** 메일을 보낼 수 없는 동안의 안내: 발송 설정이 없거나, 멈춘 중이거나, 실패가 전체 상한만큼 쌓였을 때 */
+/** 메일을 보낼 수 없는 동안의 안내: 발송 설정이 없거나, 멈춘 중이거나, 보내는 쪽 실패가 전체 상한만큼 쌓였을 때 */
 export const MAIL_DOWN_MESSAGE = "인증 메일을 보낼 수 없습니다. 잠시 후 다시 시도하거나 관리자에게 문의해 주세요.";
 
 export type RateRule = { key: string; windows: Window[]; message: (waitMs: number) => string };
@@ -131,6 +131,8 @@ export async function countTotalMail(client: HitClient) {
   await client.rateLimitHit.createMany({ data: [{ key: "mail:total" }] });
 }
 
+const MAIL_FAIL_TOTAL_KEY = "mail:fail-total";
+
 /** 인증 메일 요청 하나에 적용할 발송 실패 제한. IP를 세지 않는 경우는 mailRules와 같다 */
 export function mailFailureRules(by: Requester & { email: string }): RateRule[] {
   const { ip, userId, email, realMail } = by;
@@ -138,9 +140,12 @@ export function mailFailureRules(by: Requester & { email: string }): RateRule[] 
   if (countsIp(by)) rules.push({ key: hashed("fail-ip", ipKeyValue(ip)), windows: MAIL_FAILURE_LIMITS.ip, message: waitMessage });
   if (userId) rules.push({ key: hashed("fail-user", userId), windows: MAIL_FAILURE_LIMITS.user, message: waitMessage });
   rules.push({ key: hashed("fail-email", email.toLowerCase()), windows: MAIL_FAILURE_LIMITS.email, message: waitMessage });
-  if (realMail) rules.push({ key: "mail:fail-total", windows: MAIL_FAILURE_LIMITS.total, message: () => MAIL_DOWN_MESSAGE });
+  if (realMail) rules.push({ key: MAIL_FAIL_TOTAL_KEY, windows: MAIL_FAILURE_LIMITS.total, message: () => MAIL_DOWN_MESSAGE });
   return rules;
 }
+
+/** 받는 주소의 문제로 실패했을 때 기록할 제한: 발송 경로는 정상이므로 서비스 전체 상한은 뺀다 */
+export const recipientFailureRules = (rules: RateRule[]) => rules.filter((r) => r.key !== MAIL_FAIL_TOTAL_KEY);
 
 /**
  * 로그인 한 번에 적용할 제한. account는 사용자 id, 없는 계정이면 입력한 아이디·이메일.
