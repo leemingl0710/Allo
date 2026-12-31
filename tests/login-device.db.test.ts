@@ -175,6 +175,23 @@ describe.skipIf(!url)("계정 보호 중 새 기기 로그인 (DB)", () => {
     expect(await login({ code: state.codes[1].code, codeId: first })).toMatchObject({ id: user.id });
   });
 
+  it("맞는 번호로 비밀번호를 확인하는 횟수는 요청과 IP가 달라도 계정마다 제한하고, 틀린 번호는 그 횟수에 넣지 않는다", async () => {
+    const ip = (n: number) => void (state.ip = `203.0.113.${n}`);
+    await request();
+    const { code } = state.codes[0];
+    for (let i = 0; i < 3; i++) {
+      ip(i + 1);
+      const { data: codeId } = await request();
+      if (i === 0) for (let j = 0; j < 5; j++) await expect(login({ code: wrongOf(code), codeId })).rejects.toMatchObject(rejected);
+      else for (let j = 0; j < 5; j++) expect(await login({ password: "wrong", code, codeId })).toBeNull();
+    }
+    ip(4);
+    const { data: codeId } = await request();
+    compare.mockClear();
+    await expect(login({ code, codeId })).rejects.toMatchObject({ notice: expect.stringMatching(/^로그인 시도가 너무 많습니다/) });
+    expect(compare).not.toHaveBeenCalled();
+  });
+
   it("인증번호를 넣어도 IP별 제한은 그대로 센다", async () => {
     const { data: codeId } = await request();
     for (let i = 0; i < 10; i++) await expect(login({ code: "abc", codeId })).rejects.toMatchObject(rejected);

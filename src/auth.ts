@@ -8,7 +8,7 @@ import { authConfig } from "./auth.config";
 import { db } from "@/lib/db";
 import { sendsRealMail } from "@/lib/email";
 import { KNOWN_DEVICE_COOKIE, KNOWN_DEVICE_MAX_AGE, knownDeviceId, knownDeviceValue, readKnownDevice } from "@/lib/known-device";
-import { clientIp, loginAccountRule, loginRules } from "@/lib/rate-limit";
+import { clientIp, loginAccountRule, loginByCodeRules, loginRules } from "@/lib/rate-limit";
 import { addSignedOut, reissuedSessionCookies, RENEWED_SESSION_COOKIE, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
 import { checkLoginCode, consumeLoginCode } from "@/lib/verification";
@@ -53,11 +53,14 @@ const nextAuth = NextAuth({
         if (byCode && code) attempt = await takeAttempt(rules.filter((r) => r.key !== accountKey));
         if (attempt.limited !== null) throw new LoginLimitedError(attempt.limited, byCode && !code);
         if (byCode && !(await checkLoginCode(codeId, user?.email ?? null, code))) throw new LoginLimitedError(WRONG_CODE_MESSAGE, true);
+        const codeAttempt = byCode ? await takeAttempt(loginByCodeRules(user?.id ?? login)) : null;
+        if (codeAttempt && codeAttempt.limited !== null) throw new LoginLimitedError(codeAttempt.limited);
         // 계정이 있든 없든 같은 일을 한다
         const ok = await bcrypt.compare(parsed.data.password, user?.passwordHash ?? DUMMY_HASH);
         if (!user || !ok) return null;
         if (byCode && !(await consumeLoginCode(user.email, code))) throw new LoginLimitedError(WRONG_CODE_MESSAGE, true);
         attempt.refund();
+        codeAttempt?.refund();
         await rememberDevice(user);
         return { id: user.id, email: user.email, name: user.name, sessionVersion: user.sessionVersion };
       },

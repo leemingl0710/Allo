@@ -208,7 +208,7 @@ export async function openLoginRequest(id: string, email: string) {
  * 시도 횟수는 요청(id)마다 세고, 번호는 그 계정에 보낸 것 가운데 만료되지 않은 것이면 어느 것이든 받는다:
  * 다른 브라우저의 요청이 섞여도 메일함에 있는 번호로 로그인할 수 있게.
  * 왜 맞지 않는지는 알리지 않는다: 계정이 없는 경우와 구별되지 않게, 하는 일도 똑같이 한다.
- * 맞힌 확인도 시도 횟수로 센다. 번호 하나로 비밀번호를 확인할 수 있는 횟수도 MAX_ATTEMPTS번까지다.
+ * 맞힌 확인도 시도 횟수로 센다. 요청 하나로 MAX_ATTEMPTS번까지이고, 비밀번호를 확인하는 횟수는 계정마다 따로 제한한다 (loginByCodeRules).
  */
 export async function checkLoginCode(id: string, email: string | null, code: string) {
   const live = { email: email ?? "", purpose: "LOGIN_DEVICE" as const, expiresAt: { gt: new Date() } };
