@@ -47,6 +47,7 @@ vi.mock("@/lib/db", () => {
 });
 vi.mock("@/lib/email", () => ({
   MailAccountError: class extends Error {},
+  MailRecipientError: class extends Error {},
   MailUncertainError: class extends Error {},
   mailConfigured: () => true,
   sendsRealMail: () => true,
@@ -54,9 +55,9 @@ vi.mock("@/lib/email", () => ({
   verificationMail: (to: string, code: string) => ({ to, subject: "", html: "", text: code }),
 }));
 
-const { MailAccountError, MailUncertainError, sendMail } = await import("@/lib/email");
+const { MailAccountError, MailRecipientError, MailUncertainError, sendMail } = await import("@/lib/email");
 const { checkCode, issueCode, sendStatus } = await import("@/lib/verification");
-const { mailRules, MAIL_DOWN_MESSAGE, MAIL_LIMITS } = await import("@/lib/rate-limit");
+const { mailRules, MAIL_DOWN_MESSAGE, MAIL_FAILURE_LIMITS, MAIL_LIMITS } = await import("@/lib/rate-limit");
 const { SEND_FAILED_MESSAGE, waitForSend } = await import("@/lib/wait-send");
 
 const EMAIL = "a@example.test";
@@ -138,6 +139,25 @@ describe("인증 메일 발송 결과", () => {
     await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow("요청이 너무 많습니다. 10분 후에 다시 시도해 주세요.");
     expect(sendMail).not.toHaveBeenCalled();
     expect([count("mail:total"), count("ip:")]).toEqual([0, 0]);
+  });
+
+  it("받는 쪽 실패는 서비스 전체 실패로 세지 않고, 주소·IP의 실패 상한에는 그대로 센다", async () => {
+    for (let i = 0; i < 10; i++) {
+      await issue(new MailRecipientError("550"));
+      expect(await sendStatus("v1", "SIGNUP")).toBe("failed");
+      passCooldown();
+    }
+    expect([count("mail:"), count("fail-ip"), count("fail-email")]).toEqual([0, 10, 10]);
+    await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow("요청이 너무 많습니다. 10분 후에 다시 시도해 주세요.");
+  });
+
+  it("보내는 쪽 실패는 서비스 전체 실패로 세고, 상한이 차면 막는다", async () => {
+    const { max } = MAIL_FAILURE_LIMITS.total[0];
+    state.hits = Array.from({ length: max - 1 }, () => ({ key: "mail:fail-total", createdAt: new Date() }));
+    await issue(new Error("x"));
+    expect(count("mail:fail-total")).toBe(max);
+    passCooldown();
+    await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow(MAIL_DOWN_MESSAGE);
   });
 
   it("계정 문제가 되풀이되면 그때마다 발송을 멈춰 바로 실패로 알리고, 5분이 지나면 다시 보낸다", async () => {

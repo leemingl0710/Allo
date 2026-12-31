@@ -15,6 +15,7 @@ vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded
 vi.mock("next/server", () => ({ after: (fn: () => Promise<unknown>) => void state.after.push(fn) }));
 vi.mock("@/lib/email", () => ({
   MailAccountError: class extends Error {},
+  MailRecipientError: class extends Error {},
   MailUncertainError: class extends Error {},
   mailConfigured: () => true,
   sendsRealMail: () => true,
@@ -91,6 +92,25 @@ describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
     await flush();
     expect(send).toHaveBeenCalledTimes(6);
     expect(await total()).toBe(5);
+  }, 60_000);
+
+  it("받는 쪽 실패가 아무리 많아도 전체 실패 상한에 닿지 않고, 보내는 쪽 실패는 상한에서 막는다", async () => {
+    const failTotal = () => db.rateLimitHit.count({ where: { key: "mail:fail-total" } });
+    vi.mocked(email.sendMail).mockReset().mockRejectedValue(new email.MailRecipientError("550"));
+    for (const tag of ["g", "h", "i"]) {
+      expect(await burst(tag, 50)).toBe(50);
+      await flush();
+    }
+    expect(await failTotal()).toBe(0);
+    expect(await db.rateLimitHit.count({ where: failures })).toBe(300); // IP와 주소에는 그대로 센다
+    vi.mocked(email.sendMail).mockRejectedValue(new Error("down"));
+    await db.rateLimitHit.deleteMany({ where: failures });
+    for (const tag of ["j", "k"]) {
+      expect(await burst(tag, 50)).toBe(50);
+      await flush();
+    }
+    expect(await failTotal()).toBe(100);
+    expect(await burst("l", 5)).toBe(0);
   }, 60_000);
 
   it("만료되고 하루가 지난 인증 기록만 지운다", async () => {
