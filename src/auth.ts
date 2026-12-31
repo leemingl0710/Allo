@@ -8,11 +8,10 @@ import { db } from "@/lib/db";
 import { sendsRealMail } from "@/lib/email";
 import { KNOWN_DEVICE_COOKIE, KNOWN_DEVICE_MAX_AGE, knownDeviceId, knownDeviceValue, readKnownDevice } from "@/lib/known-device";
 import { LOGGED_OUT_USER_COOKIE } from "@/lib/memo-drafts";
-import { verifyPassword } from "@/lib/password-hash";
 import { clientIp, loginRules } from "@/lib/rate-limit";
 import { addSignedOut, reissuedSessionCookies, RENEWED_SESSION_COOKIE, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
-import { takeAttempt } from "@/server/attempts";
+import { checkPassword, takeAttempt } from "@/server/attempts";
 
 /** 로그인 시도 횟수를 넘겼다. notice는 화면에 보여 줄 안내 */
 export class LoginLimitedError extends CredentialsSignin {
@@ -40,7 +39,7 @@ const nextAuth = NextAuth({
         const attempt = await takeAttempt(loginRules({ ...by, account: user?.id ?? login, deviceId }));
         if (attempt.limited !== null) throw new LoginLimitedError(attempt.limited);
         // 계정이 있든 없든 같은 일을 한다
-        const { ok } = await verifyPassword(parsed.data.password, user?.passwordHash ?? null);
+        const ok = await checkPassword(user, parsed.data.password);
         if (!user || !ok) return null;
         attempt.refund();
         await rememberDevice(user);
