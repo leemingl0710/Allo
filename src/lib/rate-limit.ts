@@ -44,6 +44,8 @@ export const ATTEMPT_LIMITS = {
   loginAccount: [{ ms: HOUR, max: 50 }],
   /** 새 기기 로그인 인증번호 요청. 계정이 있는지, 메일을 보냈는지와 상관없이 센다 */
   loginCodeIp: [{ ms: 10 * MIN, max: 10 }, { ms: DAY, max: 40 }],
+  /** 새 기기 로그인 인증번호 메일을 한 계정(받는 주소)에 보내는 수 */
+  loginCodeMail: [{ ms: HOUR, max: 5 }, { ms: DAY, max: 10 }],
   /** 보호 중인 계정 하나에 인증번호를 내는 횟수. 요청별 · IP별 제한에 더한 전체 상한이라, 주인이 막히지 않게 아주 넉넉히 둔다 */
   loginCodeAccount: [{ ms: HOUR, max: 2000 }],
   /** 보호 중인 계정에 맞는 인증번호를 내고 비밀번호를 확인하는 횟수. 맞는 번호를 낸 때만 세므로 번호를 모르는 사람은 채울 수 없다 */
@@ -188,6 +190,13 @@ export const serviceMailRules = (realMail: boolean): RateRule[] =>
 export function loginCodeRules(by: Requester): RateRule[] {
   return countsIp(by) ? [{ key: hashed("login-code-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.loginCodeIp, message: waitMessage }] : [];
 }
+
+/** 새 기기 로그인 인증번호를 새로 보낼 때 계정마다 적용할 제한. 걸려도 요청한 화면에는 알리지 않는다 */
+export const loginCodeMailRule = (email: string): RateRule => ({
+  key: hashed("login-code-mail", email.toLowerCase()),
+  windows: ATTEMPT_LIMITS.loginCodeMail,
+  message: waitMessage,
+});
 
 /** 현재 비밀번호 확인 한 번에 적용할 제한 */
 export function currentPasswordRules(userId: string): RateRule[] {

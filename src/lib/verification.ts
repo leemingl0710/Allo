@@ -12,6 +12,7 @@ import {
   clientIp,
   MAIL_DOWN_MESSAGE,
   MAIL_PAUSE_RULE,
+  loginCodeMailRule,
   mailFailureRules,
   mailRules,
   pruneRateLimit,
@@ -24,7 +25,7 @@ import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE } from "@/lib/wait-send";
 
 export const CODE_TTL_MIN = 10;
 export const RESEND_COOLDOWN_SEC = 60;
-/** 새 기기 로그인 인증번호를 한 계정에 새로 보내는 간격. CODE_TTL_MIN보다 짧아서, 새로 보내지 않는 동안에는 늘 쓸 수 있는 번호가 있다 */
+/** 새 기기 로그인 인증번호를 한 계정에 새로 보내는 간격. CODE_TTL_MIN보다 짧아서, 이 간격 때문에 새로 보내지 않을 때는 늘 쓸 수 있는 번호가 있다 */
 export const LOGIN_CODE_COOLDOWN_SEC = 5 * 60;
 export const MAX_ATTEMPTS = 5;
 
@@ -53,7 +54,7 @@ function scopeOf(email: string, purpose: VerificationPurpose, userId?: string) {
  * 메일은 응답 뒤에 보낸다. 발송 설정이 없으면 바로 오류를 내고, 응답 뒤 발송 결과는 기록에 남겨
  * 화면이 sendStatus로 확인한다(실패면 번호 확인 때도 다시 요청하라고 알린다).
  * 돌려주는 id는 발송 결과를 물어볼 때 쓴다 (주소만으로는 남의 가입 진행 여부를 알 수 없게).
- * 새 기기 로그인은 부르는 쪽이 미리 알려 준 id로 기록하고, 이전 번호를 지우지 않는다. IP별 횟수는 부르는 쪽이 센다 (loginCodeRules).
+ * 새 기기 로그인은 부르는 쪽이 미리 알려 준 id로 기록하고, 이전 번호를 지우지 않는다. IP별 횟수는 부르는 쪽이 세고(loginCodeRules), 여기서는 계정별 발송 수를 제한한다.
  */
 export async function issueCode(email: string, purpose: VerificationPurpose, userId?: string, requestId?: string) {
   if (purpose === "CHANGE_EMAIL" && !userId) throw new Error("CHANGE_EMAIL requires userId");
@@ -64,7 +65,7 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
   const scope = scopeOf(email, purpose, userId);
   const by = { ip: clientIp(await headers()), userId: scope.userId ?? undefined, realMail: sendsRealMail() };
   const forLogin = purpose === "LOGIN_DEVICE";
-  const rules = mailRules(by).filter((r) => !forLogin || !r.key.startsWith("ip:"));
+  const rules = forLogin ? [loginCodeMailRule(email), ...mailRules(by).filter((r) => !r.key.startsWith("ip:"))] : mailRules(by);
   const failureRules = mailFailureRules({ ...by, email }).filter((r) => !forLogin || !r.key.startsWith("fail-ip:"));
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const created = await db.$transaction(async (tx) => {

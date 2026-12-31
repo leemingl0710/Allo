@@ -67,7 +67,7 @@ function DeviceCode() {
         {error ? (
           <p className="text-red-700">{error}</p>
         ) : (
-          codeId && <p className="text-slate-600">계정이 있고 보호 중이면 인증번호를 보냈습니다. 10분 안에 입력해 주세요. 최근 5분 안에 보낸 번호가 있으면 새로 보내지 않으니 그 번호를 입력해 주세요. 메일이 안 보이면 스팸함을 확인하고, 그래도 없으면 다시 받아 주세요.</p>
+          codeId && <p className="text-slate-600">계정이 있고 보호 중이면 인증번호를 보냈습니다. 10분 안에 입력해 주세요. 최근 5분 안에 보낸 번호가 있으면 새로 보내지 않으니 그 번호를 입력해 주세요. 메일이 안 보이면 스팸함을 확인하고, 그래도 없으면 잠시 후 다시 시도해 주세요.</p>
         )}
       </div>
       <input type="hidden" name="codeId" value={codeId} />

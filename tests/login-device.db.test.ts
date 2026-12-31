@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KNOWN_DEVICE_COOKIE, knownDeviceId, readKnownDevice } from "@/lib/known-device";
-import { loginAccountRule, loginCodeAccountRule } from "@/lib/rate-limit";
+import { loginAccountRule, loginCodeAccountRule, loginCodeMailRule } from "@/lib/rate-limit";
 
 /**
  * 계정 보호 중에 이메일 인증번호로 새 기기를 등록하고 로그인하는 흐름을 실제 DB 기록으로 확인한다 (메일은 보내지 않는다).
@@ -41,6 +41,7 @@ vi.mock("next-auth", async () => ({
 vi.mock("next-auth/providers/credentials", () => ({ default: (options: unknown) => options }));
 vi.mock("@/lib/email", () => ({
   MailAccountError: class extends Error {},
+  MailRecipientError: class extends Error {},
   MailUncertainError: class extends Error {},
   mailConfigured: () => state.mailUp,
   sendsRealMail: () => false,
@@ -59,7 +60,7 @@ describe.skipIf(!url)("계정 보호 중 새 기기 로그인 (DB)", () => {
   const clean = async () => {
     await db.user.deleteMany({ where: { email: { endsWith: "@ldt.test" } } });
     await db.emailVerification.deleteMany({ where: { email: { endsWith: "@ldt.test" } } });
-    await db.rateLimitHit.deleteMany({ where: { key: loginAccountRule("nobody@ldt.test").key } });
+    await db.rateLimitHit.deleteMany({ where: { key: { in: [loginAccountRule("nobody@ldt.test").key, loginCodeMailRule(email).key] } } });
   };
   beforeAll(async () => {
     db = new PrismaClient({ datasourceUrl: url });
@@ -178,8 +179,31 @@ describe.skipIf(!url)("계정 보호 중 새 기기 로그인 (DB)", () => {
     expect(await login({ code: state.codes[1].code, codeId: first })).toMatchObject({ id: user.id });
   });
 
+  it.each([
+    ["한 시간에 5통", 5, 0],
+    ["하루에 10통", 10, 2 * 60 * 60_000],
+  ])("새 번호는 계정마다 %s까지만 보내고, 넘으면 메일 없이 같은 응답을 준다", async (_, max, age) => {
+    const later = () => db.emailVerification.updateMany({ where: { email }, data: { createdAt: new Date(Date.now() - 5 * 60_000) } });
+    const { key } = loginCodeMailRule(email);
+    await db.rateLimitHit.createMany({ data: Array.from({ length: max - 1 }, () => ({ key, createdAt: new Date(Date.now() - age) })) });
+    const sent = await requestLoginCode(email);
+    await flush();
+    expect(state.codes).toHaveLength(1); // 상한까지는 보낸다
+    await later();
+    const over = await requestLoginCode(email);
+    await flush();
+    expect(state.codes).toHaveLength(1);
+    expect(await db.rateLimitHit.count({ where: { key } })).toBe(max);
+    const missing = await requestLoginCode("nobody@ldt.test");
+    const same = { ok: true, data: { id: expect.stringMatching(/^[0-9a-f-]{36}$/), down: null } };
+    for (const res of [sent, over, missing]) expect(res).toEqual(same);
+    // 이미 받은 번호는 그대로 쓸 수 있다
+    expect(await login({ code: state.codes[0].code, codeId: over.ok ? over.data!.id : "" })).toMatchObject({ id: user.id });
+  });
+
   it("맞는 번호로 비밀번호를 확인하는 횟수는 요청과 IP가 달라도 계정마다 제한하고, 틀린 번호는 그 횟수에 넣지 않는다", async () => {
-    const ip = (n: number) => void (state.ip = `203.0.113.${n}`);
+    const net = state.ip.split(":").slice(0, 3).join(":"); // 실행마다 다른 대역, n마다 다른 /64
+    const ip = (n: number) => void (state.ip = `${net}:${n}::1`);
     await request();
     const { code } = state.codes[0];
     for (let i = 0; i < 3; i++) {
