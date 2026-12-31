@@ -138,6 +138,48 @@ test("로그아웃하면 이 브라우저에 남은 메모 임시저장을 지�
   expect(await keys()).toEqual([]);
 });
 
+test("이미 끝난 세션에서 로그아웃하면 메모 임시저장을 남기고, 다른 사용자가 로그인하면 지운다", async ({ page, browser }) => {
+  const id = uid();
+  const [email, email2] = [`k${id}@e2e.test`, `l${id}@e2e.test`];
+  // 두 번째 사용자는 다른 브라우저에서 미리 가입해 둔다
+  await signup(await (await browser.newContext()).newPage(), `다음${id}`, email2);
+  await signup(page, `남김${id}`, email);
+  const { id: userId } = await db.user.findUniqueOrThrow({ where: { email } });
+  const stored = () => page.evaluate((k) => localStorage.getItem(k), `allo:memo-drafts:${userId}`);
+  const other = await otherDevice(browser, email);
+
+  await go(page, "/memos");
+  await page.getByRole("button", { name: "새 메모" }).click();
+  await page.getByRole("dialog").getByLabel("제목").fill(`초안 ${id}`);
+  await page.getByRole("dialog").getByPlaceholder("작업 노트", { exact: false }).fill(`쓰던 내용 ${id}`);
+  other.on("dialog", (d) => d.accept());
+  await go(other, "/settings");
+  await other.getByRole("button", { name: "모든 기기에서 로그아웃" }).click();
+  await expect(other).toHaveURL(/\/login/);
+
+  await page.getByRole("dialog").getByRole("button", { name: "저장", exact: true }).click();
+  await expect(page.getByText("다시 로그인해 주세요", { exact: false }).first()).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "닫기", exact: true }).last().click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await logout(page);
+  expect(await stored()).toContain(`쓰던 내용 ${id}`);
+  await expect.poll(stored).toContain("leftAt");
+
+  await submitLogin(page, email, "password123!");
+  await expect(page).toHaveURL(/\/today/);
+  await go(page, "/memos");
+  await expect(page.getByRole("region", { name: "임시 저장" })).toContainText(`쓰던 내용 ${id}`);
+  expect(await stored()).not.toContain("leftAt");
+
+  // 다시 끝난 세션으로 만든 뒤 로그아웃하고, 이번에는 다른 사용자가 로그인한다
+  await db.user.update({ where: { id: userId }, data: { sessionVersion: { increment: 1 } } });
+  await logout(page);
+  expect(await stored()).toContain(`쓰던 내용 ${id}`);
+  await submitLogin(page, email2, "password123!");
+  await expect(page).toHaveURL(/\/today/);
+  await expect.poll(stored).toBeNull();
+});
+
 test("끝난 세션으로 초대 링크를 열어도 로그인하면 초대로 돌아온다", async ({ page, browser }) => {
   const id = uid();
   const email = `i${id}@e2e.test`;

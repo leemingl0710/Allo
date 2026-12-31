@@ -5,6 +5,7 @@ import { getSidebarProjects, getUnreadCount } from "@/server/queries";
 import { Sidebar } from "@/components/layout/sidebar";
 import { SearchBox } from "@/components/layout/search-box";
 import { HeaderActions } from "@/components/layout/header-actions";
+import { ClaimDrafts } from "@/components/memo/draft-cleanup";
 import { PushSync } from "@/components/notifications/push-sync";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -23,6 +24,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </main>
       </div>
       <PushSync userId={user.id} />
+      <ClaimDrafts userId={user.id} />
       <Suspense>
         <WelcomeNotice name={user.name} />
       </Suspense>

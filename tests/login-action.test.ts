@@ -12,7 +12,7 @@ vi.mock("@/auth", async () => {
       super();
     }
   }
-  return { signIn, signOut: vi.fn(), LoginLimitedError };
+  return { signIn, signOutByUser: vi.fn(), liveUserId: vi.fn(), LoginLimitedError };
 });
 
 const login = async (error: Error) => {

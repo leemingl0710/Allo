@@ -170,7 +170,7 @@ export function PasswordForm({ userId }: { userId: string }) {
   );
 }
 
-export function LogoutAllForm({ userId }: { userId: string }) {
+export function LogoutAllForm() {
   const [busy, setBusy] = useState(false);
   return (
     <form
@@ -179,7 +179,7 @@ export function LogoutAllForm({ userId }: { userId: string }) {
         e.preventDefault();
         if (!confirm("이 기기를 포함해 모든 기기에서 로그아웃할까요?")) return;
         setBusy(true);
-        const res = await endSession(userId, logoutAllDevices).finally(() => setBusy(false));
+        const res = await endSession(logoutAllDevices).finally(() => setBusy(false));
         handleResult(res);
       }}
     >
@@ -193,7 +193,7 @@ export function LogoutAllForm({ userId }: { userId: string }) {
 
 type Shared = { id: string; name: string; members: { role: Role; user: { id: string; name: string; email: string } }[] };
 
-export function WithdrawForm({ userId, shared }: { userId: string; shared: Shared[] }) {
+export function WithdrawForm({ shared }: { shared: Shared[] }) {
   const [password, setPassword] = useState("");
   const [agree, setAgree] = useState(false);
   const [decisions, setDecisions] = useState<Record<string, string>>(() =>
@@ -221,7 +221,7 @@ export function WithdrawForm({ userId, shared }: { userId: string; shared: Share
           e.preventDefault();
           if (!confirm("정말 탈퇴할까요? 이 작업은 되돌릴 수 없습니다.")) return;
           setBusy(true);
-          const res = await endSession(userId, () => deleteAccount({ password, decisions }));
+          const res = await endSession(() => deleteAccount({ password, decisions }));
           setBusy(false);
           handleResult(res);
         }}
