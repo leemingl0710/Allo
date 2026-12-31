@@ -143,7 +143,7 @@ test("끝난 세션으로 초대 링크를 열어도 로그인하면 초대로 �
   const email = `i${id}@e2e.test`;
   await signup(page, `초대${id}`, email);
   const code = makeInviteCode(randomBytes);
-  const company = await db.company.create({ data: { name: `회사${id}`, inviteCode: code } });
+  const company = await db.company.create({ data: { name: `회사${id}`, inviteCode: code, inviteExpiresAt: new Date(Date.now() + 86_400_000) } });
   const other = await otherDevice(browser, email);
   const { id: userId } = await db.user.update({ where: { email }, data: { sessionVersion: { increment: 1 } } });
   await go(other, `/join/${code}`);
