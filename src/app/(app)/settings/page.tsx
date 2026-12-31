@@ -16,7 +16,7 @@ import {
   MyHireDateForm,
 } from "@/components/settings/company-forms";
 import { Card, PageHeader } from "@/components/ui";
-import { PasswordForm, ProfileForm, WithdrawForm } from "@/components/settings/settings-forms";
+import { LogoutAllForm, PasswordForm, ProfileForm, WithdrawForm } from "@/components/settings/settings-forms";
 import { PushToggle } from "@/components/notifications/push-toggle";
 import { ScrollToHash } from "@/components/scroll-to-hash";
 
@@ -33,7 +33,7 @@ export default async function SettingsPage() {
       select: {
         ...leaveEnabledSelect,
         hireDate: true,
-        company: { select: { name: true, inviteCode: true, leaveEnabled: true, _count: { select: { members: true } } } },
+        company: { select: { name: true, inviteCode: true, inviteExpiresAt: true, leaveEnabled: true, _count: { select: { members: true } } } },
       },
     }),
     // 회사 구성원이면 회사 기준, 개인 계정이면 본인 기준
@@ -52,7 +52,11 @@ export default async function SettingsPage() {
       </Card>
       <Card className="p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold">비밀번호</h2>
-        <PasswordForm />
+        <PasswordForm userId={user.id} />
+      </Card>
+      <Card className="p-4 sm:p-5">
+        <h2 className="mb-4 text-sm font-semibold">로그인한 기기</h2>
+        <LogoutAllForm />
       </Card>
       <Card className="p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold">브라우저 푸시 알림</h2>
@@ -118,7 +122,11 @@ export default async function SettingsPage() {
             <h3 className="mb-4 text-sm font-semibold">회사 이름 · 초대</h3>
             <div className="space-y-4">
               <CompanyNameForm name={company.name} />
-              <InvitePanel inviteCode={company.inviteCode} />
+              <InvitePanel
+                inviteCode={company.inviteCode}
+                expiresAt={company.inviteExpiresAt?.toISOString() ?? null}
+                expired={!company.inviteExpiresAt || company.inviteExpiresAt <= new Date()}
+              />
             </div>
           </Card>
           <Card className="p-4 sm:p-5">

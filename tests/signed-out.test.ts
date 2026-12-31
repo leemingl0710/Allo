@@ -1,6 +1,17 @@
 import { encode } from "next-auth/jwt";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addSignedOut, isSessionCookie, sessionId, SIGNED_OUT_LIMIT, signedOutIds } from "@/lib/signed-out";
+import {
+  addSignedOut,
+  hashSecret,
+  isSessionCookie,
+  reissuedSessionCookies,
+  RENEWED_SESSION_COOKIE,
+  restoredSessionCookie,
+  sessionId,
+  sessionToken,
+  SIGNED_OUT_LIMIT,
+  signedOutIds,
+} from "@/lib/signed-out";
 
 const SECRET = "test-secret";
 const NAME = "authjs.session-token";
@@ -40,6 +51,55 @@ describe("sessionId", () => {
   it("세션이 없거나 풀 수 없으면 null", async () => {
     expect(await sessionId(new Headers())).toBeNull();
     expect(await sessionId(new Headers({ cookie: `${NAME}=broken` }))).toBeNull();
+  });
+});
+
+describe("비밀번호를 바꾼 기기의 세션 되돌리기", () => {
+  beforeEach(() => vi.stubEnv("AUTH_SECRET", SECRET));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([NAME, `__Secure-${NAME}`])("예전 세션으로 덮어쓰였으면 새로 발급한 세션을 되돌린다 (%s)", async (name) => {
+    const old = await cookie({ uid: "u", sid: "s1", sv: 1 }, name);
+    const [session, renewed] = await reissuedSessionCookies(old, 2);
+    expect([session.name, renewed.name]).toEqual([name, RENEWED_SESSION_COOKIE]);
+    const restored = await restoredSessionCookie(old, renewed.value);
+    expect(restored).toMatchObject({ name, options: session.options });
+    const read = (c: { value: string }) => sessionToken(new Headers({ cookie: `${name}=${c.value}` }));
+    expect(await read(restored!)).toMatchObject({ uid: "u", sv: 2, sid: (await read(session))!.sid });
+  });
+
+  it("같거나 더 새로운 세션, 다른 사용자의 세션, 세션이 없는 요청은 그대로 둔다", async () => {
+    const [, renewed] = await reissuedSessionCookies(await cookie({ uid: "u", sid: "s1", sv: 1 }), 2);
+    for (const token of [{ uid: "u", sv: 2 }, { uid: "u", sv: 3 }, { uid: "other", sv: 1 }])
+      expect(await restoredSessionCookie(await cookie(token), renewed.value)).toBeNull();
+    expect(await restoredSessionCookie(new Headers(), renewed.value)).toBeNull();
+  });
+
+  it("쿠키가 없거나 풀 수 없으면 되돌리지 않는다", async () => {
+    const old = await cookie({ uid: "u", sid: "s1", sv: 1 });
+    const forged = await encode({ token: { uid: "u", sv: 2 }, secret: "other-secret", salt: RENEWED_SESSION_COOKIE });
+    for (const value of [undefined, "broken", forged]) expect(await restoredSessionCookie(old, value)).toBeNull();
+  });
+});
+
+describe("hashSecret", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("AUTH_SECRET을 가장 먼저 쓰고, 없으면 Auth.js가 쓰는 다른 이름의 값을 쓴다", () => {
+    vi.stubEnv("AUTH_SECRET", "main");
+    vi.stubEnv("NEXTAUTH_SECRET", "old");
+    vi.stubEnv("AUTH_SECRET_1", "rotated");
+    expect(hashSecret()).toBe("main");
+    vi.stubEnv("AUTH_SECRET", undefined);
+    expect(hashSecret()).toBe("old");
+    vi.stubEnv("NEXTAUTH_SECRET", undefined);
+    expect(hashSecret()).toBe("rotated");
+  });
+
+  it.each([undefined, ""])("비밀값이 없으면(%s) 오류를 낸다", (value) => {
+    vi.stubEnv("AUTH_SECRET", value);
+    vi.stubEnv("NEXTAUTH_SECRET", undefined);
+    expect(() => hashSecret()).toThrow(/AUTH_SECRET/);
   });
 });
 

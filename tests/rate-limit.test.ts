@@ -1,14 +1,20 @@
+import type { Prisma } from "@prisma/client";
 import { describe, expect, it } from "vitest";
 import {
   checkFailureLimit,
   clientIp,
+  currentPasswordRules,
   ipBucket,
+  loginRules,
+  MAIL_DOWN_MESSAGE,
   MAIL_FAILURE_LIMITS,
   MAIL_LIMITS,
+  MAIL_PAUSE_RULE,
   mailFailureRules,
   mailRules,
   pruneRateLimit,
   type RateRule,
+  usernameRules,
   refundRateLimit,
   takeRateLimit as takeHits,
   TOTAL_LIMIT_MESSAGE,
@@ -21,17 +27,27 @@ const HOUR = 60 * MIN;
 const T0 = new Date("2026-12-29T00:00:00Z").getTime();
 const at = (ms: number) => new Date(T0 + ms);
 
-type Tx = Parameters<typeof takeHits>[0];
+type Tx = Pick<Prisma.TransactionClient, "$queryRaw" | "rateLimitHit">;
 type Hit = { id?: string; key: string; createdAt: Date };
 
 /** 걸렸을 때의 안내 문구만 (통과하면 null) */
 const takeRateLimit = async (tx: Tx, rules: RateRule[], now: Date) => (await takeHits(tx, rules, now)).limited;
 
-/** 기록을 메모리에 두는 가짜 트랜잭션 */
+/** 기록을 메모리에 두는 가짜 트랜잭션. $queryRaw는 DB 함수 take_rate_limit을 흉내 낸다 (진짜 함수는 rate-limit.db.test.ts에서 확인) */
 function fakeTx() {
   const rows: Hit[] = [];
   const tx = {
-    $executeRaw: async () => 0,
+    $queryRaw: async (_sql: TemplateStringsArray, rulesJson: string, now: string) => {
+      const t = new Date(now);
+      const rules: (Pick<RateRule, "key" | "windows"> & { id: string })[] = JSON.parse(rulesJson);
+      for (const [rule_index, { key, windows }] of rules.entries()) {
+        const hits = rows.filter((r) => r.key === key).map((r) => r.createdAt);
+        const wait_ms = waitFor(hits.sort((a, b) => b.getTime() - a.getTime()), windows, t);
+        if (wait_ms > 0) return [{ rule_index, wait_ms }];
+      }
+      rows.push(...rules.map(({ id, key }) => ({ id, key, createdAt: t })));
+      return [];
+    },
     rateLimitHit: {
       findMany: async ({ where, take }: { where: { key: string; createdAt: { gt: Date } }; take: number }) =>
         rows
@@ -88,6 +104,87 @@ describe("사용자별 제한", () => {
   });
 });
 
+describe("로그인 · 현재 비밀번호 제한", () => {
+  const login = (ip: string, account: string, realMail = true) => loginRules({ ip, account, realMail });
+
+  it("한 IP에서 한 계정에 10분에 10번까지, 다른 계정과 다른 IP는 영향이 없다", async () => {
+    const { tx } = fakeTx();
+    for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, login(ipOf(1), "u1"), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(1), "u1"), at(MIN))).toBe("로그인 시도가 너무 많습니다. 9분 후에 다시 시도해 주세요.");
+    expect(await takeRateLimit(tx, login(ipOf(1), "u2"), at(MIN))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(2), "u1"), at(MIN))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(1), "u1"), at(10 * MIN))).toBeNull();
+  });
+
+  it("계정 전체로는 IP가 달라도 한 시간에 50번까지 받는다", async () => {
+    const { tx } = fakeTx();
+    for (let i = 0; i < 50; i++) expect(await takeRateLimit(tx, login(ipOf(i), "u1"), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, login(ipOf(60), "u1"), at(0))).toMatch(/^로그인 시도가 너무 많습니다/);
+    expect(await takeRateLimit(tx, login(ipOf(60), "u1"), at(HOUR))).toBeNull();
+  });
+
+  describe("로그인한 적 있는 기기", () => {
+    const known = (ip: string, account: string, deviceId = "d1") => loginRules({ ip, account, realMail: true, deviceId });
+
+    it("계정 전체 제한이 차도 받고, 계정 전체 횟수에도 더하지 않는다", async () => {
+      const { tx } = fakeTx();
+      for (let i = 0; i < 49; i++) await takeRateLimit(tx, login(ipOf(i), "u1"), at(0));
+      for (let i = 0; i < 5; i++) expect(await takeRateLimit(tx, known(ipOf(100), "u1"), at(0))).toBeNull();
+      expect(await takeRateLimit(tx, login(ipOf(60), "u1"), at(0))).toBeNull(); // 50번째
+      expect(await takeRateLimit(tx, login(ipOf(61), "u1"), at(0))).toMatch(/^로그인 시도가 너무 많습니다/);
+      expect(await takeRateLimit(tx, known(ipOf(100), "u1"), at(0))).toBeNull();
+    });
+
+    it("같은 IP에서 IP 제한이나 IP와 계정 조합 제한이 차도 받고, 처음 보는 기기는 막는다", async () => {
+      const ip = fakeTx().tx;
+      for (let i = 0; i < 30; i++) await takeRateLimit(ip, login(ipOf(1), `u${i}`), at(0));
+      expect(await takeRateLimit(ip, login(ipOf(1), "u99"), at(0))).toMatch(/10분 후/);
+      expect(await takeRateLimit(ip, known(ipOf(1), "u99"), at(0))).toBeNull();
+
+      const pair = fakeTx().tx;
+      for (let i = 0; i < 10; i++) await takeRateLimit(pair, login(ipOf(1), "u1"), at(0));
+      expect(await takeRateLimit(pair, login(ipOf(1), "u1"), at(0))).toMatch(/10분 후/);
+      expect(await takeRateLimit(pair, known(ipOf(1), "u1"), at(0))).toBeNull();
+    });
+
+    it("IP를 바꿔도 기기 하나에서 10분에 10번 · 한 시간에 20번까지만 받는다", async () => {
+      const { tx } = fakeTx();
+      for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, known(ipOf(i), "u1"), at(0))).toBeNull();
+      expect(await takeRateLimit(tx, known(ipOf(60), "u1"), at(0))).toBe("로그인 시도가 너무 많습니다. 10분 후에 다시 시도해 주세요.");
+      expect(await takeRateLimit(tx, known(ipOf(60), "u1", "d2"), at(0))).toBeNull();
+      for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, known(ipOf(i), "u1"), at(10 * MIN))).toBeNull();
+      expect(await takeRateLimit(tx, known(ipOf(60), "u1"), at(20 * MIN))).toMatch(/40분 후/);
+    });
+  });
+
+  it("IP는 계정이 달라도 10분에 30번까지 받는다", async () => {
+    const { tx } = fakeTx();
+    for (let i = 0; i < 30; i++) expect(await takeRateLimit(tx, login("203.0.113.7", `u${i}`), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, login("203.0.113.7", "u99"), at(0))).toMatch(/^로그인 시도가 너무 많습니다\. 10분 후/);
+  });
+
+  it("개발용 메일함의 localhost 요청은 IP로 세지 않고 계정으로만 센다", () => {
+    expect(login("127.0.0.1", "u1", false).map((r) => r.key.split(":")[0])).toEqual(["login-account-ip", "login-account"]);
+    expect(login("127.0.0.1", "u1").map((r) => r.key.split(":")[0])).toEqual(["login-ip", "login-account-ip", "login-account"]);
+  });
+
+  it("아이디 중복 확인은 IP별로 10분에 30번까지 받고, 개발용 메일함의 localhost는 세지 않는다", async () => {
+    const { tx } = fakeTx();
+    const rules = usernameRules({ ip: "203.0.113.7", realMail: true });
+    for (let i = 0; i < 30; i++) expect(await takeRateLimit(tx, rules, at(0))).toBeNull();
+    expect(await takeRateLimit(tx, rules, at(0))).toBe("요청이 너무 많습니다. 10분 후에 다시 시도해 주세요.");
+    expect(usernameRules({ ip: "::1", realMail: false })).toEqual([]);
+  });
+
+  it("현재 비밀번호는 사용자별로 10분에 10번까지, 로그인과 따로 센다", async () => {
+    const { tx } = fakeTx();
+    for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, currentPasswordRules("u1"), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, currentPasswordRules("u1"), at(0))).toBe("비밀번호를 여러 번 잘못 입력했습니다. 10분 후에 다시 시도해 주세요.");
+    expect(await takeRateLimit(tx, currentPasswordRules("u2"), at(0))).toBeNull();
+    expect(await takeRateLimit(tx, login("203.0.113.7", "u1"), at(0))).toBeNull();
+  });
+});
+
 describe("전체 발송량 상한", () => {
   const send = (tx: Tx, n: number, ms: number) => takeRateLimit(tx, mailRules({ ip: ipOf(n), realMail: true }), at(ms));
 
@@ -121,7 +218,27 @@ describe("발송 실패 되돌리기", () => {
     const before = rows.map((r) => r.id);
     await failOnce(tx, 0);
     expect(rows.slice(0, 3).map((r) => r.id)).toEqual(before);
-    expect(rows.slice(3).map((r) => r.key.split(":")[0])).toEqual(["fail-ip", "fail-user", "fail-email"]);
+    expect(rows.slice(3).map((r) => r.key.split(":")[0])).toEqual(["fail-ip", "fail-user", "fail-email", "mail"]);
+  });
+
+  it("IP와 주소가 모두 달라도 서비스 전체 실패 상한에서 막고, 10분이 지나면 풀린다", async () => {
+    const { tx } = fakeTx();
+    const rules = (n: number) => mailFailureRules({ ip: ipOf(n), realMail: true, email: `t${n}@example.test` });
+    const { max } = MAIL_FAILURE_LIMITS.total[0];
+    for (let i = 0; i < max; i++) {
+      expect(await checkFailureLimit(tx, rules(i), at(0))).toBeNull();
+      await refundRateLimit(tx, [], rules(i), at(0));
+    }
+    expect(await checkFailureLimit(tx, rules(max), at(10 * MIN - 1))).toBe(MAIL_DOWN_MESSAGE);
+    expect(await checkFailureLimit(tx, rules(max), at(10 * MIN))).toBeNull();
+  });
+
+  it("발송을 멈추면 5분 동안 막고 저절로 풀린다", async () => {
+    const { tx } = fakeTx();
+    expect(await checkFailureLimit(tx, [MAIL_PAUSE_RULE], at(0))).toBeNull();
+    await refundRateLimit(tx, [], [MAIL_PAUSE_RULE], at(0));
+    expect(await checkFailureLimit(tx, [MAIL_PAUSE_RULE], at(5 * MIN - 1))).toBe(MAIL_DOWN_MESSAGE);
+    expect(await checkFailureLimit(tx, [MAIL_PAUSE_RULE], at(5 * MIN))).toBeNull();
   });
 
   it("실패가 상한만큼 쌓이면 막고, 창이 지나면 풀린다", async () => {

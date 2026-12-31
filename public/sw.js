@@ -13,6 +13,8 @@ self.addEventListener("push", (event) => {
       icon: "/icon.svg",
       badge: "/icon.svg",
       data: { link: data.link },
+      // 응답이 늦어 다시 보낸 같은 알림은 새로 쌓지 않고 바꿔 놓는다
+      ...(data.tag ? { tag: data.tag } : {}),
     }),
   );
 });

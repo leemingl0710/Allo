@@ -16,8 +16,8 @@ import {
 import { toMemoPage } from "@/server/dto";
 import { getRole } from "@/lib/authz";
 import { parseDoneLimit } from "@/lib/done-limit";
-import { parseMemoFilter } from "@/lib/memo-list";
 import { can, type Role } from "@/lib/permissions";
+import { parseProjectParams, type ProjectParams, type ProjectTab } from "@/lib/search-params";
 import { STATUS_META, STATUS_ORDER } from "@/lib/constants";
 import { dday, displayEnd, formatRange } from "@/lib/dates";
 import { Card, ColorDot, Empty, PageHeader, ProgressBar } from "@/components/ui";
@@ -38,15 +38,12 @@ const TABS = [
   { key: "todos", label: "할 일" },
   { key: "memos", label: "메모" },
   { key: "members", label: "멤버" },
-] as const;
+] as const satisfies { key: ProjectTab; label: string }[];
 
-type TabKey = (typeof TABS)[number]["key"];
-
-type SearchParams = { tab?: string; q?: string; kind?: string; done?: string };
-type TabContext = { id: string; userId: string; role: Role; canEdit: boolean; doneLimit: number; sp: SearchParams };
+type TabContext = { id: string; userId: string; role: Role; canEdit: boolean; doneLimit: number; sp: ProjectParams };
 
 /** 탭마다 필요한 것만 조회해서 그린다. 컴포넌트로 두면 제목 줄 조회가 끝난 뒤에야 시작하므로, 함수로 두고 함께 시작한다. */
-const TAB_BODY: Record<TabKey, (c: TabContext) => Promise<ReactElement>> = {
+const TAB_BODY: Record<ProjectTab, (c: TabContext) => Promise<ReactElement>> = {
   overview: overviewTab,
   board: boardTab,
   gantt: ganttTab,
@@ -60,15 +57,14 @@ export default async function ProjectPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<SearchParams>;
+  searchParams: Promise<unknown>;
 }) {
-  const [{ id }, sp] = await Promise.all([params, searchParams]);
+  const [{ id }, rawParams] = await Promise.all([params, searchParams]);
+  const sp = parseProjectParams(rawParams);
+  const { tab } = sp;
   const user = await requireUser();
   const role = await getRole(user.id, id);
   if (!role) notFound();
-  // 예전 '달력' 탭 링크는 간트차트로 보낸다
-  const wanted = sp.tab === "calendar" ? "gantt" : sp.tab;
-  const tab = TABS.find((t) => t.key === wanted)?.key ?? "overview";
   // 탭 본문은 제목 줄과 함께 조회를 시작하되 기다리지 않고, 다 되면 이어서 내려보낸다
   const body = TAB_BODY[tab]({ id, userId: user.id, role, canEdit: can(role, "editContent"), doneLimit: parseDoneLimit(sp.done), sp });
   body.catch(() => {}); // 제목 줄이 먼저 실패하면 받는 곳이 없다. 본문의 실패는 아래 Suspense 안에서 드러난다
@@ -221,7 +217,7 @@ async function todosTab({ id, canEdit, doneLimit }: TabContext) {
 }
 
 async function memosTab({ id, userId, role, canEdit, sp }: TabContext) {
-  const filter = { ...parseMemoFilter({ q: sp.q, kind: sp.kind }), projectId: id };
+  const filter = { q: sp.q || undefined, kind: sp.kind, projectId: id };
   const [memos, projects, events] = await Promise.all([getMemoPage(userId, filter), getSidebarProjects(userId), getProjectEventOptions(id)]);
   return (
     <MemoBoard
@@ -238,7 +234,7 @@ async function memosTab({ id, userId, role, canEdit, sp }: TabContext) {
 }
 
 async function membersTab({ id, userId, role }: TabContext) {
-  const { members, invites } = await getProjectMembers(id);
+  const { members, invites } = await getProjectMembers(id, role);
   return (
     <MembersPanel
       projectId={id}

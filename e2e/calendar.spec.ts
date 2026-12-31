@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { db } from "./db";
-import { createProject, go, signup, uid } from "./helpers";
+import { createProject, go, logout, signup, uid } from "./helpers";
 
 test.afterAll(() => db.$disconnect());
 
@@ -392,8 +392,7 @@ test("GET /api/calendar: 로그인이 필요하고, 볼 수 없는 프로젝트�
   // 로그아웃한 세션은 쿠키가 되살아나도 읽지 못한다
   const revived = (await owner.context().cookies()).filter((c) => c.name.includes("session-token"));
   expect(revived.length).toBeGreaterThan(0);
-  await go(owner, "/logout");
-  await expect(owner).toHaveURL(/\/login/);
+  await logout(owner);
   await owner.context().addCookies(revived);
   expect((await owner.request.get(url)).url()).toContain("/login");
 });

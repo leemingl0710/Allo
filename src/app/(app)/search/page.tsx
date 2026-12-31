@@ -5,6 +5,7 @@ import { searchAll } from "@/server/search";
 import { Badge, Card, ColorDot, PageHeader } from "@/components/ui";
 import { MEMO_KIND_META, STATUS_META } from "@/lib/constants";
 import { formatDate, formatDateTime } from "@/lib/dates";
+import { parseSearchParams } from "@/lib/search-params";
 
 export const metadata = { title: "검색 · Allo" };
 
@@ -29,8 +30,8 @@ function snippet(text: string, q: string, len = 80) {
   return (s > 0 ? "…" : "") + text.slice(s, s + len) + (s + len < text.length ? "…" : "");
 }
 
-export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
-  const q = ((await searchParams).q ?? "").trim();
+export default async function SearchPage({ searchParams }: { searchParams: Promise<unknown> }) {
+  const { q } = parseSearchParams(await searchParams);
   const user = await requireUser();
   const r = await searchAll(user.id, q);
   const total = r.projects.length + r.events.length + r.todos.length + r.memos.length;

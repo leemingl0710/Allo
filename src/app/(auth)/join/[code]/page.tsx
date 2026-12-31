@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { auth } from "@/auth";
+import { redirect } from "next/navigation";
+import { auth, isLiveSession } from "@/auth";
 import { db } from "@/lib/db";
-import { isInviteCode } from "@/lib/company";
+import { activeInvite, isInviteCode } from "@/lib/company";
 import { AuthCard } from "../../auth-card";
 import { getLeaveSummary, hasPersonalLeave } from "@/server/leave";
 import { formatDays } from "@/lib/leave";
@@ -14,11 +15,14 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
   const { code } = await params;
   const [session, company] = await Promise.all([
     auth(),
-    isInviteCode(code) ? db.company.findUnique({ where: { inviteCode: code }, select: { id: true, name: true, leaveEnabled: true } }) : null,
+    isInviteCode(code) ? db.company.findUnique({ where: activeInvite(code), select: { id: true, name: true, leaveEnabled: true } }) : null,
   ]);
-  const me = session?.user?.id
-    ? await db.user.findUnique({ where: { id: session.user.id }, select: { companyId: true, company: { select: { name: true } } } })
+  const found = session?.user?.id
+    ? await db.user.findUnique({ where: { id: session.user.id }, select: { companyId: true, sessionVersion: true, company: { select: { name: true } } } })
     : null;
+  const me = found && (await isLiveSession(session!, found)) ? found : null;
+  // 끝난 세션의 쿠키가 남아 있으면 로그인 화면이 열리지 않아 초대가 끊긴다. 먼저 지우고 돌아온다
+  if (session && !me && isInviteCode(code)) redirect(`/logout?next=/join/${code}`);
   // 개인 계정으로 쓰던 연차가 있으면 합류할 때 이어갈지 새로 시작할지 고르게 한다
   const personal =
     me && !me.companyId && company && (await hasPersonalLeave(db, session!.user!.id!))

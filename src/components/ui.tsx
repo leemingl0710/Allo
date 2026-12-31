@@ -4,6 +4,7 @@ import clsx, { type ClassValue } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { isOverToast } from "@/components/toast";
 
 // globals.css @theme에 더한 이름을 알려 줘야 text-label과 text-white 같은 조합을 서로 다른 종류로 본다
 const twMerge = extendTailwindMerge({ extend: { theme: { text: ["label"], shadow: ["control", "card", "raised", "pop", "modal"] } } });
@@ -159,7 +160,7 @@ export function Modal({
           if (d && openRef.current && !d.open) d.showModal();
         });
       }}
-      onClick={(e) => e.target === ref.current && onClose()}
+      onClick={(e) => e.target === ref.current && !isOverToast(e.clientX, e.clientY) && onClose()}
       className={clsx(
         "allo-dialog m-auto max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto overscroll-contain rounded-2xl p-0 text-slate-900 shadow-modal",
         "max-sm:mb-0 max-sm:w-full max-sm:max-w-none max-sm:rounded-b-none",

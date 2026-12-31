@@ -3,13 +3,15 @@
 import clsx from "clsx";
 import { Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
 import { unstable_rethrow, usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createMemo, deleteMemo, getEditableMemo, getMemo, loadMoreMemos, toggleMemoPin, updateMemo } from "@/server/actions/memos";
 import { MoreButton } from "@/components/more-button";
 import { Badge, Button, ColorDot, Empty, Field, Input, Modal, Select, Textarea, metaText, modalFooter } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
+import { useStableCallback } from "@/components/use-stable-callback";
 import { MEMO_KIND_META } from "@/lib/constants";
 import { formatDateTime } from "@/lib/dates";
+import { draftsKey, readStoredDrafts } from "@/lib/memo-drafts";
 import { MEMO_PAGE_MAX, MEMO_PAGE_SIZE, type MemoCursor, type MemoFilter } from "@/lib/memo-list";
 import type { ProjectOption } from "@/components/event/types";
 
@@ -58,16 +60,9 @@ function isDraft(v: unknown): v is MemoDraft {
   );
 }
 
-/** 저장소 값이 깨져 있어도 화면이 죽지 않도록 형식이 맞는 초안만 돌려준다. */
+/** 저장소 값이 깨져 있어도 화면이 죽지 않도록 형식이 맞는 초안만 돌려준다. 남겨 둔 기한이 지난 초안은 없는 것으로 본다. */
 function readDrafts(key: string): Drafts {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(localStorage.getItem(key) ?? "{}");
-  } catch {
-    return {};
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-  return Object.fromEntries(Object.entries(parsed).filter(([, d]) => isDraft(d))) as Drafts;
+  return Object.fromEntries(Object.entries(readStoredDrafts(key) ?? {}).filter(([, d]) => isDraft(d))) as Drafts;
 }
 
 export function MemoBoard({
@@ -93,10 +88,9 @@ export function MemoBoard({
   const router = useRouter();
   const path = usePathname();
   const params = useSearchParams();
-  const [q, setQ] = useState(params.get("q") ?? "");
   const openId = params.get("open");
   const [editing, setEditing] = useState<MemoDTO | "new" | null>(null);
-  const storageKey = `allo:memo-drafts:${userId}`;
+  const storageKey = draftsKey(userId);
   const [drafts, setDrafts] = useState<Drafts>({});
   const [openingDraft, setOpeningDraft] = useState(false);
   /** 본문을 읽는 중인 메모 */
@@ -235,19 +229,12 @@ export function MemoBoard({
     }
   }
 
+  const onOpen = useStableCallback((id: string) => void openMemo(id));
+
   return (
     <div className="space-y-4 max-sm:pb-20">
       <div className="flex flex-wrap items-center gap-2">
-        <form
-          className="relative min-w-0 flex-1 basis-full sm:basis-56"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setParam("q", q.trim());
-          }}
-        >
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="메모 키워드 검색 (Enter)" className="pl-9" aria-label="메모 검색" />
-        </form>
+        <MemoSearch initial={params.get("q") ?? ""} onSearch={(q) => setParam("q", q)} />
         {showFilters && (
           <>
             <Select value={params.get("kind") ?? ""} onChange={(e) => setParam("kind", e.target.value)} className="w-[calc(33%-0.35rem)] sm:w-auto" aria-label="종류">
@@ -312,7 +299,7 @@ export function MemoBoard({
         <Empty>{params.get("q") ? "검색 결과가 없습니다." : "메모가 없습니다."}</Empty>
       )}
       {/* 검색 조건이 바뀌면 펼쳐 둔 목록을 버리고 첫 페이지부터 */}
-      <MemoList key={JSON.stringify(filter)} page={page} filter={filter} openingId={openingId} onOpen={(id) => void openMemo(id)} />
+      <MemoList key={JSON.stringify(filter)} page={page} filter={filter} openingId={openingId} onOpen={onOpen} />
 
       {editing && (
         <MemoEditor
@@ -327,6 +314,23 @@ export function MemoBoard({
         />
       )}
     </div>
+  );
+}
+
+/** 검색칸. 글자를 칠 때마다 아래 카드까지 다시 그리지 않게 검색어를 여기에만 둔다 */
+function MemoSearch({ initial, onSearch }: { initial: string; onSearch: (q: string) => void }) {
+  const [q, setQ] = useState(initial);
+  return (
+    <form
+      className="relative min-w-0 flex-1 basis-full sm:basis-56"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onSearch(q.trim());
+      }}
+    >
+      <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="메모 키워드 검색 (Enter)" className="pl-9" aria-label="메모 검색" />
+    </form>
   );
 }
 
@@ -390,8 +394,7 @@ function MemoList({ page, filter, openingId, onOpen }: { page: MemoPage; filter:
     // memos는 page와 more에서 나온다
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, more]);
-  async function togglePin(m: MemoListItem) {
-    const pinned = !m.pinned;
+  const togglePin = useStableCallback(async (m: MemoListItem, pinned: boolean) => {
     setPins((prev) => ({ ...prev, [m.id]: { pinned } }));
     const settle = (saved: boolean) =>
       setPins((prev) => {
@@ -409,13 +412,13 @@ function MemoList({ page, filter, openingId, onOpen }: { page: MemoPage; filter:
       unstable_rethrow(e); // 로그인이 풀려 다른 화면으로 보내는 응답은 Next에 맡긴다
       toast("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "error");
     }
-  }
+  });
   // 방금 바꾼 메모는 서버 정렬(최근 수정 순)처럼 묶음의 맨 앞에 둔다
   const shown = memos
-    .map((m) => (pins[m.id] ? { ...m, pinned: pins[m.id].pinned } : m))
-    .sort((a, b) => Number(!!pins[b.id]) - Number(!!pins[a.id]));
-  const pinned = shown.filter((m) => m.pinned);
-  const rest = shown.filter((m) => !m.pinned);
+    .map((m) => ({ memo: m, pinned: pins[m.id]?.pinned ?? m.pinned }))
+    .sort((a, b) => Number(!!pins[b.memo.id]) - Number(!!pins[a.memo.id]));
+  const pinned = shown.filter((m) => m.pinned).map((m) => m.memo);
+  const rest = shown.filter((m) => !m.pinned).map((m) => m.memo);
 
   return (
     <>
@@ -424,13 +427,13 @@ function MemoList({ page, filter, openingId, onOpen }: { page: MemoPage; filter:
           <h3 className="mb-2 flex items-center gap-1 text-xs font-medium text-slate-500">
             <Pin size={12} /> 고정됨
           </h3>
-          <Grid memos={pinned} openingId={openingId} onOpen={onOpen} onTogglePin={togglePin} />
+          <Grid pinned memos={pinned} openingId={openingId} onOpen={onOpen} onTogglePin={togglePin} />
         </section>
       )}
       {rest.length > 0 && (
         <section>
           {pinned.length > 0 && <h3 className="mb-2 text-xs font-medium text-slate-500">전체</h3>}
-          <Grid memos={rest} openingId={openingId} onOpen={onOpen} onTogglePin={togglePin} />
+          <Grid pinned={false} memos={rest} openingId={openingId} onOpen={onOpen} onTogglePin={togglePin} />
         </section>
       )}
       {next && (
@@ -449,57 +452,78 @@ function MemoList({ page, filter, openingId, onOpen }: { page: MemoPage; filter:
 
 function Grid({
   memos,
+  pinned,
   openingId,
   onOpen,
   onTogglePin,
 }: {
   memos: MemoListItem[];
+  /** 화면에 보이는 고정 여부. 서버에 반영되기 전이면 memo.pinned와 다를 수 있다 */
+  pinned: boolean;
   openingId: string | null;
   onOpen: (id: string) => void;
-  onTogglePin: (m: MemoListItem) => void;
+  onTogglePin: (m: MemoListItem, pinned: boolean) => void;
 }) {
   return (
     <div className="stagger grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {memos.map((m) => (
-        <article
-          key={m.id}
-          onClick={() => onOpen(m.id)}
-          aria-busy={openingId === m.id}
-          className="group flex cursor-pointer flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-card transition duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-raised aria-busy:cursor-wait aria-busy:opacity-60"
-        >
-          <div className="mb-2 flex items-start gap-2">
-            <h4 className="line-clamp-2 flex-1 text-sm font-semibold wrap-anywhere">{m.title}</h4>
-            {m.canEdit && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onTogglePin(m);
-                }}
-                className={clsx("-mr-1 -mt-0.5 rounded-md p-1 transition hover:bg-slate-100 focus-visible:opacity-100 active:scale-90", m.pinned ? "text-brand-600" : "text-slate-400 md:opacity-0 md:group-hover:opacity-100")}
-                aria-label={m.pinned ? "고정 해제" : "상단 고정"}
-                title={m.pinned ? "고정 해제" : "상단 고정"}
-              >
-                {m.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-              </button>
-            )}
-          </div>
-          <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm text-slate-600">{m.preview}</p>
-          <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4 text-xs text-slate-500 tabular-nums">
-            <Badge className={MEMO_KIND_META[m.kind].cls}>{MEMO_KIND_META[m.kind].label}</Badge>
-            {m.project && (
-              <span className="flex max-w-full items-center gap-1">
-                <ColorDot color={m.project.color} className="size-2" />
-                <span className={metaText}>{m.project.name}</span>
-              </span>
-            )}
-            {m.event && <span className={metaText}>↳ {m.event.title}</span>}
-            <span className="ml-auto">{formatDateTime(m.updatedAt)}</span>
-          </div>
-        </article>
+        <MemoCard key={m.id} memo={m} pinned={pinned} opening={openingId === m.id} onOpen={onOpen} onTogglePin={onTogglePin} />
       ))}
     </div>
   );
 }
+
+/** 카드 하나. 다른 카드를 열거나 고정할 때 이 카드는 다시 그리지 않는다. onOpen·onTogglePin은 매번 같은 함수를 넘긴다 */
+const MemoCard = memo(function MemoCard({
+  memo: m,
+  pinned,
+  opening,
+  onOpen,
+  onTogglePin,
+}: {
+  memo: MemoListItem;
+  pinned: boolean;
+  opening: boolean;
+  onOpen: (id: string) => void;
+  onTogglePin: (m: MemoListItem, pinned: boolean) => void;
+}) {
+  return (
+    <article
+      onClick={() => onOpen(m.id)}
+      aria-busy={opening}
+      className="group flex cursor-pointer flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-card transition duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-raised aria-busy:cursor-wait aria-busy:opacity-60"
+    >
+      <div className="mb-2 flex items-start gap-2">
+        <h4 className="line-clamp-2 flex-1 text-sm font-semibold wrap-anywhere">{m.title}</h4>
+        {m.canEdit && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePin(m, !pinned);
+            }}
+            className={clsx("-mr-1 -mt-0.5 rounded-md p-1 transition hover:bg-slate-100 focus-visible:opacity-100 active:scale-90", pinned ? "text-brand-600" : "text-slate-400 md:opacity-0 md:group-hover:opacity-100")}
+            aria-label={pinned ? "고정 해제" : "상단 고정"}
+            title={pinned ? "고정 해제" : "상단 고정"}
+          >
+            {pinned ? <PinOff size={14} /> : <Pin size={14} />}
+          </button>
+        )}
+      </div>
+      <p className="line-clamp-4 whitespace-pre-wrap break-words text-sm text-slate-600">{m.preview}</p>
+      <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4 text-xs text-slate-500 tabular-nums">
+        <Badge className={MEMO_KIND_META[m.kind].cls}>{MEMO_KIND_META[m.kind].label}</Badge>
+        {m.project && (
+          <span className="flex max-w-full items-center gap-1">
+            <ColorDot color={m.project.color} className="size-2" />
+            <span className={metaText}>{m.project.name}</span>
+          </span>
+        )}
+        {m.event && <span className={metaText}>↳ {m.event.title}</span>}
+        <span className="ml-auto">{formatDateTime(m.updatedAt)}</span>
+      </div>
+    </article>
+  );
+});
 
 const INDENT = "\t";
 

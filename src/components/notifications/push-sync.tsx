@@ -56,18 +56,20 @@ export async function resolvePushOwner(sub: PushSubscription, userId: string) {
  * - 다른 사람이 켠 브라우저면 서버에 남은 이전 계정 연결만 끊고, 지금 사용자에게는 연결하지 않는다.
  */
 export function PushSync({ userId }: { userId: string }) {
-  useEffect(() => {
-    if (!pushSupported() || Notification.permission !== "granted") return;
-    currentSubscription()
-      .then(async (sub) => {
-        if (!sub) return;
-        // 켠 사람이 다른 사용자이거나 알 수 없으면(이전 기능으로 다른 계정에 연결된 구독) 연결을 끊는다
-        const owner = await resolvePushOwner(sub, userId);
-        return owner === userId ? savePushSubscription(sub.toJSON()) : detachPushSubscription(sub.toJSON());
-      })
-      .catch(() => {});
-  }, [userId]);
+  useEffect(() => void syncPush(userId), [userId]);
   return null;
+}
+
+/** 이 브라우저의 구독을 지금 사용자에게 다시 연결하거나(켠 사람일 때) 끊는다. 실패해도 알리지 않는다 */
+export async function syncPush(userId: string) {
+  try {
+    if (!pushSupported() || Notification.permission !== "granted") return;
+    const sub = await currentSubscription();
+    if (!sub) return;
+    // 켠 사람이 다른 사용자이거나 알 수 없으면(이전 기능으로 다른 계정에 연결된 구독) 연결을 끊는다
+    const owner = await resolvePushOwner(sub, userId);
+    await (owner === userId ? savePushSubscription(sub.toJSON()) : detachPushSubscription(sub.toJSON()));
+  } catch {}
 }
 
 /**

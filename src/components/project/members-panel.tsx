@@ -9,7 +9,7 @@ import { canManageMember, ROLE_LABEL, type Role } from "@/lib/permissions";
 import { formatDate } from "@/lib/dates";
 
 type Member = { role: Role; user: { id: string; name: string; email: string } };
-type Invite = { id: string; role: Role; createdAt: string; invitee: { name: string; email: string } };
+type Invite = { id: string; role: Role; createdAt: string; email: string | null };
 
 const ROLE_DESC: Record<Role, string> = {
   OWNER: "모든 권한, 프로젝트 삭제·소유권 이전",
@@ -143,9 +143,7 @@ export function MembersPanel({
           <ul className="space-y-2">
             {invites.map((i) => (
               <li key={i.id} className="flex items-center gap-3 text-sm">
-                <span className="flex-1 wrap-anywhere">
-                  {i.invitee.name} <span className="text-slate-400">({i.invitee.email})</span>
-                </span>
+                <span className="flex-1 wrap-anywhere">{i.email ?? "초대한 사용자"}</span>
                 <Badge className="bg-slate-100 text-slate-600">{ROLE_LABEL[i.role]}</Badge>
                 <span className="text-xs text-slate-400">{formatDate(i.createdAt)}</span>
                 {canManage && (

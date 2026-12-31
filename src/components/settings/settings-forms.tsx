@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { changePassword, deleteAccount, emailChangeCodeStatus, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
+import { changePassword, deleteAccount, emailChangeCodeStatus, logoutAllDevices, requestEmailChangeCode, updateProfile } from "@/server/actions/profile";
 import { Button, Card, Field, Input, Select } from "@/components/ui";
 import { handleResult, toast } from "@/components/toast";
+import { syncPush } from "@/components/notifications/push-sync";
 import { SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
+import { endSession } from "@/lib/memo-drafts";
 import { ROLE_LABEL, type Role } from "@/lib/permissions";
 
 /** 주소 입력이 이만큼 멈추면 다 고친 것으로 본다 */
@@ -27,6 +29,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // 메일은 서버가 응답한 뒤에 보내므로 결과를 따로 확인한다. sendSeq가 바뀌면(새 요청·저장·화면 이동) 이전 확인은 버린다.
@@ -76,13 +79,14 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
-        const ok = handleResult(await updateProfile({ name, email, code: emailChanged ? code : undefined }), "개인정보를 수정했습니다.");
+        const ok = handleResult(await updateProfile({ name, email, ...(emailChanged && { code, currentPassword: password }) }), "개인정보를 수정했습니다.");
         setBusy(false);
         if (ok) {
           // 저장하면 인증 기록이 지워지므로, 아직 돌고 있는 발송 확인이 '기록 없음'으로 알리지 않게 버린다
           dropSendResult();
           setSentTo(null);
           setCode("");
+          setPassword("");
         }
       }}
     >
@@ -90,7 +94,7 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
         <Field label="이름">
           <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={50} />
         </Field>
-        <Field label="이메일 (로그인 ID)" hint={emailChanged ? "이메일을 바꾸려면 새 주소로 받은 인증번호가 필요합니다." : undefined}>
+        <Field label="이메일 (로그인 ID)" hint={emailChanged ? "이메일을 바꾸려면 새 주소로 받은 인증번호와 현재 비밀번호가 필요합니다." : undefined}>
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </Field>
       </div>
@@ -100,28 +104,39 @@ export function ProfileForm({ user }: { user: { name: string; email: string } })
             {codeSent ? "인증번호 다시 받기" : "인증번호 받기"}
           </Button>
           {codeSent && (
-            <Field label="인증번호">
-              <Input
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                maxLength={6}
-                className="w-36 tracking-[0.3em]"
-                aria-label="이메일 변경 인증번호"
-              />
-            </Field>
+            <>
+              <Field label="인증번호">
+                <Input
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  className="w-36 tracking-[0.3em]"
+                  aria-label="이메일 변경 인증번호"
+                />
+              </Field>
+              <Field label="현재 비밀번호">
+                <Input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  aria-label="이메일 변경 현재 비밀번호"
+                />
+              </Field>
+            </>
           )}
         </div>
       )}
-      <Button type="submit" disabled={busy || (emailChanged && code.length !== 6)}>
+      <Button type="submit" disabled={busy || (emailChanged && (code.length !== 6 || !password))}>
         저장
       </Button>
     </form>
   );
 }
 
-export function PasswordForm() {
+export function PasswordForm({ userId }: { userId: string }) {
   const [cur, setCur] = useState("");
   const [next, setNext] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
@@ -131,7 +146,8 @@ export function PasswordForm() {
       onSubmit={async (e) => {
         e.preventDefault();
         if (next !== confirmPw) return handleResult({ ok: false, error: "새 비밀번호가 서로 다릅니다." });
-        if (handleResult(await changePassword({ currentPassword: cur, newPassword: next }), "비밀번호를 변경했습니다.")) {
+        if (handleResult(await changePassword({ currentPassword: cur, newPassword: next }), "비밀번호를 변경했습니다. 다른 기기에서는 로그아웃됩니다.")) {
+          void syncPush(userId);
           setCur("");
           setNext("");
           setConfirmPw("");
@@ -142,7 +158,7 @@ export function PasswordForm() {
         <Field label="현재 비밀번호">
           <Input type="password" value={cur} onChange={(e) => setCur(e.target.value)} required autoComplete="current-password" />
         </Field>
-        <Field label="새 비밀번호 (8자 이상)">
+        <Field label="새 비밀번호" hint="문자, 숫자, 특수문자 포함 8~20자">
           <Input type="password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} autoComplete="new-password" />
         </Field>
         <Field label="새 비밀번호 확인">
@@ -150,6 +166,27 @@ export function PasswordForm() {
         </Field>
       </div>
       <Button type="submit">비밀번호 변경</Button>
+    </form>
+  );
+}
+
+export function LogoutAllForm() {
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      className="flex flex-wrap items-center justify-between gap-3"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!confirm("이 기기를 포함해 모든 기기에서 로그아웃할까요?")) return;
+        setBusy(true);
+        const res = await endSession(logoutAllDevices).finally(() => setBusy(false));
+        handleResult(res);
+      }}
+    >
+      <p className="text-sm text-slate-500">이 기기를 포함해 이 계정으로 로그인한 모든 기기에서 로그아웃합니다.</p>
+      <Button type="submit" variant="secondary" disabled={busy}>
+        모든 기기에서 로그아웃
+      </Button>
     </form>
   );
 }
@@ -184,7 +221,7 @@ export function WithdrawForm({ shared }: { shared: Shared[] }) {
           e.preventDefault();
           if (!confirm("정말 탈퇴할까요? 이 작업은 되돌릴 수 없습니다.")) return;
           setBusy(true);
-          const res = await deleteAccount({ password, decisions });
+          const res = await endSession(() => deleteAccount({ password, decisions }));
           setBusy(false);
           handleResult(res);
         }}

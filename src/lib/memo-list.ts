@@ -23,7 +23,7 @@ export type MemoFilter = { q?: string; kind?: MemoKind; projectId?: string; link
 /** 주소의 검색 조건을 읽는다. 모르는 값은 무시한다. */
 export function parseMemoFilter(sp: { q?: string | string[]; kind?: string; project?: string | string[]; link?: string }): MemoFilter {
   // 같은 이름이 두 번 들어간 주소(?q=a&q=b)는 배열로 온다
-  const text = (v?: string | string[]) => (typeof v === "string" && v.trim()) || undefined;
+  const text = (v?: string | string[]) => (typeof v === "string" && v.replaceAll("\0", "").trim()) || undefined; // NUL 문자는 DB가 받지 않는다
   return {
     q: text(sp.q),
     kind: (Object.keys(MEMO_KIND_META) as MemoKind[]).find((k) => k === sp.kind),

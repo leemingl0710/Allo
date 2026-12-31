@@ -19,6 +19,8 @@ model User {
   name            String
   /// 이메일 인증 완료 시각 (가입·이메일 변경 시 인증번호 확인)
   emailVerifiedAt DateTime?
+  /// 비밀번호를 바꾸거나 모든 기기에서 로그아웃하면 올라간다. 세션에 적힌 번호와 다르면 끝난 세션이다 (src/auth.ts)
+  sessionVersion  Int       @default(0)
   /// 소속 회사. 없으면 개인 계정 (연차는 본인이 직접 관리). 한 사람은 한 회사에만 속한다
   companyId       String?
   /// 소속 회사의 관리자: 연차 기준 · 회사 공유일 · 구성원 · 초대를 관리한다
@@ -52,14 +54,16 @@ model User {
 
 /// 회사(조직). 회사로 가입하면 만들어지고 가입한 사람이 관리자가 된다. 구성원은 초대 링크로 합류
 model Company {
-  id           String   @id @default(cuid())
-  name         String
+  id              String    @id @default(cuid())
+  name            String
   /// 초대 링크 코드 (/join/<코드>). null이면 초대가 꺼져 있다
-  inviteCode   String?  @unique
+  inviteCode      String?   @unique
+  /// 초대 링크를 쓸 수 있는 기한. 지났거나 비어 있으면 링크를 쓸 수 없다
+  inviteExpiresAt DateTime?
   /// 연차 기능 사용 여부 (모든 구성원에게 적용, 관리자가 정한다). 꺼도 연차 기록은 지우지 않는다
-  leaveEnabled Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  leaveEnabled    Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   members     User[]
   leavePolicy LeavePolicy?
@@ -120,6 +124,8 @@ model ProjectInvite {
   inviteeId String
   role      Role         @default(EDITOR)
   status    InviteStatus @default(PENDING)
+  /// 초대한 사람이 입력한 이메일. 수락하기 전에는 이 값만 보여 준다
+  email     String?
   createdAt DateTime     @default(now())
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
@@ -188,6 +194,8 @@ model Todo {
   eventId     String?
   assigneeId  String?
   createdById String
+  /// 떠난 멤버가 만들어 프로젝트 소유자가 넘겨받은 할 일 (마감 알림을 멤버 전체에게 보낸다)
+  handedOver  Boolean   @default(false)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -246,29 +254,50 @@ model Notification {
   dedupKey  String?   @unique
   readAt    DateTime?
   createdAt DateTime  @default(now())
-  /// 푸시를 맡은 시각. null이면 아직 보내지 않아 다음 알림 실행이 이어 보낸다 (src/lib/push.ts)
+  /// 모든 기기의 푸시를 마친 시각. null이면 보낼 기기가 남아 다음 알림 실행이 이어 보낸다 (src/lib/push.ts)
   /// 기본값이 now()라, 이 칸을 모르는 코드가 만든 알림은 이미 보낸 것으로 친다
   pushedAt  DateTime? @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries PushDelivery[]
 
   @@index([userId, readAt])
   @@index([pushedAt, createdAt])
 }
 
 model PushSubscription {
-  id        String    @id @default(cuid())
-  userId    String
-  endpoint  String    @unique
-  p256dh    String
-  auth      String
-  createdAt DateTime  @default(now())
+  id         String    @id @default(cuid())
+  userId     String
+  endpoint   String    @unique
+  p256dh     String
+  auth       String
+  /// 지금 계정에 연결한 시각. 이보다 먼저 생긴 알림은 보내지 않는다
+  createdAt  DateTime  @default(now())
+  /// 이 브라우저에서 마지막으로 앱을 연 시각. 상한을 넘으면 오래된 것부터 지운다
+  lastUsedAt DateTime  @default(now())
   /// 마지막 전송이 시간 초과로 끝난 시각. 있으면 다른 구독을 먼저 보내고, 다시 성공하면 비운다
-  stalledAt DateTime?
+  stalledAt  DateTime?
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries PushDelivery[]
 
   @@index([userId])
+}
+
+/// 푸시를 맡은 기록: 알림 × 기기마다 한 줄. 알림의 모든 기기가 끝나면(pushedAt) 지운다 (src/lib/push-delivery.ts)
+model PushDelivery {
+  notificationId String
+  subscriptionId String
+  /// 이 시각부터 다시 보낼 수 있다. 보내는 동안에는 조금 뒤 시각이고, null이면 이 기기는 끝났다
+  retryAt        DateTime?
+  /// 지금까지 맡은 횟수
+  attempts       Int       @default(1)
+
+  notification Notification     @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  subscription PushSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, subscriptionId])
+  @@index([subscriptionId])
 }
 
 /// 알림 작업별 마지막 처리 시각. 할 일 알림이 매분 전체를 다시 읽지 않게 한다 (src/lib/reminders.ts)
@@ -282,9 +311,10 @@ model ReminderRun {
 enum VerificationPurpose {
   SIGNUP
   CHANGE_EMAIL
+  LOGIN_DEVICE
 }
 
-/// 이메일 인증번호 (가입 전 / 이메일 변경 시)
+/// 이메일 인증번호 (가입 전 / 이메일 변경 시 / 계정 보호 중 새 기기 로그인)
 model EmailVerification {
   id           String              @id @default(cuid())
   email        String
@@ -304,10 +334,10 @@ model EmailVerification {
   @@index([email, purpose])
 }
 
-/// 요청 제한 기록: 인증 메일을 요청할 때마다 key별로 한 줄. 하루 지난 기록은 요청 때 지운다 (src/lib/rate-limit.ts)
+/// 요청 제한 기록: 인증 메일 요청 · 비밀번호 확인 등 제한하는 요청마다 key별로 한 줄. 하루 지난 기록은 요청 때 지운다 (src/lib/rate-limit.ts)
 model RateLimitHit {
   id        String   @id @default(cuid())
-  /// "ip:해시" / "user:해시" / "mail:total"
+  /// "<종류>:해시" / "mail:total" / 발송 실패("fail-…", "mail:fail-total") / 발송 멈춤("mail:pause")
   key       String
   createdAt DateTime @default(now())
 

@@ -31,7 +31,7 @@
 
 ### 연차 · 공휴일
 
-- **회사**: 가입할 때 *개인*(기본) 또는 *회사*를 고릅니다. 회사로 가입하면 그 이름으로 회사가 만들어지고 가입한 사람이 관리자가 됩니다. 관리자는 설정 → 회사 관리에서 초대 링크를 만들고(다시 만들면 예전 링크는 무효), 끌 수 있습니다. 링크를 연 개인 계정이나 링크로 가입한 사람은 그 회사 구성원이 됩니다. 한 사람은 한 회사에만 속합니다.
+- **회사**: 가입할 때 *개인*(기본) 또는 *회사*를 고릅니다. 회사로 가입하면 그 이름으로 회사가 만들어지고 가입한 사람이 관리자가 됩니다. 관리자는 설정 → 회사 관리에서 초대 링크를 만들고(30일 동안 유효, 다시 만들면 예전 링크는 무효), 끌 수 있습니다. 구성원을 내보내면 링크가 꺼지므로 필요하면 새로 만듭니다. 링크를 연 개인 계정이나 링크로 가입한 사람은 그 회사 구성원이 됩니다. 한 사람은 한 회사에만 속합니다.
 - **회사 관리자**: 같은 회사 구성원을 관리자로 지정·해제하고 내보낼 수 있습니다. 관리자는 최소 한 명이어야 하고, 다른 구성원이 남아 있으면 마지막 관리자는 나가거나 탈퇴할 수 없습니다. 연차 기준 · 회사 공유일 · 구성원 입사일은 회사마다 따로이고, 서버 액션은 같은 회사의 관리자인지 확인합니다.
 - **개인 계정**(회사 없음): 입사일과 연차 기준을 본인이 설정에서 정하고, 달력에는 법정 공휴일만 나옵니다. 회사 공유일은 그 회사 구성원에게만 보입니다.
 - **연차 켜기·끄기**: 기본은 켜짐입니다. 회사 구성원은 `Company.leaveEnabled`, 개인 계정은 `User.leaveEnabled`를 따릅니다(`isLeaveEnabled`, `src/lib/company.ts`). 끄면 연차 화면을 모두 숨기고 서버도 연차 등록·취소·설정을 거절하지만, 기록은 지우지 않아 다시 켜면 그대로 이어집니다.
@@ -52,7 +52,7 @@
 
 - 프로젝트에 속하지 않은 일정·할 일·메모는 작성자 본인만 볼 수 있습니다.
 - 모든 서버 액션은 `src/lib/authz.ts`의 권한 검사를 거칩니다. 규칙 자체는 `src/lib/permissions.ts`에 있습니다.
-- 탈퇴하면 개인 자료는 삭제됩니다. 팀원이 있는 내 소유 프로젝트는 소유권을 넘기거나 삭제하도록 선택하게 되고, 공유 프로젝트에 남긴 자료는 팀 자료로 보존됩니다.
+- 탈퇴하면 개인 자료는 삭제됩니다. 팀원이 있는 내 소유 프로젝트는 소유권을 넘기거나 삭제하도록 선택하게 되고, 공유 프로젝트에 남긴 자료는 팀 자료로 보존됩니다. 프로젝트에서 나가거나 내보내진 사람이 만든 자료는 작성자가 프로젝트 소유자로 바뀝니다.
 
 ## 로컬 실행
 
@@ -87,9 +87,10 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 1. Supabase에서 프로젝트를 만든 뒤 **Connect → ORMs → Prisma**에서 연결 문자열 두 개를 복사합니다.
 2. `.env`를 다음처럼 바꿉니다.
    ```
-   DATABASE_URL="postgresql://postgres.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true"
+   DATABASE_URL="postgresql://postgres.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=5"
    DIRECT_URL="postgresql://postgres.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:5432/postgres"
    ```
+   호스트 이름은 Connect 화면에 나온 것을 그대로 쓰고, `DATABASE_URL` 끝의 옵션만 위와 같은지 확인합니다. 비밀번호에 `@`, `#`, `/` 같은 특수문자가 있으면 URL 인코딩합니다(`@` → `%40`). 각 값의 뜻은 [아래](#supabase-연결-설정)에 있습니다.
 3. `npx prisma migrate deploy`를 실행합니다 (`pg_trgm` 확장도 마이그레이션이 만듭니다). 필요하면 `npm run db:seed`도 실행합니다.
 
 > **Vercel 운영 배포:** 운영(production) 빌드는 `vercel-build` 스크립트로 `prisma migrate deploy`를 먼저 돌린 뒤 빌드합니다. 새 마이그레이션은 main에 머지되면 운영 DB에 자동으로 적용되고, 미리보기 배포는 DB를 건드리지 않습니다.
@@ -105,12 +106,25 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 > ```
 > 스키마를 바꾼 뒤에는 `npm run dev`를 재시작하세요. 실행 중인 서버는 이전 Prisma 클라이언트를 계속 씁니다.
 
+### Supabase 연결 설정
+
+| 변수 | 연결 | 쓰는 곳 |
+|---|---|---|
+| `DATABASE_URL` | Transaction pooler, 포트 **6543**, `?pgbouncer=true&connection_limit=5` | 앱(Vercel 함수) |
+| `DIRECT_URL` | Session pooler, 포트 **5432**, 옵션 없음 | `prisma migrate deploy`(Vercel 운영 빌드) |
+
+- **`pgbouncer=true`는 꼭 넣습니다.** Supabase의 공용 풀러는 트랜잭션 모드에서 prepared statement를 지원하지 않습니다. 빼면 `prepared statement ... already exists` 같은 오류가 날 수 있습니다. 대신 쿼리마다 DB를 오가는 횟수가 늘어납니다.
+- **`connection_limit=5`**: 함수 인스턴스 하나가 여는 최대 연결 수입니다. 한 화면이 쿼리 여러 개를 동시에 보내므로 `1`이면 한 줄로 서서 몇 배 느려집니다. 무료 플랜은 풀러에 붙는 연결이 200개, 풀러가 DB에 여는 연결이 기본 15개까지입니다. 연결 수 초과 오류가 나면 `3`으로 낮추세요.
+- **`DIRECT_URL`에 `db.<ref>.supabase.co`를 쓰지 마세요.** 이 직접 연결 주소는 IPv4 추가 기능이 없으면 IPv6 전용이라 Vercel 빌드에서 연결하지 못할 수 있습니다. Session pooler는 IPv4를 지원합니다.
+- Vercel에서 값을 바꾼 뒤에는 **다시 배포**해야 적용됩니다.
+
 ## 이메일 인증 (Resend)
 
-가입은 **이메일 → 6자리 인증번호 확인 → 이름·비밀번호 입력** 순서로 진행되고, 인증해야만 계정이 만들어집니다. 설정에서 이메일을 바꿀 때도 새 주소로 인증번호를 받아야 합니다.
+가입은 **이메일 → 6자리 인증번호 확인 → 이름·비밀번호 입력** 순서로 진행되고, 인증해야만 계정이 만들어집니다. 설정에서 이메일을 바꿀 때도 새 주소로 받은 인증번호와 현재 비밀번호가 필요하고, 바뀐 뒤 이전 주소로 안내 메일을 보냅니다.
 
 - 인증번호는 10분 동안 유효하고, 5번 틀리면 무효가 됩니다. 재발송은 60초 간격으로만 됩니다.
-- 인증번호 요청은 IP별로 10분에 10번 · 하루 40번, 이메일 변경은 사용자별로도 10분에 5번 · 하루 20번까지이고, 서비스 전체로는 한 시간 60통, 하루 400통까지만 보냅니다. 메일 발송이 확실히 실패한 요청은 이 횟수에서 빼는 대신 실패로 따로 세어 받는 주소별 10분에 10번, IP별 10분에 20번 · 한 시간 60번, 사용자별 10분에 10번 · 한 시간 30번까지만 받습니다. 메일이 갔는지 알 수 없는 요청은 그대로 셉니다. 값은 `src/lib/rate-limit.ts`의 `MAIL_LIMITS`와 `MAIL_FAILURE_LIMITS`에 있습니다. 개발용 메일함을 쓸 때는 전체 상한과 localhost의 IP 제한을 적용하지 않습니다.
+- 인증번호 요청은 IP별로 10분에 10번 · 하루 40번, 이메일 변경은 사용자별로도 10분에 5번 · 하루 20번까지이고, 서비스 전체로는 한 시간 60통, 하루 400통까지만 보냅니다. 메일 발송이 확실히 실패한 요청은 이 횟수에서 빼는 대신 실패로 따로 세어 받는 주소별 10분에 10번, IP별 10분에 20번 · 한 시간 60번, 사용자별 10분에 10번 · 한 시간 30번, 서비스 전체 10분에 100번까지만 받습니다. 없는 주소나 가득 찬 메일함처럼 받는 쪽 문제로 실패한 요청은 실제로 한 번 보낸 것이므로 위의 요청 횟수와 발송 수에도 그대로 세고, 서비스 전체 실패 횟수에는 세지 않습니다. 로그인 실패, 잘못된 API 키, 발송 한도 초과처럼 메일 계정 문제로 실패하면 5분 동안 발송을 멈추고, 그동안의 요청은 바로 실패로 알립니다. 메일이 갔는지 알 수 없는 요청은 그대로 셉니다. 값은 `src/lib/rate-limit.ts`의 `MAIL_LIMITS`와 `MAIL_FAILURE_LIMITS`에 있습니다. 개발용 메일함을 쓸 때는 전체 상한과 localhost의 IP 제한을 적용하지 않습니다.
+- 로그인은 한 IP에서 한 계정에 10분에 10번 · 한 시간 20번, 계정 전체로 한 시간 50번, IP별로 10분에 30번 · 하루 200번까지 틀릴 수 있습니다. 그 계정으로 로그인한 적 있는 기기는 이 제한 대신 기기별로 10분에 10번 · 한 시간 20번까지 틀릴 수 있습니다. 계정 전체 제한에 걸린 동안 처음 쓰는 기기에서는 계정 이메일로 받은 인증번호와 비밀번호를 함께 입력하면 그 기기를 등록하고 로그인합니다(번호 요청 하나로 5번 · 계정마다 한 시간 2,000번까지 시도, 맞는 번호로 비밀번호를 틀리는 것은 계정마다 한 시간 10번까지, 요청은 IP별로 10분에 10번 · 하루 40번, 새 번호는 계정마다 5분 간격으로 한 시간 5통 · 하루 10통까지 발송). 로그인한 뒤의 현재 비밀번호 확인(비밀번호 변경 · 이메일 변경 · 탈퇴를 합쳐)은 사용자별로 10분에 10번 · 한 시간 20번까지 틀릴 수 있습니다. 맞힌 시도는 세지 않습니다. 가입 화면의 아이디 중복 확인은 IP별로 10분에 30번 · 하루 200번까지입니다. 값은 `src/lib/rate-limit.ts`의 `ATTEMPT_LIMITS`에 있습니다.
 - IP는 `x-forwarded-for` 헤더로 알아냅니다. Vercel이 아닌 곳에 배포하면 앞단 프록시가 이 헤더를 **덮어쓰게** 설정하세요. 그러지 않으면 요청자가 IP를 꾸밀 수 있습니다.
 - `RESEND_API_KEY`가 비어 있으면 메일을 보내지 않고 **개발용 메일함** `.mail-outbox/outbox.jsonl`과 서버 콘솔에 인증번호를 남깁니다. E2E 테스트도 여기서 번호를 읽습니다. 프로덕션에서는 키가 없으면 발송이 실패합니다.
 - Resend 설정:
@@ -124,8 +138,37 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 - 일정마다 **알림**(시작 시각 / 10분 / 30분 / 1시간 / 하루 전)을 고를 수 있습니다. 담당자가 있으면 담당자에게, 없으면 프로젝트의 편집자 이상 전원에게, 개인 일정이면 본인에게 보냅니다.
 - 할 일은 마감 전날과 당일 오전 9시(KST)에 알립니다.
 - 브라우저 푸시는 `/notifications` 또는 `/settings`에서 **푸시 알림 켜기**를 누르면 됩니다. localhost 또는 HTTPS에서만 동작합니다.
-- 알림은 `npm run worker`(상시 실행 서버용)가 만듭니다. Vercel 같은 서버리스 환경에서는 워커 대신 1분마다 `GET /api/cron/reminders`를 `Authorization: Bearer $CRON_SECRET` 헤더와 함께 호출하게 설정하세요.
+- 푸시 구독은 알려진 푸시 서비스(FCM · Mozilla · Apple · WNS) 주소만 받고, 계정당 최근 20개까지 둡니다(`src/lib/push-endpoint.ts`). 테스트 알림은 사용자별로 10분에 10번 · 하루 50번까지 보낼 수 있습니다.
+- 알림은 `npm run worker`(상시 실행 서버용)가 만듭니다. Vercel 같은 서버리스 환경에서는 워커 대신 [Supabase Cron이 1분마다 `GET /api/cron/reminders`를 부르게](#알림-작업-1분마다-부르기-vercel-무료-플랜) 설정합니다. **이 설정이 없으면 일정·할 일 알림이 만들어지지 않습니다.** 이 호출은 만료되고 하루가 지난 이메일 인증 기록도 지웁니다.
 - 시간대는 KST(+09:00) 기준입니다. 바꾸려면 `NEXT_PUBLIC_TZ_OFFSET_MINUTES`를 설정하세요.
+
+### 알림 작업 1분마다 부르기 (Vercel 무료 플랜)
+
+알림은 1분 간격으로 확인해야 하고, 호출이 10분 넘게 끊기면 그사이의 일정 알림을 놓칩니다. Vercel 무료(Hobby) 플랜의 예약 기능으로는 1분마다 부를 수 없어 Supabase의 `pg_cron`(예약)과 `pg_net`(HTTP 요청)을 씁니다. Supabase에서 한 번만 설정하면 됩니다.
+
+1. **비밀값 맞추기**: `openssl rand -hex 24`로 값을 만들어 Vercel **Settings → Environment Variables**의 `CRON_SECRET`(Production)에 넣고 **다시 배포(Redeploy)** 합니다. 환경 변수는 바꾼 뒤 새로 배포해야 적용됩니다. Sensitive로 저장한 값은 다시 볼 수 없으니, 지금 값을 모르면 새로 만드세요.
+2. **확장 켜기**: Supabase **Database → Extensions**에서 `pg_cron`과 `pg_net`을 켭니다. 4번의 SQL도 꺼져 있으면 켭니다.
+3. **Vault에 비밀값 넣기**: Supabase **Vault**에서 이름 `cron_secret`, 값은 1번과 **같은 값**으로 추가합니다. 화면 대신 SQL Editor로 넣어도 되지만, 값이 든 SQL은 저장하지 마세요.
+   ```sql
+   select vault.create_secret('<CRON_SECRET과 같은 값>', 'cron_secret');
+   -- 이미 있으면 바꾸기
+   select vault.update_secret((select id from vault.secrets where name = 'cron_secret'), '<새 값>');
+   ```
+4. **작업 등록**: [`scripts/supabase/reminders-cron.sql`](scripts/supabase/reminders-cron.sql)의 `app_url`을 운영 주소로 고쳐 SQL Editor에서 전체를 실행합니다. 다시 실행해도 작업이 겹쳐 생기지 않습니다. 고친 주소는 커밋하지 마세요.
+5. **확인**: 2~3분 뒤 SQL 파일 아래쪽의 확인 쿼리를 실행합니다. `net._http_response`의 `status_code`를 봅니다.
+
+   | 결과 | 뜻과 할 일 |
+   |---|---|
+   | `200` | 정상. `content`는 이번에 만든 알림 수입니다. |
+   | `401`, 내용이 `Unauthorized` | 두 비밀값이 다르거나, `CRON_SECRET`을 바꾼 뒤 다시 배포하지 않았습니다. |
+   | `401`, 내용이 Vercel 로그인 화면 | 배포 보호(Deployment Protection)에 막혔습니다. 미리보기 주소가 아닌 운영 도메인을 쓰세요. |
+   | `307` · `308` | 다른 주소로 넘어갑니다. 넘어간 최종 주소를 `app_url`에 쓰세요. |
+   | `500` | 앱 오류입니다. Vercel 로그를 확인하세요. |
+   | `timed_out`이 `true` | 55초 안에 끝나지 않았습니다. Vercel 로그를 확인하세요. |
+
+- 멈추려면 `select cron.unschedule('allo-reminders');`를 실행합니다.
+- 비밀값을 바꿀 때는 Vercel(재배포 포함)과 Vault를 함께 바꿉니다. SQL 파일은 다시 실행하지 않아도 됩니다.
+- 실행이 겹쳐도 같은 알림이 두 번 만들어지거나 같은 기기에 겹쳐 보내지지 않습니다.
 
 ## 테스트
 
@@ -143,7 +186,7 @@ npm run typecheck && npm run lint
 ## 구조
 
 ```
-prisma/schema.prisma        데이터 모델 (User, Project, ProjectMember, ProjectInvite, Event, Todo, Memo, Notification, PushSubscription,
+prisma/schema.prisma        데이터 모델 (User, Project, ProjectMember, ProjectInvite, Event, Todo, Memo, Notification, PushSubscription, PushDelivery,
                             CompanyDay, LeavePolicy, LeaveGrant, LeaveUsage)
 src/auth.ts                 Auth.js 설정 + requireUser()
 src/lib/permissions.ts      역할별 권한 규칙 (순수 함수)
@@ -157,4 +200,5 @@ src/server/queries.ts       조회 쿼리, src/server/search.ts 통합 검색
 src/app/(app)/*             로그인 후 화면, src/app/(auth)/* 로그인/회원가입
 scripts/db.ts               Docker 없이 쓰는 로컬 Postgres
 scripts/notify-worker.ts    알림 워커
+scripts/supabase/           Supabase SQL Editor에서 한 번 실행하는 SQL (알림 작업 예약)
 ```
