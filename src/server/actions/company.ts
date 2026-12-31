@@ -7,7 +7,7 @@ import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { ForbiddenError, requireCompanyAdmin, requireSameCompanyMember } from "@/lib/authz";
 import { appToday, fromDateOnly, toDateOnly } from "@/lib/dates";
-import { demoteBlock, isInviteCode, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
+import { activeInvite, demoteBlock, inviteExpiry, isInviteCode, leaveCompanyBlock, makeInviteCode } from "@/lib/company";
 import { companyDaySchema, companyNameSchema, dateOnlySchema, leavePolicySchema } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
 import { archiveMembership, findOverdrawn, hasPersonalLeave, recountLeaveDays, requireLeaveEnabled, syncAllLeaveGrants, syncLeaveGrants } from "../leave";
@@ -110,17 +110,23 @@ async function detachMember(tx: Prisma.TransactionClient, companyId: string, use
   if (block) throw new UserError(block);
   await tx.user.update({ where: { id: userId }, data: { companyId: null, isCompanyAdmin: false, hireDate: null } });
   await archiveMembership(tx, companyId, userId);
-  if (memberCount === 1) await tx.company.update({ where: { id: companyId }, data: { inviteCode: null } });
+  if (memberCount === 1) await tx.company.update({ where: { id: companyId }, data: { inviteCode: null, inviteExpiresAt: null } });
 }
 
-/** 관리자가 같은 회사 구성원을 내보낸다 (본인은 '회사 나가기'로) */
+/** 관리자가 같은 회사 구성원을 내보낸다 (본인은 '회사 나가기'로). 그 사람이 알던 초대 링크도 함께 끈다 */
 export async function removeMember(userId: string) {
   return run(async () => {
     const user = await requireUser();
     const companyId = await requireCompanyAdmin(user.id);
     const target = await requireSameCompanyMember(companyId, id.parse(userId));
     if (target.id === user.id) throw new UserError("본인은 '회사 나가기'로 나갈 수 있습니다.");
-    await db.$transaction((tx) => detachMember(tx, companyId, target.id), { isolationLevel: "Serializable" });
+    await db.$transaction(
+      async (tx) => {
+        await detachMember(tx, companyId, target.id);
+        await tx.company.update({ where: { id: companyId }, data: { inviteCode: null, inviteExpiresAt: null } });
+      },
+      { isolationLevel: "Serializable" },
+    );
     revalidateLeave();
   });
 }
@@ -136,13 +142,19 @@ export async function leaveCompany() {
   });
 }
 
-/** 초대 링크 만들기(다시 만들면 예전 링크는 더 이상 쓸 수 없음) / 끄기 */
+/** 초대 링크 만들기(기한은 INVITE_DAYS일, 다시 만들면 예전 링크는 더 이상 쓸 수 없음) / 끄기 */
 export async function setInvite(enabled: boolean) {
   return run(async () => {
     const user = await requireUser();
     const companyId = await requireCompanyAdmin(user.id);
     const inviteCode = z.boolean().parse(enabled) ? makeInviteCode((n) => randomBytes(n)) : null;
-    await db.company.update({ where: { id: companyId }, data: { inviteCode } });
+    await db.$transaction(async (tx) => {
+      // 내보내기와 겹쳐도 이미 회사를 떠난 사람이 링크를 바꾸지 못하게, 회사를 잠근 뒤 다시 확인한다 (내보내기도 회사 줄을 고친다)
+      await tx.$executeRaw`SELECT 1 FROM "Company" WHERE "id" = ${companyId} FOR NO KEY UPDATE`;
+      const me = await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true, isCompanyAdmin: true } });
+      if (me.companyId !== companyId || !me.isCompanyAdmin) throw new ForbiddenError("회사 관리자만 할 수 있습니다.");
+      await tx.company.update({ where: { id: companyId }, data: { inviteCode, inviteExpiresAt: inviteCode ? inviteExpiry() : null } });
+    });
     revalidatePath("/settings");
     return { inviteCode };
   });
@@ -163,15 +175,16 @@ export async function joinCompany(code: string, mode?: JoinMode) {
     const user = await requireUser();
     if (!isInviteCode(code)) throw new UserError("초대 링크가 올바르지 않습니다.");
     const choice = mode === undefined ? undefined : joinModeSchema.parse(mode);
-    const company = await db.company.findUnique({ where: { inviteCode: code }, select: { id: true, name: true } });
-    if (!company) throw new UserError("초대 링크가 만료되었거나 꺼져 있습니다. 회사 관리자에게 새 링크를 받으세요.");
     const result = await db.$transaction(
       async (tx) => {
+        const company = await tx.company.findUnique({ where: activeInvite(code), select: { id: true, name: true } });
+        if (!company) throw new UserError("초대 링크가 만료되었거나 꺼져 있습니다. 회사 관리자에게 새 링크를 받으세요.");
+        const { name } = company;
         const me = await tx.user.findUniqueOrThrow({ where: { id: user.id }, select: { companyId: true } });
-        if (me.companyId === company.id) return { joined: false as const };
+        if (me.companyId === company.id) return { name, joined: false as const };
         if (me.companyId) throw new UserError("이미 다른 회사에 속해 있습니다. 먼저 설정에서 회사를 나간 뒤 합류하세요.");
         const personal = await hasPersonalLeave(tx, user.id);
-        if (personal && !choice) return { needsChoice: true as const };
+        if (personal && !choice) return { name, needsChoice: true as const };
         if (personal && choice === "carry") {
           const range = await tx.leaveUsage.aggregate({
             where: { userId: user.id, companyId: null, archivedAt: null },
@@ -189,16 +202,16 @@ export async function joinCompany(code: string, mode?: JoinMode) {
           if (personal) await archiveMembership(tx, null, user.id);
           await tx.user.update({ where: { id: user.id }, data: { companyId: company.id, hireDate: null } });
         }
-        return { joined: true as const, carried: personal && choice === "carry" };
+        return { name, joined: true as const, carried: personal && choice === "carry" };
       },
-      // 확인과 합류 사이에 다른 회사에 들어가거나 연차를 등록하지 않게 직렬화
+      // 확인과 합류 사이에 링크가 꺼지거나, 다른 회사에 들어가거나 연차를 등록하지 않게 직렬화
       { isolationLevel: "Serializable" },
     );
-    if ("needsChoice" in result) return { name: company.name, needsChoice: true };
+    if ("needsChoice" in result) return { name: result.name, needsChoice: true };
     // 옮겨 온 지급분을 회사 연차 기준으로 맞춘다
     if (result.joined && result.carried) await syncLeaveGrants(user.id);
     revalidateLeave();
-    return { name: company.name, needsChoice: false };
+    return { name: result.name, needsChoice: false };
   });
 }
 
@@ -269,12 +282,15 @@ export async function deleteCompanyDay(dayId: string) {
       },
       { isolationLevel: "Serializable" },
     );
-    // 휴무일은 이미 지웠으므로, 잔여를 세지 못해도 삭제가 실패한 것으로 알리지 않는다
+    // 휴무일은 이미 지웠으므로, 잔여를 세지 못해도 삭제가 실패한 것으로 알리지 않는다.
+    // 대신 '넘은 사람이 없음'과 구분되게 확인하지 못했다고 알린다
+    let overdrawnUnknown = false;
     const overdrawn = await findOverdrawn(companyId, changed, today).catch((e) => {
       console.error(e);
+      overdrawnUnknown = true;
       return [];
     });
     revalidateLeave();
-    return { overdrawn };
+    return { overdrawn, overdrawnUnknown };
   });
 }

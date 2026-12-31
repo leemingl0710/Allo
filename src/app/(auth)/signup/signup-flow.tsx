@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { checkUsername, requestSignupCode, signupAction, signupCodeStatus, verifySignupCode } from "@/server/actions/auth";
 import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE, SEND_MISSING_MESSAGE, SEND_UNKNOWN_MESSAGE, waitForSend } from "@/lib/wait-send";
-import { signupPasswordSchema } from "@/lib/validators";
+import { isSignupPassword, SIGNUP_PASSWORD_MESSAGE } from "@/lib/password";
 import { Button, Input, Select } from "@/components/ui";
 import { Logo } from "@/components/logo";
 
@@ -118,7 +118,7 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
   const [state, finish, finishing] = useActionState(signupAction, undefined);
 
   const idChecked = !!idStatus?.ok && idStatus.value === username.trim().toLowerCase();
-  const passwordInvalid = password.length > 0 && !signupPasswordSchema.safeParse(password).success;
+  const passwordInvalid = password.length > 0 && !isSignupPassword(password);
   const passwordMismatch = passwordConfirm.length > 0 && password !== passwordConfirm;
 
   // 단계가 바뀌면 새 화면의 첫머리로 초점을 옮겨 화면 낭독기와 키보드 사용자가 이어 가게 한다 (첫 진입은 제외)
@@ -237,7 +237,7 @@ export function SignupFlow({ invite }: { invite?: { code: string; companyName: s
     const err = !idChecked
       ? "아이디 중복 확인을 해 주세요."
       : passwordInvalid
-        ? "비밀번호는 문자, 숫자, 특수문자를 포함해 8~20자로 입력하세요."
+        ? SIGNUP_PASSWORD_MESSAGE
         : password !== passwordConfirm
           ? "비밀번호가 일치하지 않습니다."
           : !verified

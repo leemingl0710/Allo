@@ -88,7 +88,7 @@ async function seed(email: string) {
     await db.notification.create({ data: { userId: me.id, type: "TEST", title, body: title } });
   }
   await db.projectInvite.create({
-    data: { projectId: project.id, inviterId: me.id, inviteeId: other.id, role: "EDITOR" },
+    data: { projectId: project.id, inviterId: me.id, inviteeId: other.id, email: other.email, role: "EDITOR" },
   });
   // 내가 받은 초대
   const theirs = await db.project.create({ data: { name: "Q".repeat(80), ownerId: other.id, members: { create: { userId: other.id, role: "OWNER" } } } });

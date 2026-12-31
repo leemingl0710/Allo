@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth, isLiveSession } from "@/auth";
 import { db } from "@/lib/db";
-import { isInviteCode } from "@/lib/company";
+import { activeInvite, isInviteCode } from "@/lib/company";
 import { AuthCard } from "../../auth-card";
 import { getLeaveSummary, hasPersonalLeave } from "@/server/leave";
 import { formatDays } from "@/lib/leave";
@@ -15,7 +15,7 @@ export default async function JoinPage({ params }: { params: Promise<{ code: str
   const { code } = await params;
   const [session, company] = await Promise.all([
     auth(),
-    isInviteCode(code) ? db.company.findUnique({ where: { inviteCode: code }, select: { id: true, name: true, leaveEnabled: true } }) : null,
+    isInviteCode(code) ? db.company.findUnique({ where: activeInvite(code), select: { id: true, name: true, leaveEnabled: true } }) : null,
   ]);
   const found = session?.user?.id
     ? await db.user.findUnique({ where: { id: session.user.id }, select: { companyId: true, sessionVersion: true, company: { select: { name: true } } } })

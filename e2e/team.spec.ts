@@ -20,6 +20,9 @@ test("팀원 초대 · 권한 · 삭제, 개인 자료 비공개", async ({ brow
   await a.getByPlaceholder("가입한 사용자의 이메일").fill(`b${id}@e2e.test`);
   await a.getByRole("button", { name: "초대", exact: true }).click();
   await expect(a.getByText("대기 중인 초대")).toBeVisible();
+  // 수락하기 전에는 입력한 이메일만 보인다
+  await expect(a.getByText(`b${id}@e2e.test`)).toBeVisible();
+  await expect(a.getByText(`팀원${id}`)).toHaveCount(0);
 
   // B가 알림 센터에서 수락
   await go(b, "/notifications");

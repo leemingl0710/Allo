@@ -14,6 +14,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({ headers: async () => new Headers({ "x-forwarded-for": state.ip }) }));
 vi.mock("next/server", () => ({ after: (fn: () => Promise<unknown>) => void state.after.push(fn) }));
 vi.mock("@/lib/email", () => ({
+  MailAccountError: class extends Error {},
   MailUncertainError: class extends Error {},
   mailConfigured: () => true,
   sendsRealMail: () => true,
@@ -24,17 +25,18 @@ vi.mock("@/lib/email", () => ({
 describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
   let db: PrismaClient;
   let issueCode: typeof import("@/lib/verification").issueCode;
+  let deleteExpiredVerifications: typeof import("@/lib/verification").deleteExpiredVerifications;
   let email: typeof import("@/lib/email");
 
   beforeAll(async () => {
     db = new PrismaClient({ datasourceUrl: url });
     (globalThis as unknown as { prisma?: PrismaClient }).prisma = db;
-    ({ issueCode } = await import("@/lib/verification"));
+    ({ issueCode, deleteExpiredVerifications } = await import("@/lib/verification"));
     email = await import("@/lib/email");
   });
   // 다른 DB 테스트 파일과 동시에 돌므로 메일 제한의 기록만 지우고 센다
-  const requests = { OR: ["ip:", "user:", "mail:"].map((kind) => ({ key: { startsWith: kind } })) };
-  const failures = { key: { startsWith: "fail-" } };
+  const failures = { key: { contains: "fail-" } };
+  const requests = { OR: ["ip:", "user:", "mail:"].map((kind) => ({ key: { startsWith: kind } })), NOT: failures };
   const clean = async () => {
     await db.rateLimitHit.deleteMany({ where: { OR: [requests, failures] } });
     await db.emailVerification.deleteMany({ where: { email: { endsWith: "@vdt.test" } } });
@@ -69,12 +71,36 @@ describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
     expect(await total()).toBe(60);
     await flush();
     expect(await db.rateLimitHit.count({ where: requests })).toBe(0);
-    expect(await db.rateLimitHit.count({ where: failures })).toBe(120);
+    expect(await db.rateLimitHit.count({ where: failures })).toBe(180);
     vi.mocked(email.sendMail).mockResolvedValue(undefined);
     expect(await burst("b", 5)).toBe(5);
     await flush();
     expect(await total()).toBe(5);
   }, 60_000);
+
+  it("로그인에 실패하면 이미 받은 요청까지 멈추고, 5분이 지나면 다시 보낸다", async () => {
+    const send = vi.mocked(email.sendMail).mockReset().mockRejectedValue(new email.MailAccountError("535"));
+    expect(await burst("d", 30)).toBe(30);
+    for (const fn of state.after.splice(0)) await fn(); // 하나씩 보내면 첫 실패 뒤로는 보내지 않는다
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await total()).toBe(0);
+    expect(await burst("e", 5)).toBe(0);
+    await db.rateLimitHit.updateMany({ where: { key: "mail:pause" }, data: { createdAt: new Date(Date.now() - 5 * 60_000) } });
+    send.mockResolvedValue(undefined);
+    expect(await burst("f", 5)).toBe(5);
+    await flush();
+    expect(send).toHaveBeenCalledTimes(6);
+    expect(await total()).toBe(5);
+  }, 60_000);
+
+  it("만료되고 하루가 지난 인증 기록만 지운다", async () => {
+    const now = Date.now();
+    const at = (tag: string, min: number) => ({ email: `${tag}@vdt.test`, purpose: "SIGNUP" as const, codeHash: "x", expiresAt: new Date(now + min * 60_000) });
+    await db.emailVerification.createMany({ data: [at("old", -24 * 60 - 1), at("recent", -24 * 60 + 1), at("live", 5)] });
+    expect(await deleteExpiredVerifications(new Date(now))).toBeGreaterThanOrEqual(1);
+    const left = await db.emailVerification.findMany({ where: { email: { endsWith: "@vdt.test" } }, select: { email: true } });
+    expect(left.map((v) => v.email).sort()).toEqual(["live@vdt.test", "recent@vdt.test"]);
+  });
 
   it("결과를 알 수 없으면 자리를 돌려주지 않는다", async () => {
     vi.mocked(email.sendMail).mockRejectedValue(new email.MailUncertainError("?"));

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildRrule, describeRrule, expandEvent, occurrenceStartsBetween, parseRrule } from "@/lib/recurrence";
+import { rrulestr } from "rrule";
+import { buildRrule, describeRrule, expandEvent, MAX_RECURRING_DAYS, occurrenceStartsBetween, parseRrule } from "@/lib/recurrence";
 
 // KST 기준 시각 생성 헬퍼
 const kst = (s: string) => new Date(`${s}+09:00`);
@@ -51,6 +52,57 @@ describe("recurrence", () => {
     expect(occurrenceStartsBetween(ev, kst("2026-12-11T08:00:00"), kst("2026-12-11T10:00:00"))).toEqual([
       kst("2026-12-11T09:00:00"),
     ]);
+  });
+
+  it("회차 계산이 rrule 라이브러리와 같다", () => {
+    const OFF = 9 * 3_600_000;
+    const rules = [
+      ...[1, 2, 5].map((interval) => buildRrule({ freq: "DAILY", interval })),
+      buildRrule({ freq: "DAILY", interval: 3, until: kst("2027-02-10T23:59:59") }),
+      ...[1, 2, 3].flatMap((interval) => [[], [0], [6, 0, 3]].map((weekdays) => buildRrule({ freq: "WEEKLY", interval, weekdays }))),
+      buildRrule({ freq: "WEEKLY", interval: 2, weekdays: [1, 4], until: kst("2027-01-29T08:15:30") }),
+      ...[1, 2, 7, 12].flatMap((interval) => [[], [31], [-1, 31], [29, 1, 15]].map((monthDays) => buildRrule({ freq: "MONTHLY", interval, monthDays }))),
+    ];
+    const starts = ["1998-02-28T00:00:00", "2023-12-31T23:30:00", "2024-02-29T08:15:30.250", "2026-12-30T00:00:00"].map(kst);
+    const ranges = [
+      ["2026-12-27", "2027-02-07"],
+      ["2024-02-01", "2024-03-04"],
+      ["2026-01-01", "2028-06-01"],
+    ].map((r) => r.map((d) => kst(`${d}T00:00:00`)));
+    let total = 0;
+    for (const rrule of rules)
+      for (const start of starts)
+        for (const [from, to] of ranges) {
+          const expected = rrulestr(rrule, { dtstart: new Date(start.getTime() + OFF) })
+            .between(new Date(from.getTime() + OFF), new Date(to.getTime() + OFF), true)
+            .map((d) => new Date(d.getTime() - OFF))
+            .filter((d) => d < to);
+          total += expected.length;
+          expect(occurrenceStartsBetween({ id: "x", start, end: start, rrule, exdates: [] }, from, to), `${rrule} ${start.toISOString()}`).toEqual(expected);
+        }
+    expect(total).toBeGreaterThan(1000);
+  });
+
+  it("시작일이 오래된 반복 일정도 조회 범위만큼만 계산한다", () => {
+    const [from, to] = [kst("2026-12-30T00:00:00"), kst("2026-12-31T00:00:00")];
+    // 회차가 하나도 없는 규칙(2월 30일)도 끝없이 찾지 않는다
+    const rules: [string, number][] = [["FREQ=DAILY", 1], ["FREQ=WEEKLY;BYDAY=WE", 1], ["FREQ=MONTHLY;BYMONTHDAY=30", 1], ["FREQ=MONTHLY;INTERVAL=12;BYMONTHDAY=30", 0]];
+    const t = performance.now();
+    for (let i = 0; i < 100; i++)
+      for (const [rrule, count] of rules) {
+        const start = new Date("0001-02-01T00:00:00Z");
+        expect(expandEvent({ id: "o", start, end: new Date(start.getTime() + 3_600_000), rrule, exdates: [] }, from, to)).toHaveLength(count);
+      }
+    expect(performance.now() - t).toBeLessThan(2000);
+  });
+
+  it("한 회차가 지나치게 긴 반복 일정은 최대 길이까지만 펼친다", () => {
+    const start = kst("2020-01-01T00:00:00");
+    const ev = { id: "l", start, end: kst("2026-01-01T00:00:00"), rrule: "FREQ=DAILY", exdates: [] };
+    expect(expandEvent(ev, kst("2026-12-30T00:00:00"), kst("2026-12-31T00:00:00"))).toHaveLength(MAX_RECURRING_DAYS);
+    // 석 달마다 석 달 동안인 일정은 줄이지 않는다
+    const quarter = { id: "q", start: kst("2026-01-01T00:00:00"), end: kst("2026-04-01T00:00:00"), rrule: "FREQ=MONTHLY;INTERVAL=3", exdates: [] };
+    expect(expandEvent(quarter, kst("2026-09-20T00:00:00"), kst("2026-09-21T00:00:00"))).toHaveLength(1);
   });
 
   it("RRULE 파싱/설명", () => {

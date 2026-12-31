@@ -91,7 +91,9 @@ export async function updateMemo(id: string, input: unknown) {
     const data = memoSchema.parse(input);
     const links = await resolveLinks(user.id, data);
     if (!links.projectId && m.ownerId !== user.id) throw new UserError("다른 사람의 메모를 개인 메모로 옮길 수 없습니다.");
-    await db.memo.update({ where: { id }, data: { ...data, ...links } });
+    // 권한은 읽어 둔 프로젝트와 작성자로 확인했으므로, 그사이 바뀌었으면 저장하지 않는다
+    const { count } = await db.memo.updateMany({ where: { id, projectId: m.projectId, ownerId: m.ownerId }, data: { ...data, ...links } });
+    if (count === 0) throw new UserError("메모가 그사이 변경되었습니다. 새로고침한 뒤 다시 시도하세요.");
     revalidateMemos([m.projectId, links.projectId]);
   });
 }

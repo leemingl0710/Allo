@@ -33,7 +33,7 @@ export default async function SettingsPage() {
       select: {
         ...leaveEnabledSelect,
         hireDate: true,
-        company: { select: { name: true, inviteCode: true, leaveEnabled: true, _count: { select: { members: true } } } },
+        company: { select: { name: true, inviteCode: true, inviteExpiresAt: true, leaveEnabled: true, _count: { select: { members: true } } } },
       },
     }),
     // 회사 구성원이면 회사 기준, 개인 계정이면 본인 기준
@@ -122,7 +122,11 @@ export default async function SettingsPage() {
             <h3 className="mb-4 text-sm font-semibold">회사 이름 · 초대</h3>
             <div className="space-y-4">
               <CompanyNameForm name={company.name} />
-              <InvitePanel inviteCode={company.inviteCode} />
+              <InvitePanel
+                inviteCode={company.inviteCode}
+                expiresAt={company.inviteExpiresAt?.toISOString() ?? null}
+                expired={!company.inviteExpiresAt || company.inviteExpiresAt <= new Date()}
+              />
             </div>
           </Card>
           <Card className="p-4 sm:p-5">
