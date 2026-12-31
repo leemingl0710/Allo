@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type RateRule, takeRateLimit } from "@/lib/rate-limit";
+import { INVITE_LIMITS, inviteRules, type RateRule, takeRateLimit, TEST_PUSH_LIMIT, testPushRules } from "@/lib/rate-limit";
 
 /**
  * DB 함수 take_rate_limit을 실제 DB로 확인한다. 로컬 DB에서만 돈다.
@@ -54,6 +54,22 @@ describe.skipIf(!url)("요청 제한 함수 (DB)", () => {
     expect(await take(10 * MIN + 1)).toBe(`windows ${50 * MIN - 1}`); // 두 창이 모두 찼으면 긴 쪽
     expect(await take(HOUR)).toBeNull();
     expect(await count(r)).toBe(4); // 거절된 요청은 세지 않는다
+  });
+
+  it.each([
+    ["프로젝트 초대", inviteRules, INVITE_LIMITS],
+    ["테스트 알림", testPushRules, TEST_PUSH_LIMIT],
+  ])("%s 제한: 트랜잭션에서 불러도 사용자마다 정해진 수만 통과한다", async (_, rulesOf, [{ max }]) => {
+    const [mine, others] = [rulesOf(`${prefix}-1`), rulesOf(`${prefix}-2`)];
+    const take = (rules: RateRule[]) => db.$transaction((tx) => takeRateLimit(tx, rules), { maxWait: 10_000, timeout: 15_000 });
+    try {
+      const results = await Promise.all(Array.from({ length: max + 5 }, () => take(mine)));
+      expect(results.filter((r) => r.limited === null)).toHaveLength(max);
+      expect(await take(mine)).toEqual({ limited: "요청이 너무 많습니다. 10분 후에 다시 시도해 주세요." });
+      expect((await take(others)).limited).toBeNull();
+    } finally {
+      await db.rateLimitHit.deleteMany({ where: { key: { in: [...mine, ...others].map((r) => r.key) } } });
+    }
   });
 
   it("앞의 제한부터 확인하고, 하나라도 걸리면 아무것도 기록하지 않는다", async () => {

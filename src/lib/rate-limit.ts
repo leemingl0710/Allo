@@ -35,14 +35,15 @@ export const MAIL_FAILURE_LIMITS = {
 /**
  * 비밀번호 확인 · 아이디 중복 확인 제한. 비밀번호는 틀린 횟수만 센다 (맞으면 기록을 지운다).
  * 로그인은 한 곳(IP)에서 한 계정에 시도하는 횟수를 가장 좁게 잡고, 계정 전체는 다른 곳에서 쌓인 실패로
- * 주인이 막히지 않게 더 넉넉히, 한 시간 안에 풀리는 창으로 둔다. 그 계정으로 로그인한 적 있는 기기는 계정 전체 대신
- * 기기별로 센다 (src/lib/known-device.ts). IP 전체도 한 사무실이 함께 쓸 수 있어 넉넉히 둔다.
+ * 주인이 막히지 않게 더 넉넉히, 한 시간 안에 풀리는 창으로 둔다. IP 전체도 한 사무실이 함께 쓸 수 있어 넉넉히 둔다.
+ * 그 계정으로 로그인한 적 있는 기기는 이 셋 대신 기기별로만 센다 (src/lib/known-device.ts).
  */
 export const ATTEMPT_LIMITS = {
   loginIp: [{ ms: 10 * MIN, max: 30 }, { ms: DAY, max: 200 }],
   loginAccountIp: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
   loginAccount: [{ ms: HOUR, max: 50 }],
-  loginDevice: [{ ms: HOUR, max: 50 }],
+  /** 기기 하나에서 한 계정. IP 제한이 함께 걸리지 않으므로 loginAccountIp만큼 좁게 둔다 */
+  loginDevice: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
   /** 로그인한 사용자의 현재 비밀번호 확인 (비밀번호 변경 · 탈퇴 등을 합쳐서) */
   currentPassword: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
   /** 가입 화면의 아이디 중복 확인 */
@@ -137,18 +138,15 @@ export function mailFailureRules(by: Requester & { email: string }): RateRule[] 
 
 /**
  * 로그인 한 번에 적용할 제한. account는 사용자 id, 없는 계정이면 입력한 아이디·이메일.
- * deviceId는 그 계정으로 로그인한 적 있는 기기일 때만 넘긴다: 계정 전체 제한에서 빠지고 그 기기의 횟수로 따로 센다.
+ * deviceId는 그 계정으로 로그인한 적 있는 기기일 때만 넘긴다: 같은 IP나 다른 곳에서 쌓인 실패와 상관없이 그 기기의 횟수로만 센다.
  */
 export function loginRules(by: Requester & { account: string; deviceId?: string }): RateRule[] {
   const message = (ms: number) => waitMessage(ms, "로그인 시도가 너무 많습니다.");
+  if (by.deviceId) return [{ key: hashed("login-device", `${by.account}|${by.deviceId}`), windows: ATTEMPT_LIMITS.loginDevice, message }];
   const rules: RateRule[] = [];
   if (countsIp(by)) rules.push({ key: hashed("login-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.loginIp, message });
   rules.push({ key: hashed("login-account-ip", `${by.account}|${ipKeyValue(by.ip)}`), windows: ATTEMPT_LIMITS.loginAccountIp, message });
-  rules.push(
-    by.deviceId
-      ? { key: hashed("login-device", `${by.account}|${by.deviceId}`), windows: ATTEMPT_LIMITS.loginDevice, message }
-      : { key: hashed("login-account", by.account), windows: ATTEMPT_LIMITS.loginAccount, message },
-  );
+  rules.push({ key: hashed("login-account", by.account), windows: ATTEMPT_LIMITS.loginAccount, message });
   return rules;
 }
 

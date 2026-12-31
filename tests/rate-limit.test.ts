@@ -135,19 +135,25 @@ describe("로그인 · 현재 비밀번호 제한", () => {
       expect(await takeRateLimit(tx, known(ipOf(100), "u1"), at(0))).toBeNull();
     });
 
-    it("IP와 계정 조합 · IP · 기기별 제한은 그대로 받는다", async () => {
-      const pair = fakeTx().tx;
-      for (let i = 0; i < 10; i++) expect(await takeRateLimit(pair, known(ipOf(1), "u1"), at(0))).toBeNull();
-      expect(await takeRateLimit(pair, known(ipOf(1), "u1"), at(0))).toMatch(/10분 후/);
-
+    it("같은 IP에서 IP 제한이나 IP와 계정 조합 제한이 차도 받고, 처음 보는 기기는 막는다", async () => {
       const ip = fakeTx().tx;
       for (let i = 0; i < 30; i++) await takeRateLimit(ip, login(ipOf(1), `u${i}`), at(0));
-      expect(await takeRateLimit(ip, known(ipOf(1), "u99"), at(0))).toMatch(/10분 후/);
+      expect(await takeRateLimit(ip, login(ipOf(1), "u99"), at(0))).toMatch(/10분 후/);
+      expect(await takeRateLimit(ip, known(ipOf(1), "u99"), at(0))).toBeNull();
 
-      const device = fakeTx().tx;
-      for (let i = 0; i < 50; i++) expect(await takeRateLimit(device, known(ipOf(i), "u1"), at(0))).toBeNull();
-      expect(await takeRateLimit(device, known(ipOf(60), "u1"), at(0))).toMatch(/^로그인 시도가 너무 많습니다/);
-      expect(await takeRateLimit(device, known(ipOf(60), "u1", "d2"), at(0))).toBeNull();
+      const pair = fakeTx().tx;
+      for (let i = 0; i < 10; i++) await takeRateLimit(pair, login(ipOf(1), "u1"), at(0));
+      expect(await takeRateLimit(pair, login(ipOf(1), "u1"), at(0))).toMatch(/10분 후/);
+      expect(await takeRateLimit(pair, known(ipOf(1), "u1"), at(0))).toBeNull();
+    });
+
+    it("IP를 바꿔도 기기 하나에서 10분에 10번 · 한 시간에 20번까지만 받는다", async () => {
+      const { tx } = fakeTx();
+      for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, known(ipOf(i), "u1"), at(0))).toBeNull();
+      expect(await takeRateLimit(tx, known(ipOf(60), "u1"), at(0))).toBe("로그인 시도가 너무 많습니다. 10분 후에 다시 시도해 주세요.");
+      expect(await takeRateLimit(tx, known(ipOf(60), "u1", "d2"), at(0))).toBeNull();
+      for (let i = 0; i < 10; i++) expect(await takeRateLimit(tx, known(ipOf(i), "u1"), at(10 * MIN))).toBeNull();
+      expect(await takeRateLimit(tx, known(ipOf(60), "u1"), at(20 * MIN))).toMatch(/40분 후/);
     });
   });
 

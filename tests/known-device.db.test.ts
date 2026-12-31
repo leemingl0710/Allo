@@ -26,6 +26,25 @@ describe.skipIf(!url)("계정 전체 제한이 찬 계정의 로그인 (DB)", ()
     return (await takeRateLimit(tx, loginRules({ ip, realMail: true, account: "kd-owner", deviceId }), now)).limited;
   };
 
+  it("같은 IP의 제한이 차도 로그인한 적 있는 기기는 자기 횟수만큼 받고, 처음 보는 기기는 막는다", async () => {
+    const rollback = new Error("rollback");
+    const run = db.$transaction(
+      async (tx) => {
+        const ip = "203.0.113.201";
+        const blocked = /^로그인 시도가 너무 많습니다/;
+        for (let i = 0; i < 30; i++)
+          expect((await takeRateLimit(tx, loginRules({ ip, realMail: true, account: `kd-${i}` }), now)).limited).toBeNull();
+        expect(await attempt(tx, ip)).toMatch(blocked);
+        const cookie = await knownDeviceValue(null, owner);
+        for (let i = 0; i < 10; i++) expect(await attempt(tx, ip, cookie)).toBeNull();
+        expect(await attempt(tx, ip, cookie)).toMatch(blocked);
+        throw rollback;
+      },
+      { timeout: 30_000 },
+    );
+    await expect(run).rejects.toBe(rollback);
+  }, 40_000);
+
   it("로그인한 적 있는 기기만 받고, 처음 보는 기기와 맞지 않는 쿠키는 막는다", async () => {
     const rollback = new Error("rollback");
     const run = db.$transaction(
