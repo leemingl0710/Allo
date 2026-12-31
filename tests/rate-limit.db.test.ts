@@ -92,6 +92,14 @@ describe.skipIf(!url)("요청 제한 함수 (DB)", () => {
     expect((await takeRateLimit(db, [r])).limited).toBeNull();
   });
 
+  it("함수의 실행 권한은 소유자에게만 있다", async () => {
+    const grants = await db.$queryRaw`
+      SELECT a.grantee = p.proowner AS owner, a.privilege_type AS privilege
+      FROM pg_proc p CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      WHERE p.oid = 'take_rate_limit(jsonb, timestamp)'::regprocedure`;
+    expect(grants).toEqual([{ owner: true, privilege: "EXECUTE" }]);
+  });
+
   it("돌려준 id로 기록을 지우면 그만큼 다시 받는다", async () => {
     const r = rule("refund", { ms: MIN, max: 1 });
     const taken = await takeRateLimit(db, [r]);
