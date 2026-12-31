@@ -87,9 +87,10 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 1. Supabase에서 프로젝트를 만든 뒤 **Connect → ORMs → Prisma**에서 연결 문자열 두 개를 복사합니다.
 2. `.env`를 다음처럼 바꿉니다.
    ```
-   DATABASE_URL="postgresql://postgres.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true"
+   DATABASE_URL="postgresql://postgres.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=5"
    DIRECT_URL="postgresql://postgres.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:5432/postgres"
    ```
+   호스트 이름은 Connect 화면에 나온 것을 그대로 쓰고, `DATABASE_URL` 끝의 옵션만 위와 같은지 확인합니다. 비밀번호에 `@`, `#`, `/` 같은 특수문자가 있으면 URL 인코딩합니다(`@` → `%40`). 각 값의 뜻은 [아래](#supabase-연결-설정)에 있습니다.
 3. `npx prisma migrate deploy`를 실행합니다 (`pg_trgm` 확장도 마이그레이션이 만듭니다). 필요하면 `npm run db:seed`도 실행합니다.
 
 > **Vercel 운영 배포:** 운영(production) 빌드는 `vercel-build` 스크립트로 `prisma migrate deploy`를 먼저 돌린 뒤 빌드합니다. 새 마이그레이션은 main에 머지되면 운영 DB에 자동으로 적용되고, 미리보기 배포는 DB를 건드리지 않습니다.
@@ -104,6 +105,18 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 > npx prisma migrate deploy && npx prisma generate
 > ```
 > 스키마를 바꾼 뒤에는 `npm run dev`를 재시작하세요. 실행 중인 서버는 이전 Prisma 클라이언트를 계속 씁니다.
+
+### Supabase 연결 설정
+
+| 변수 | 연결 | 쓰는 곳 |
+|---|---|---|
+| `DATABASE_URL` | Transaction pooler, 포트 **6543**, `?pgbouncer=true&connection_limit=5` | 앱(Vercel 함수) |
+| `DIRECT_URL` | Session pooler, 포트 **5432**, 옵션 없음 | `prisma migrate deploy`(Vercel 운영 빌드) |
+
+- **`pgbouncer=true`는 꼭 넣습니다.** Supabase의 공용 풀러는 트랜잭션 모드에서 prepared statement를 지원하지 않습니다. 빼면 `prepared statement ... already exists` 같은 오류가 날 수 있습니다. 대신 쿼리마다 DB를 오가는 횟수가 늘어납니다.
+- **`connection_limit=5`**: 함수 인스턴스 하나가 여는 최대 연결 수입니다. 한 화면이 쿼리 여러 개를 동시에 보내므로 `1`이면 한 줄로 서서 몇 배 느려집니다. 무료 플랜은 풀러에 붙는 연결이 200개, 풀러가 DB에 여는 연결이 기본 15개까지입니다. 연결 수 초과 오류가 나면 `3`으로 낮추세요.
+- **`DIRECT_URL`에 `db.<ref>.supabase.co`를 쓰지 마세요.** 이 직접 연결 주소는 IPv4 추가 기능이 없으면 IPv6 전용이라 Vercel 빌드에서 연결하지 못할 수 있습니다. Session pooler는 IPv4를 지원합니다.
+- Vercel에서 값을 바꾼 뒤에는 **다시 배포**해야 적용됩니다.
 
 ## 이메일 인증 (Resend)
 
