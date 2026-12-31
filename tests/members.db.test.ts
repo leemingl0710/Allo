@@ -18,7 +18,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("next/server", () => ({ after: () => {} }));
 vi.mock("@/auth", async () => {
   const { db } = await import("@/lib/db");
-  return { requireUser: () => db.user.findUniqueOrThrow({ where: { id: login.id } }), signOut: async () => {} };
+  return { requireUser: () => db.user.findUniqueOrThrow({ where: { id: login.id } }), signOutByUser: async () => {} };
 });
 
 const P = "mdt_p";

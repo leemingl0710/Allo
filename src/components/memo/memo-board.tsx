@@ -11,6 +11,7 @@ import { handleResult, toast } from "@/components/toast";
 import { useStableCallback } from "@/components/use-stable-callback";
 import { MEMO_KIND_META } from "@/lib/constants";
 import { formatDateTime } from "@/lib/dates";
+import { draftsKey, readStoredDrafts } from "@/lib/memo-drafts";
 import { MEMO_PAGE_MAX, MEMO_PAGE_SIZE, type MemoCursor, type MemoFilter } from "@/lib/memo-list";
 import type { ProjectOption } from "@/components/event/types";
 
@@ -59,16 +60,9 @@ function isDraft(v: unknown): v is MemoDraft {
   );
 }
 
-/** 저장소 값이 깨져 있어도 화면이 죽지 않도록 형식이 맞는 초안만 돌려준다. */
+/** 저장소 값이 깨져 있어도 화면이 죽지 않도록 형식이 맞는 초안만 돌려준다. 남겨 둔 기한이 지난 초안은 없는 것으로 본다. */
 function readDrafts(key: string): Drafts {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(localStorage.getItem(key) ?? "{}");
-  } catch {
-    return {};
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-  return Object.fromEntries(Object.entries(parsed).filter(([, d]) => isDraft(d))) as Drafts;
+  return Object.fromEntries(Object.entries(readStoredDrafts(key) ?? {}).filter(([, d]) => isDraft(d))) as Drafts;
 }
 
 export function MemoBoard({
@@ -96,7 +90,7 @@ export function MemoBoard({
   const params = useSearchParams();
   const openId = params.get("open");
   const [editing, setEditing] = useState<MemoDTO | "new" | null>(null);
-  const storageKey = `allo:memo-drafts:${userId}`;
+  const storageKey = draftsKey(userId);
   const [drafts, setDrafts] = useState<Drafts>({});
   const [openingDraft, setOpeningDraft] = useState(false);
   /** 본문을 읽는 중인 메모 */
