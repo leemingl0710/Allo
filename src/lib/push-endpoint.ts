@@ -42,6 +42,10 @@ export async function trimPushSubscriptions(tx: Pick<Prisma.TransactionClient, "
   if (extra.length) await tx.pushSubscription.deleteMany({ where: { userId, id: { in: extra.map((s) => s.id) } } });
 }
 
-/** 주소를 검사하기 전에 저장된 구독 중 알려진 푸시 서비스가 아닌 것을 지운다. 알림을 보내기 전에 부른다 */
+/** 주소를 검사하기 전에 저장된 구독 중 알려진 푸시 서비스가 아닌 것을 지운다. 알림 작업이 부른다 */
 export const deleteUnknownPushSubscriptions = () =>
   db.$executeRaw`DELETE FROM "PushSubscription" WHERE "endpoint" !~ ${PATTERN}`;
+
+/** 위와 같되 한 계정의 구독만 지운다 */
+export const deleteUnknownPushSubscriptionsOf = (tx: Pick<Prisma.TransactionClient, "$executeRaw">, userId: string) =>
+  tx.$executeRaw`DELETE FROM "PushSubscription" WHERE "userId" = ${userId} AND "endpoint" !~ ${PATTERN}`;

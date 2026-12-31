@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { auth, requireUser } from "@/auth";
 import { db } from "@/lib/db";
-import { deleteUnknownPushSubscriptions, isPushEndpoint, lockPushSubscriptions, trimPushSubscriptions } from "@/lib/push-endpoint";
+import { deleteUnknownPushSubscriptionsOf, isPushEndpoint, lockPushSubscriptions, trimPushSubscriptions } from "@/lib/push-endpoint";
 import { takeRateLimit, testPushRules } from "@/lib/rate-limit";
 import { run, UserError } from "../action-utils";
 import { z } from "zod";
@@ -116,15 +116,15 @@ export async function sendTestPush() {
   return run(async () => {
     const user = await requireUser();
     const { sendPush } = await import("@/lib/push");
-    await deleteUnknownPushSubscriptions();
+    const { limited } = await db.$transaction((tx) => takeRateLimit(tx, testPushRules(user.id)));
+    if (limited !== null) throw new UserError(limited);
     await db.$transaction(async (tx) => {
       await lockPushSubscriptions(tx, user.id);
+      await deleteUnknownPushSubscriptionsOf(tx, user.id);
       await trimPushSubscriptions(tx, user.id);
     });
     const n = await db.pushSubscription.count({ where: { userId: user.id } });
     if (!n) throw new UserError("이 계정에 등록된 푸시 구독이 없습니다.");
-    const { limited } = await db.$transaction((tx) => takeRateLimit(tx, testPushRules(user.id)));
-    if (limited !== null) throw new UserError(limited);
     const sent = await sendPush(user.id, { title: "Allo 테스트 알림", body: "푸시 알림이 정상적으로 동작합니다.", link: "/today" });
     if (!sent) throw new UserError("서버의 푸시 설정이 올바르지 않아 보내지 못했습니다.");
   });

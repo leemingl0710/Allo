@@ -109,4 +109,20 @@ describe.skipIf(!url)("푸시 구독 (DB)", () => {
     expect(r[10]).toEqual({ ok: false, error: expect.stringContaining("요청이 너무 많습니다") });
     expect(sendPush).toHaveBeenCalledTimes(10);
   });
+
+  it("테스트 알림은 내 구독 중 알 수 없는 주소만 정리하고, 횟수를 넘으면 정리하지도 보내지도 않는다", async () => {
+    const old = (userId: string) => ({ userId, endpoint: `https://push.example.com/${userId}`, p256dh: "k", auth: "k" });
+    await db.pushSubscription.createMany({ data: [old(A), old(B)] });
+    await actions.savePushSubscription(sub(1));
+    expect(await actions.sendTestPush()).toMatchObject({ ok: true });
+    expect((await mine(A)).map((s) => s.endpoint)).toEqual([sub(1).endpoint]);
+    expect(await mine(B)).toHaveLength(1);
+
+    for (let i = 0; i < 9; i++) await actions.sendTestPush();
+    await db.pushSubscription.create({ data: old(A) });
+    sendPush.mockClear();
+    expect(await actions.sendTestPush()).toEqual({ ok: false, error: expect.stringContaining("요청이 너무 많습니다") });
+    expect(sendPush).not.toHaveBeenCalled();
+    expect(await mine(A)).toHaveLength(2);
+  });
 });
