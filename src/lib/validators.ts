@@ -2,6 +2,7 @@ import { z } from "zod";
 import { fromLocalInput } from "@/lib/dates";
 import { maxOccurrenceDays, normalizeRrule } from "@/lib/recurrence";
 import { MEMO_PAGE_MAX } from "@/lib/memo-list";
+import { isSignupPassword, SIGNUP_PASSWORD_MESSAGE } from "@/lib/password";
 
 export const loginSchema = z.object({
   /** 아이디 또는 이메일 */
@@ -11,13 +12,8 @@ export const loginSchema = z.object({
 
 export const passwordSchema = z.string().min(8, "비밀번호는 8자 이상이어야 합니다.").max(100);
 
-/** 가입용 비밀번호: 문자·숫자·특수문자를 모두 포함한 8~20자 */
-export const signupPasswordSchema = z
-  .string()
-  .regex(
-    /^(?=.*[A-Za-z])(?=.*\d)(?=.*[^A-Za-z\d\s])\S{8,20}$/,
-    "비밀번호는 문자, 숫자, 특수문자를 포함해 8~20자로 입력하세요.",
-  );
+/** 가입용 비밀번호. 규칙은 가입 화면과 함께 쓰는 password.ts에 있다 */
+export const signupPasswordSchema = z.string().refine(isSignupPassword, SIGNUP_PASSWORD_MESSAGE);
 
 export const usernameSchema = z
   .string()

@@ -282,12 +282,15 @@ export async function deleteCompanyDay(dayId: string) {
       },
       { isolationLevel: "Serializable" },
     );
-    // 휴무일은 이미 지웠으므로, 잔여를 세지 못해도 삭제가 실패한 것으로 알리지 않는다
+    // 휴무일은 이미 지웠으므로, 잔여를 세지 못해도 삭제가 실패한 것으로 알리지 않는다.
+    // 대신 '넘은 사람이 없음'과 구분되게 확인하지 못했다고 알린다
+    let overdrawnUnknown = false;
     const overdrawn = await findOverdrawn(companyId, changed, today).catch((e) => {
       console.error(e);
+      overdrawnUnknown = true;
       return [];
     });
     revalidateLeave();
-    return { overdrawn };
+    return { overdrawn, overdrawnUnknown };
   });
 }

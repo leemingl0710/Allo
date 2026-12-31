@@ -43,15 +43,20 @@ let connections: number;
 let bodies: number;
 /** 첫 연결이 메일 한 통을 받고 쉬다가 다음 MAIL FROM의 응답으로 읽힐 종료 안내 */
 let idleNotice: string | undefined;
+/** Gmail처럼 MAIL·RCPT·DATA를 한꺼번에 받는 서버인지 */
+let pipelining: boolean;
 
 function handle(socket: Socket) {
   const fault = faults[connections++];
   sockets.push(socket);
   socket.on("error", () => {});
+  let hung = false; // 응답은 순서대로 가므로, 멈춘 뒤에는 뒤따라온 명령에도 답하지 않는다
   const reply = (stage: Stage, ok: string) => {
+    if (hung) return;
     if (fault?.stage !== stage) return void socket.write(`${ok}\r\n`);
     if (fault.act === "drop") return void socket.destroy();
-    if (fault.act !== "hang") socket.write(`${fault.act}\r\n`);
+    if (fault.act === "hang") hung = true;
+    else socket.write(`${fault.act}\r\n`);
   };
   let buffer = "";
   let inBody = false;
@@ -67,7 +72,7 @@ function handle(socket: Socket) {
         inBody = false;
         bodies++;
         reply("body", "250 OK");
-      } else if (line.startsWith("EHLO")) reply("EHLO", "250-local\r\n250 AUTH PLAIN");
+      } else if (line.startsWith("EHLO")) reply("EHLO", `250-local\r\n${pipelining ? "250-PIPELINING\r\n" : ""}250 AUTH PLAIN`);
       else if (line.startsWith("AUTH")) reply("AUTH", "235 OK");
       else if (line.startsWith("MAIL") && idleNotice && bodies > 0 && socket === sockets[0]) socket.end(`${idleNotice}\r\n`);
       else if (line.startsWith("MAIL")) reply("MAIL", "250 OK");
@@ -88,6 +93,7 @@ let MailUncertainError: typeof import("@/lib/email").MailUncertainError;
 beforeEach(async () => {
   faults = [];
   idleNotice = undefined;
+  pipelining = false;
   sockets = [];
   connections = bodies = 0;
   smtp.options = [];
@@ -238,6 +244,59 @@ describe("Gmail 발송: 오류가 난 단계별 다시 보내기", () => {
     ["body", "552 rejected"],
     ["body", "421 4.4.2 Timeout"],
     ["body", "451 4.4.2 Timeout"],
+  ] as const)("서버가 거절하면(%s) 다시 보내지 않고 확실한 실패로 알린다", async (stage, act) => {
+    faults = [{ stage, act }];
+    const e = await failure();
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(MailUncertainError);
+    expect(connections).toBe(1);
+  });
+});
+
+describe("Gmail 발송: 명령을 한꺼번에 받는 서버(PIPELINING)", () => {
+  beforeEach(() => {
+    pipelining = true;
+  });
+
+  it("정상이면 같은 연결로 한 번씩만 보낸다", async () => {
+    await sendMail(mail);
+    await sendMail(mail);
+    expect({ connections, bodies }).toEqual({ connections: 1, bodies: 2 });
+  });
+
+  it.each([
+    ["MAIL", "hang"],
+    ["MAIL", "drop"],
+    ["RCPT", "drop"],
+    ["DATA", "drop"],
+    ["DATA", "hang"],
+    ["MAIL", "421 4.7.0 closing connection"],
+    ["DATA", "451 4.4.2 Timeout"],
+  ] as const)("본문 전(%s)에 %s이면 새 연결로 한 번 다시 보낸다", async (stage, act) => {
+    faults = [{ stage, act }];
+    await sendMail(mail);
+    expect(connections).toBe(2);
+    expect(bodies).toBe(1);
+  });
+
+  it("쉬던 풀 연결이 종료 안내를 보내도 다음 메일은 한 통만 간다", async () => {
+    idleNotice = "421 4.4.2 Timeout - closing connection";
+    await sendMail(mail);
+    await sendMail(mail);
+    expect({ connections, bodies }).toEqual({ connections: 2, bodies: 2 });
+  });
+
+  it.each(["hang", "drop"] as const)("본문을 보낸 뒤 응답을 못 받으면(%s) 다시 보내지 않고 알 수 없음으로 알린다", async (act) => {
+    faults = [{ stage: "body", act }];
+    expect(await failure()).toBeInstanceOf(MailUncertainError);
+    expect({ connections, bodies }).toEqual({ connections: 1, bodies: 1 });
+  });
+
+  it.each([
+    ["RCPT", "550 no such user"],
+    ["MAIL", "451 4.3.0 try later"],
+    ["DATA", "554 refused"],
+    ["body", "552 rejected"],
   ] as const)("서버가 거절하면(%s) 다시 보내지 않고 확실한 실패로 알린다", async (stage, act) => {
     faults = [{ stage, act }];
     const e = await failure();

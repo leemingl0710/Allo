@@ -4,6 +4,7 @@ import { join } from "node:path";
 import nodemailer, { type Transporter } from "nodemailer";
 import type SMTPPool from "nodemailer/lib/smtp-pool";
 import { Resend } from "resend";
+import { errorLabel } from "@/lib/error-label";
 
 export type Mail = { to: string; subject: string; html: string; text: string };
 
@@ -106,8 +107,7 @@ const GMAIL_SMTP = {
   socketTimeout: 10_000,
 };
 
-// maxRequeues는 nodemailer가 지원하지만 타입 정의(@types/nodemailer)에 빠져 있어 덧붙인다
-function poolOptions(user: string, pass: string): SMTPPool.Options & { maxRequeues: number } {
+function poolOptions(user: string, pass: string): SMTPPool.Options {
   return { ...GMAIL_SMTP, auth: { user, pass }, pool: true, maxConnections: 3, maxRequeues: 1 };
 }
 
@@ -175,7 +175,7 @@ async function sendViaGmail(mail: Mail, user: string, pass: string) {
       bodyStarted = false; // 버리려고 읽은 표시가 남아 있으면 다시 보낸 결과를 잘못 판단한다
       // 쉬는 동안(서버 일시 정지, 유휴 시간 초과 등) 끊긴 연결을 다시 썼을 수 있다: 이 메일만 따로 새 연결로 한 번 다시 보낸다.
       // 공유 풀은 닫지 않는다(다른 요청의 메일이 줄 서 있을 수 있고, 풀은 끊긴 연결을 스스로 버린다).
-      console.warn("Gmail SMTP 연결 오류, 새 연결로 다시 보냅니다", e);
+      console.warn("Gmail SMTP 연결 오류, 새 연결로 다시 보냅니다", errorLabel(e));
       const once = trackBody(nodemailer.createTransport({ ...GMAIL_SMTP, auth: { user, pass } }));
       try {
         await once.sendMail(message);
@@ -185,10 +185,10 @@ async function sendViaGmail(mail: Mail, user: string, pass: string) {
     }
   } catch (e) {
     if (!definitelyNotAccepted(e, bodyStarted)) {
-      console.error("메일 발송 결과를 알 수 없음 (Gmail SMTP)", e);
+      console.error("메일 발송 결과를 알 수 없음 (Gmail SMTP)", errorLabel(e));
       throw new MailUncertainError(e instanceof Error ? e.message : "메일 발송 결과를 알 수 없음");
     }
-    console.error("메일 발송 실패 (Gmail SMTP)", e);
+    console.error("메일 발송 실패 (Gmail SMTP)", errorLabel(e));
     throw new Error(e instanceof Error ? e.message : "메일 발송 실패");
   }
 }
@@ -205,10 +205,10 @@ async function sendViaResend(mail: Mail, key: string) {
   if (error) {
     // 응답을 받지 못했거나(statusCode 없음) 5xx면 Resend가 이미 받았을 수 있다. 확실한 실패는 4xx 거절뿐이다
     if (!(typeof error.statusCode === "number" && error.statusCode < 500)) {
-      console.error("메일 발송 결과를 알 수 없음 (Resend)", error);
+      console.error("메일 발송 결과를 알 수 없음 (Resend)", errorLabel(error));
       throw new MailUncertainError(error.message);
     }
-    console.error("메일 발송 실패 (Resend)", error);
+    console.error("메일 발송 실패 (Resend)", errorLabel(error));
     throw new Error(error.message);
   }
 }

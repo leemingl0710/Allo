@@ -24,12 +24,13 @@ vi.mock("@/lib/email", () => ({
 describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
   let db: PrismaClient;
   let issueCode: typeof import("@/lib/verification").issueCode;
+  let deleteExpiredVerifications: typeof import("@/lib/verification").deleteExpiredVerifications;
   let email: typeof import("@/lib/email");
 
   beforeAll(async () => {
     db = new PrismaClient({ datasourceUrl: url });
     (globalThis as unknown as { prisma?: PrismaClient }).prisma = db;
-    ({ issueCode } = await import("@/lib/verification"));
+    ({ issueCode, deleteExpiredVerifications } = await import("@/lib/verification"));
     email = await import("@/lib/email");
   });
   const clean = async () => {
@@ -72,6 +73,15 @@ describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
     await flush();
     expect(await total()).toBe(5);
   }, 60_000);
+
+  it("만료되고 하루가 지난 인증 기록만 지운다", async () => {
+    const now = Date.now();
+    const at = (tag: string, min: number) => ({ email: `${tag}@vdt.test`, purpose: "SIGNUP" as const, codeHash: "x", expiresAt: new Date(now + min * 60_000) });
+    await db.emailVerification.createMany({ data: [at("old", -24 * 60 - 1), at("recent", -24 * 60 + 1), at("live", 5)] });
+    expect(await deleteExpiredVerifications(new Date(now))).toBeGreaterThanOrEqual(1);
+    const left = await db.emailVerification.findMany({ where: { email: { endsWith: "@vdt.test" } }, select: { email: true } });
+    expect(left.map((v) => v.email).sort()).toEqual(["live@vdt.test", "recent@vdt.test"]);
+  });
 
   it("결과를 알 수 없으면 자리를 돌려주지 않는다", async () => {
     vi.mocked(email.sendMail).mockRejectedValue(new email.MailUncertainError("?"));

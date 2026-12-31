@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import { Plus } from "lucide-react";
-import { useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { setEventStatus } from "@/server/actions/events";
 import { Badge, ColorDot, metaText } from "@/components/ui";
 import { handleResult } from "@/components/toast";
@@ -14,6 +14,11 @@ import type { EventDTO, ProjectOption } from "@/components/event/types";
 import { MoreDone } from "./more-done";
 
 type Item = EventDTO & { assignee: { name: string } | null };
+
+async function changeStatus(event: Item, status: Status) {
+  if (event.status === status) return;
+  handleResult(await setEventStatus(event.id, status), `'${STATUS_META[status].label}'(으)로 변경했습니다.`);
+}
 
 /** 상태별 칸반: 카드를 끌어서 상태 변경. '완료' 열은 최근 것만 오고 doneTotal이 전체 개수다 */
 export function Kanban({
@@ -32,11 +37,11 @@ export function Kanban({
   const [dialog, setDialog] = useState<EventDialogState | null>(null);
   const [dragOver, setDragOver] = useState<Status | null>(null);
 
-  async function drop(status: Status, id: string) {
+  const open = useCallback((event: Item) => setDialog({ mode: "edit", event, readOnly: !canEdit }), [canEdit]);
+  function drop(status: Status, id: string) {
     setDragOver(null);
     const ev = events.find((e) => e.id === id);
-    if (!ev || ev.status === status) return;
-    handleResult(await setEventStatus(id, status), `'${STATUS_META[status].label}'(으)로 변경했습니다.`);
+    if (ev) void changeStatus(ev, status);
   }
 
   return (
@@ -77,39 +82,7 @@ export function Kanban({
               </div>
               <div className="stagger space-y-2">
                 {items.map((e) => (
-                  <div
-                    key={e.id}
-                    draggable={canEdit}
-                    onDragStart={(ev) => ev.dataTransfer.setData("text/plain", e.id)}
-                    onClick={() => setDialog({ mode: "edit", event: e, readOnly: !canEdit })}
-                    className="cursor-pointer rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-control transition duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-raised active:scale-[0.99]"
-                  >
-                    <p className="break-words font-medium">{e.title}</p>
-                    <p className="mt-1 text-xs text-slate-500 tabular-nums">
-                      {e.rrule ? `↻ ${describeRrule(e.rrule)}` : formatRange(e)}
-                    </p>
-                    <div className="mt-2 flex items-center gap-2 text-xs">
-                      {!e.rrule && s !== "DONE" && (
-                        <Badge className={displayEnd(e) < new Date() ? "bg-red-50 text-red-700" : "bg-slate-100 text-slate-600"}>
-                          마감 {dday(displayEnd(e))}
-                        </Badge>
-                      )}
-                      {e.assignee && <span className={clsx("text-slate-500", metaText)}>@{e.assignee.name}</span>}
-                    </div>
-                    {canEdit && (
-                      <select
-                        value={e.status}
-                        onClick={(ev) => ev.stopPropagation()}
-                        onChange={async (ev) => drop(ev.target.value as Status, e.id)}
-                        className="select-chevron mt-3 h-8 w-full rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 text-xs md:hidden"
-                        aria-label="상태 변경"
-                      >
-                        {STATUS_ORDER.map((x) => (
-                          <option key={x} value={x}>{STATUS_META[x].label}</option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
+                  <KanbanCard key={e.id} event={e} canEdit={canEdit} onOpen={open} onStatus={changeStatus} />
                 ))}
                 {s === "DONE" && <MoreDone shown={items.length} total={doneTotal} />}
               </div>
@@ -121,3 +94,51 @@ export function Kanban({
     </>
   );
 }
+
+/** 카드를 끌어 열을 지나거나 창을 열 때 카드 전체를 다시 그리지 않는다 */
+const KanbanCard = memo(function KanbanCard({
+  event: e,
+  canEdit,
+  onOpen,
+  onStatus,
+}: {
+  event: Item;
+  canEdit: boolean;
+  onOpen: (event: Item) => void;
+  onStatus: (event: Item, status: Status) => void;
+}) {
+  return (
+    <div
+      draggable={canEdit}
+      onDragStart={(ev) => ev.dataTransfer.setData("text/plain", e.id)}
+      onClick={() => onOpen(e)}
+      className="cursor-pointer rounded-lg border border-slate-200 bg-white p-3 text-sm shadow-control transition duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-raised active:scale-[0.99]"
+    >
+      <p className="break-words font-medium">{e.title}</p>
+      <p className="mt-1 text-xs text-slate-500 tabular-nums">
+        {e.rrule ? `↻ ${describeRrule(e.rrule)}` : formatRange(e)}
+      </p>
+      <div className="mt-2 flex items-center gap-2 text-xs">
+        {!e.rrule && e.status !== "DONE" && (
+          <Badge className={displayEnd(e) < new Date() ? "bg-red-50 text-red-700" : "bg-slate-100 text-slate-600"}>
+            마감 {dday(displayEnd(e))}
+          </Badge>
+        )}
+        {e.assignee && <span className={clsx("text-slate-500", metaText)}>@{e.assignee.name}</span>}
+      </div>
+      {canEdit && (
+        <select
+          value={e.status}
+          onClick={(ev) => ev.stopPropagation()}
+          onChange={(ev) => onStatus(e, ev.target.value as Status)}
+          className="select-chevron mt-3 h-8 w-full rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 text-xs md:hidden"
+          aria-label="상태 변경"
+        >
+          {STATUS_ORDER.map((x) => (
+            <option key={x} value={x}>{STATUS_META[x].label}</option>
+          ))}
+        </select>
+      )}
+    </div>
+  );
+});
