@@ -173,6 +173,23 @@ export function normalizeRrule(rule: string): string {
   return buildRrule(r);
 }
 
+/** 두 반복 규칙의 뜻이 같은지. 항목이나 요일·날짜의 순서, 생략한 INTERVAL=1 같은 표기 차이는 무시한다 */
+export function sameRrule(a: string | null, b: string | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const canonical = (rule: string) => {
+    const r = parseRrule(normalizeRrule(rule));
+    if (r.freq === "WEEKLY") return buildRrule({ ...r, weekdays: sorted(r.weekdays) });
+    if (r.freq === "MONTHLY") return buildRrule({ ...r, monthDays: sorted(r.monthDays) });
+    return buildRrule(r);
+  };
+  try {
+    return canonical(a) === canonical(b);
+  } catch {
+    return false; // 읽을 수 없는 옛 규칙은 바뀐 것으로 본다
+  }
+}
+
 export function parseRrule(rule: string): RoutineRule {
   const o = RRule.parseString(rule);
   const interval = o.interval ?? 1;

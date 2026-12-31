@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { rrulestr } from "rrule";
-import { buildRrule, describeRrule, expandEvent, MAX_RECURRING_DAYS, occurrenceStartsBetween, parseRrule } from "@/lib/recurrence";
+import { buildRrule, describeRrule, expandEvent, MAX_RECURRING_DAYS, occurrenceStartsBetween, parseRrule, sameRrule } from "@/lib/recurrence";
 
 // KST 기준 시각 생성 헬퍼
 const kst = (s: string) => new Date(`${s}+09:00`);
@@ -103,6 +103,14 @@ describe("recurrence", () => {
     // 석 달마다 석 달 동안인 일정은 줄이지 않는다
     const quarter = { id: "q", start: kst("2026-01-01T00:00:00"), end: kst("2026-04-01T00:00:00"), rrule: "FREQ=MONTHLY;INTERVAL=3", exdates: [] };
     expect(expandEvent(quarter, kst("2026-09-20T00:00:00"), kst("2026-09-21T00:00:00"))).toHaveLength(1);
+  });
+
+  it("순서나 표기만 다른 규칙은 같은 규칙으로 본다", () => {
+    expect(sameRrule("FREQ=MONTHLY;INTERVAL=1;UNTIL=20270401T145959Z;BYMONTHDAY=15", "FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=15;UNTIL=20270401T145959Z")).toBe(true);
+    expect(sameRrule("RRULE:FREQ=WEEKLY;BYDAY=FR,MO", "FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR")).toBe(true);
+    expect(sameRrule(null, null)).toBe(true);
+    for (const other of ["FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=15", "FREQ=MONTHLY;BYMONTHDAY=16", "FREQ=MONTHLY", "FREQ=MONTHLY;BYMONTHDAY=15;UNTIL=20270401T145959Z", "FREQ=DAILY", "잘못된 규칙", null])
+      expect(sameRrule("FREQ=MONTHLY;BYMONTHDAY=15", other), String(other)).toBe(false);
   });
 
   it("RRULE 파싱/설명", () => {
