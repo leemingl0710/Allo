@@ -3,7 +3,7 @@
 import { requireUser } from "@/auth";
 import { db } from "@/lib/db";
 import { ForbiddenError, requireItemAccess, requireProject } from "@/lib/authz";
-import { occurrenceStartsBetween } from "@/lib/recurrence";
+import { occurrenceStartsBetween, sameRrule } from "@/lib/recurrence";
 import { eventPeriodIssue, eventSchema, STATUSES } from "@/lib/validators";
 import { run, UserError } from "../action-utils";
 import { revalidateEvents, type RefreshOption } from "../revalidate";
@@ -67,7 +67,7 @@ export async function updateEvent(id: string, input: unknown, opts?: RefreshOpti
       // 권한 확인·연결 해제 판단은 읽어 둔 프로젝트와 작성자 기준이므로, 그사이 다른 요청이 바꿨으면 저장하지 않는다
       const { count } = await tx.event.updateMany({
         where: { id, projectId: ev.projectId, ownerId: ev.ownerId },
-        data: { ...data, exdates: data.rrule && data.rrule === ev.rrule ? ev.exdates : [] },
+        data: { ...data, exdates: data.rrule && sameRrule(data.rrule, ev.rrule) ? ev.exdates : [] },
       });
       if (count === 0) throw new UserError("일정이 그사이 변경되었습니다. 새로고침한 뒤 다시 시도하세요.");
       // 프로젝트가 바뀌면 연결된 할 일·메모는 원래 프로젝트에 남기고 일정 연결만 끊는다
