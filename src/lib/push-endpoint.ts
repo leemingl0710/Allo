@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 
-/** 한 계정에 둘 수 있는 구독(브라우저) 수. 넘으면 연결한 지 오래된 것부터 지운다 */
+/** 한 계정에 둘 수 있는 구독(브라우저) 수. 넘으면 쓴 지 오래된 것부터 지운다 */
 export const MAX_PUSH_SUBSCRIPTIONS = 20;
 
 /**
@@ -30,11 +30,11 @@ export const isPushEndpoint = (endpoint: string) => VALID.test(endpoint);
 export const lockPushSubscriptions = (tx: Pick<Prisma.TransactionClient, "$executeRaw">, userId: string) =>
   tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`push:${userId}`}))`;
 
-/** lockPushSubscriptions로 잠근 트랜잭션에서 부른다. 계정의 구독을 최근에 연결한 것(createdAt)부터 상한만큼만 남긴다. keep(방금 저장한 주소)은 늘 남긴다 */
+/** lockPushSubscriptions로 잠근 트랜잭션에서 부른다. 계정의 구독을 최근에 쓴 것(lastUsedAt)부터 상한만큼만 남긴다. keep(방금 저장한 주소)은 늘 남긴다 */
 export async function trimPushSubscriptions(tx: Pick<Prisma.TransactionClient, "pushSubscription">, userId: string, keep?: string) {
   const extra = await tx.pushSubscription.findMany({
     where: { userId, endpoint: { not: keep } },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    orderBy: [{ lastUsedAt: "desc" }, { id: "desc" }],
     skip: MAX_PUSH_SUBSCRIPTIONS - (keep ? 1 : 0),
     select: { id: true },
   });

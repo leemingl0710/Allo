@@ -73,7 +73,7 @@ describe.skipIf(!url)("푸시 구독 (DB)", () => {
   it("상한을 넘으면 오래된 구독부터 지우고 방금 저장한 것은 남긴다", async () => {
     const max = lib.MAX_PUSH_SUBSCRIPTIONS;
     await db.pushSubscription.createMany({
-      data: Array.from({ length: max }, (_, i) => ({ userId: A, endpoint: sub(i).endpoint, p256dh: "k", auth: "k", createdAt: new Date(Date.UTC(2026, 0, i + 1)) })),
+      data: Array.from({ length: max }, (_, i) => ({ userId: A, endpoint: sub(i).endpoint, p256dh: "k", auth: "k", lastUsedAt: new Date(Date.UTC(2026, 0, i + 1)) })),
     });
     await Promise.all(["x", "y", "z"].map((n) => actions.savePushSubscription(sub(n))));
     const left = (await mine(A)).map((s) => s.endpoint);
@@ -84,13 +84,26 @@ describe.skipIf(!url)("푸시 구독 (DB)", () => {
 
   it("먼저 등록했어도 계속 쓰는 브라우저의 구독은 남긴다", async () => {
     await db.pushSubscription.createMany({
-      data: Array.from({ length: lib.MAX_PUSH_SUBSCRIPTIONS }, (_, i) => ({ userId: A, endpoint: sub(i).endpoint, p256dh: "k", auth: "k", createdAt: new Date(Date.UTC(2026, 0, i + 1)) })),
+      data: Array.from({ length: lib.MAX_PUSH_SUBSCRIPTIONS }, (_, i) => ({ userId: A, endpoint: sub(i).endpoint, p256dh: "k", auth: "k", lastUsedAt: new Date(Date.UTC(2026, 0, i + 1)) })),
     });
     await actions.savePushSubscription(sub(0)); // 앱을 다시 열었다
     await actions.savePushSubscription(sub("new"));
     const left = (await mine(A)).map((s) => s.endpoint);
     expect(left).toContain(sub(0).endpoint);
     expect(left).not.toContain(sub(1).endpoint);
+  });
+
+  it("앱을 다시 열어도 연결한 시각은 그대로 두고, 다른 계정으로 넘어오면 새로 적는다", async () => {
+    const old = new Date(Date.UTC(2026, 0, 1));
+    await db.pushSubscription.create({ data: { userId: A, endpoint: sub(1).endpoint, ...sub(1).keys, createdAt: old, lastUsedAt: old } });
+    await actions.savePushSubscription(sub(1));
+    const [again] = await mine(A);
+    expect(again.createdAt).toEqual(old);
+    expect(again.lastUsedAt.getTime()).toBeGreaterThan(old.getTime());
+    login.id = B;
+    await actions.savePushSubscription(sub(1));
+    const [moved] = await mine(B);
+    expect(moved.createdAt.getTime()).toBeGreaterThan(old.getTime());
   });
 
   it("예전에 저장된 알 수 없는 주소만 지운다", async () => {
