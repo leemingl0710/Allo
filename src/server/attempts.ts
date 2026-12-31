@@ -10,7 +10,7 @@ import { UserError } from "./action-utils";
  * 시도 한 번을 먼저 기록하고 통과 여부를 돌려준다. 확인하기 전에 기록하므로 동시에 여러 번 보내도 정해진 횟수까지만 통과한다.
  * 성공한 시도를 세지 않으려면 refund를 부른다. 기록은 응답을 보낸 뒤에 지우고, 지우지 못하면 그 기록은 제한 시간 동안만 세어진다.
  */
-export async function takeAttempt(rules: RateRule[]): Promise<{ limited: string } | { limited: null; refund: () => void }> {
+export async function takeAttempt(rules: RateRule[]): Promise<{ limited: string; ruleKey: string } | { limited: null; refund: () => void }> {
   if (rules.length === 0) return { limited: null, refund: () => {} };
   const taken = await takeRateLimit(db, rules);
   if (taken.limited !== null) return taken;
