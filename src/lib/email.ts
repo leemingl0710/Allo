@@ -91,7 +91,24 @@ export function isAccountError(e: unknown) {
 }
 
 /** Resend가 API 키나 계정의 발송 한도 때문에 거절한 오류 이름 (잠깐의 속도 제한인 rate_limit_exceeded는 넣지 않는다) */
-const RESEND_ACCOUNT_ERRORS = ["missing_api_key", "invalid_api_key", "restricted_api_key", "daily_quota_exceeded", "monthly_quota_exceeded"];
+const RESEND_ACCOUNT_ERRORS = [
+  "missing_api_key",
+  "invalid_api_key",
+  "restricted_api_key",
+  "suspended_api_key",
+  "invalid_permission",
+  "daily_quota_exceeded",
+  "monthly_quota_exceeded",
+];
+
+/**
+ * Resend가 API 키나 계정 문제로 거절했는지. 없거나 지운 키는 전용 이름이 아니라 validation_error로 온다
+ * (발송은 401, Authorization 헤더가 잘못되면 400. https://resend.com/docs/api-reference/errors).
+ * 401은 모두 인증 실패이므로 이름과 상관없이 넣고, 400은 필드 오류와 이름이 같아 문구로 가린다.
+ */
+function isResendAccountError({ name, message, statusCode }: { name: string; message: string; statusCode: number | null }) {
+  return statusCode === 401 || RESEND_ACCOUNT_ERRORS.includes(name) || (name === "validation_error" && /^api key is invalid/i.test(message));
+}
 
 /**
  * 받는 주소 하나의 문제로 거절된 오류인지. 분명하지 않으면 보내는 쪽 문제로 보고 false를 돌려준다 (서비스 전체 실패 상한에 센다).
@@ -261,7 +278,7 @@ async function sendViaResend(mail: Mail, key: string) {
       throw new MailUncertainError(error.message);
     }
     console.error("메일 발송 실패 (Resend)", errorLabel(error));
-    throw failureOf(error, RESEND_ACCOUNT_ERRORS.includes(error.name));
+    throw failureOf(error, isResendAccountError(error));
   }
 }
 

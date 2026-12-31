@@ -126,15 +126,23 @@ describe("Resend 발송 오류", () => {
     vi.stubEnv("RESEND_API_KEY", "re_fake");
   });
   afterEach(() => vi.unstubAllGlobals());
-  const reject = (status: number, name = "x") => async () => Response.json({ name, message: "x", statusCode: status }, { status });
+  const reject = (status: number, name = "x", message = "x") => async () => Response.json({ name, message, statusCode: status }, { status });
 
   it.each([
-    [403, "invalid_api_key", true],
-    [429, "daily_quota_exceeded", true],
-    [429, "rate_limit_exceeded", false],
-    [422, "validation_error", false],
-  ] as const)("%i %s의 계정 문제 여부는 %s", async (status, name, account) => {
-    vi.stubGlobal("fetch", vi.fn(reject(status, name)));
+    [401, "validation_error", "API key is invalid", true],
+    [400, "validation_error", "API key is invalid", true],
+    [401, "missing_api_key", "Missing API Key", true],
+    [401, "restricted_api_key", "This API key is restricted to only send emails.", true],
+    [403, "restricted_api_key", "API key is not active", true],
+    [403, "suspended_api_key", "This API key is suspended", true],
+    [403, "invalid_permission", "Access token is missing required scopes.", true],
+    [403, "invalid_api_key", "API key is invalid", true],
+    [429, "daily_quota_exceeded", "You have exceeded your daily email sending quota.", true],
+    [429, "rate_limit_exceeded", "Too many requests.", false],
+    [400, "validation_error", "An error was found with one or more fields in the request.", false],
+    [403, "validation_error", "The `example.test` domain is not verified. Please, add and verify your domain.", false],
+  ] as const)("%i %s(%s)의 계정 문제 여부는 %s", async (status, name, message, account) => {
+    vi.stubGlobal("fetch", vi.fn(reject(status, name, message)));
     expect((await failure()) instanceof MailAccountError).toBe(account);
   });
 
@@ -142,7 +150,7 @@ describe("Resend 발송 오류", () => {
     ["Invalid `to` field. The email address needs to follow the `email@example.com` format.", true],
     ["Invalid `from` field. The email address needs to follow the `email@example.com` format.", false],
   ])("422 %s의 받는 쪽 문제 여부는 %s", async (message, recipient) => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ name: "validation_error", message, statusCode: 422 }, { status: 422 })));
+    vi.stubGlobal("fetch", vi.fn(reject(422, "validation_error", message)));
     expect((await failure()) instanceof MailRecipientError).toBe(recipient);
   });
 

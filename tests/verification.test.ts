@@ -45,10 +45,8 @@ vi.mock("@/lib/db", () => {
   const tx = { emailVerification, rateLimitHit, $queryRaw, $executeRaw: async () => 0 };
   return { db: { ...tx, $transaction: (fn: (t: typeof tx) => unknown) => fn(tx) } };
 });
-vi.mock("@/lib/email", () => ({
-  MailAccountError: class extends Error {},
-  MailRecipientError: class extends Error {},
-  MailUncertainError: class extends Error {},
+vi.mock("@/lib/email", async (original) => ({
+  ...(await original<typeof import("@/lib/email")>()), // 오류 종류는 진짜를 쓴다
   mailConfigured: () => true,
   sendsRealMail: () => true,
   sendMail: vi.fn(),
@@ -177,6 +175,27 @@ describe("인증 메일 발송 결과", () => {
     await issue(); // 메일 복구
     expect(await sendStatus("v1", "SIGNUP")).toBe("sent");
     expect([count("mail:total"), count("mail:pause")]).toEqual([1, 3]);
+  });
+
+  it("Resend가 API 키를 거절해도 발송을 멈춘다", async () => {
+    const real = await vi.importActual<typeof import("@/lib/email")>("@/lib/email");
+    vi.stubEnv("GMAIL_USER", "");
+    vi.stubEnv("RESEND_API_KEY", "re_fake");
+    // 실제로 보내지 않는다
+    const fetch = vi.fn(async () => Response.json({ name: "validation_error", message: "API key is invalid", statusCode: 401 }, { status: 401 }));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      vi.mocked(sendMail).mockImplementation(real.sendMail);
+      await issueCode(EMAIL, "SIGNUP");
+      await state.after!();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(count("mail:pause")).toBe(1);
+      passCooldown();
+      await expect(issueCode(EMAIL, "SIGNUP")).rejects.toThrow(MAIL_DOWN_MESSAGE);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("요청을 받은 뒤 발송이 멈추면 보내지 않고 실패로 알리며, 요청·실패·멈춤 어느 것으로도 세지 않는다", async () => {
