@@ -8,6 +8,9 @@ export const loginSchema = z.object({
   /** 아이디 또는 이메일 */
   login: z.string().trim().toLowerCase().min(1, "아이디 또는 이메일을 입력하세요."),
   password: z.string().min(1, "비밀번호를 입력하세요."),
+  /** 계정 보호 중에 이메일로 받은 인증번호와 그 요청의 id (requestLoginCode가 돌려준 값) */
+  code: z.string().trim().max(20).default(""),
+  codeId: z.string().max(64).default(""),
 });
 
 /** 새로 정하는 비밀번호(가입 · 변경). 규칙은 가입 화면과 함께 쓰는 password.ts에 있다 */

@@ -8,42 +8,55 @@ import { authConfig } from "./auth.config";
 import { db } from "@/lib/db";
 import { sendsRealMail } from "@/lib/email";
 import { KNOWN_DEVICE_COOKIE, KNOWN_DEVICE_MAX_AGE, knownDeviceId, knownDeviceValue, readKnownDevice } from "@/lib/known-device";
-import { clientIp, loginRules } from "@/lib/rate-limit";
+import { clientIp, loginAccountRule, loginRules } from "@/lib/rate-limit";
 import { addSignedOut, reissuedSessionCookies, RENEWED_SESSION_COOKIE, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
+import { checkLoginCode, consumeLoginCode } from "@/lib/verification";
 import { takeAttempt } from "@/server/attempts";
 
 /** 계정이 없을 때 대신 비교하는 해시. 어떤 비밀번호인지는 아무도 모르고, 비용(10)은 실제 해시와 같다 */
 const DUMMY_HASH = "$2b$10$On6VUE9LQSUGv5sNckojuuk8bq02MQpRVvMr2r5eGu0gx2kcRKcIq";
 
-/** 로그인 시도 횟수를 넘겼다. notice는 화면에 보여 줄 안내 */
+/** 로그인 시도 횟수를 넘겼다. notice는 화면에 보여 줄 안내, needsCode는 이메일 인증번호로 이 기기를 등록하면 로그인할 수 있는지 */
 export class LoginLimitedError extends CredentialsSignin {
   code = "limited";
-  constructor(readonly notice: string) {
+  constructor(
+    readonly notice: string,
+    readonly needsCode = false,
+  ) {
     super();
   }
 }
+
+const WRONG_CODE_MESSAGE = "인증번호가 올바르지 않거나 만료되었습니다. 다시 확인하거나 새 인증번호를 받아 주세요.";
 
 const nextAuth = NextAuth({
   ...authConfig,
   providers: [
     Credentials({
-      credentials: { login: {}, password: {} },
+      credentials: { login: {}, password: {}, code: {}, codeId: {} },
       async authorize(raw, request) {
         const parsed = loginSchema.safeParse(raw);
         if (!parsed.success) return null;
         // '@'가 있으면 이메일, 없으면 아이디로 찾는다
-        const { login } = parsed.data;
+        const { login, code, codeId } = parsed.data;
         const user = await db.user.findUnique({ where: login.includes("@") ? { email: login } : { username: login } });
         // 로그인 화면과 /api/auth 어느 쪽으로 와도 여기를 지난다
         const by = { ip: clientIp(request.headers), realMail: sendsRealMail() };
         const device = await readKnownDevice((await cookies()).get(KNOWN_DEVICE_COOKIE)?.value);
         const deviceId = knownDeviceId(device, user);
-        const attempt = await takeAttempt(loginRules({ ...by, account: user?.id ?? login, deviceId }));
-        if (attempt.limited !== null) throw new LoginLimitedError(attempt.limited);
+        const rules = loginRules({ ...by, account: user?.id ?? login, deviceId });
+        const accountKey = loginAccountRule(user?.id ?? login).key;
+        let attempt = await takeAttempt(rules);
+        // 계정 전체 제한에만 걸렸으면 이메일 인증번호를 확인한 뒤에만 비밀번호를 본다. IP 제한은 그대로 센다
+        const byCode = attempt.limited !== null && attempt.ruleKey === accountKey;
+        if (byCode && code) attempt = await takeAttempt(rules.filter((r) => r.key !== accountKey));
+        if (attempt.limited !== null) throw new LoginLimitedError(attempt.limited, byCode && !code);
+        if (byCode && !(await checkLoginCode(codeId, user?.email ?? null, code))) throw new LoginLimitedError(WRONG_CODE_MESSAGE, true);
         // 계정이 있든 없든 같은 일을 한다
         const ok = await bcrypt.compare(parsed.data.password, user?.passwordHash ?? DUMMY_HASH);
         if (!user || !ok) return null;
+        if (byCode && !(await consumeLoginCode(codeId, user.email))) throw new LoginLimitedError(WRONG_CODE_MESSAGE, true);
         attempt.refund();
         await rememberDevice(user);
         return { id: user.id, email: user.email, name: user.name, sessionVersion: user.sessionVersion };

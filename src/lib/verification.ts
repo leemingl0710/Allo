@@ -49,8 +49,9 @@ function scopeOf(email: string, purpose: VerificationPurpose, userId?: string) {
  * 메일은 응답 뒤에 보낸다. 발송 설정이 없으면 바로 오류를 내고, 응답 뒤 발송 결과는 기록에 남겨
  * 화면이 sendStatus로 확인한다(실패면 번호 확인 때도 다시 요청하라고 알린다).
  * 돌려주는 id는 발송 결과를 물어볼 때 쓴다 (주소만으로는 남의 가입 진행 여부를 알 수 없게).
+ * 새 기기 로그인은 부르는 쪽이 미리 알려 준 id로 기록하고, 요청한 브라우저마다 번호를 따로 두어 이전 번호를 지우지 않는다.
  */
-export async function issueCode(email: string, purpose: VerificationPurpose, userId?: string) {
+export async function issueCode(email: string, purpose: VerificationPurpose, userId?: string, requestId?: string) {
   if (purpose === "CHANGE_EMAIL" && !userId) throw new Error("CHANGE_EMAIL requires userId");
   if (!mailConfigured()) {
     console.error("메일 발송 설정이 없습니다. GMAIL_USER/GMAIL_APP_PASSWORD 또는 RESEND_API_KEY를 설정하세요.");
@@ -85,9 +86,10 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
     if (failing) throw new VerificationError(failing);
     const taken = await takeRateLimit(tx, rules);
     if (taken.limited !== null) throw new VerificationError(taken.limited);
-    await tx.emailVerification.deleteMany({ where: scope });
+    if (purpose !== "LOGIN_DEVICE") await tx.emailVerification.deleteMany({ where: scope });
     const { id } = await tx.emailVerification.create({
       data: {
+        ...(requestId ? { id: requestId } : {}),
         ...scope,
         codeHash: hashCode(email, code),
         expiresAt: new Date(Date.now() + CODE_TTL_MIN * 60_000),
@@ -189,4 +191,27 @@ export async function checkCode(email: string, purpose: VerificationPurpose, cod
 export async function consumeCode(tx: Prisma.TransactionClient, id: string) {
   const { count } = await tx.emailVerification.deleteMany({ where: { id } });
   if (count === 0) throw new VerificationError("인증번호가 이미 사용되었습니다. 다시 요청해 주세요.");
+}
+
+/**
+ * 새 기기 로그인 인증번호 확인. id는 요청할 때 받은 값이고, 계정이 없으면 email을 null로 넘긴다.
+ * 왜 맞지 않는지는 알리지 않는다: 계정이 없는 경우와 구별되지 않게, 하는 일도 똑같이 한다.
+ * 맞힌 확인도 시도 횟수로 센다. 번호 하나로 비밀번호를 확인할 수 있는 횟수도 MAX_ATTEMPTS번까지다.
+ */
+export async function checkLoginCode(id: string, email: string | null, code: string) {
+  const where = { id, email: email ?? "", purpose: "LOGIN_DEVICE" as const };
+  const { count } = await db.emailVerification.updateMany({
+    where: { ...where, attempts: { lt: MAX_ATTEMPTS }, expiresAt: { gt: new Date() } },
+    data: { attempts: { increment: 1 } },
+  });
+  const v = await db.emailVerification.findFirst({ where, select: { codeHash: true } });
+  return count === 1 && v?.codeHash === hashCode(where.email, code);
+}
+
+/** 로그인에 쓴 인증번호를 소모한다. 동시에 온 요청이 먼저 썼으면 false. 그 계정의 다른 새 기기 로그인 번호도 함께 지운다 */
+export async function consumeLoginCode(id: string, email: string) {
+  const { count } = await db.emailVerification.deleteMany({ where: { id, email, purpose: "LOGIN_DEVICE" } });
+  if (count === 0) return false;
+  await db.emailVerification.deleteMany({ where: { email, purpose: "LOGIN_DEVICE" } });
+  return true;
 }
