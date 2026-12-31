@@ -331,6 +331,11 @@ export function CompanyDaysPanel({ days }: { days: Day[] }) {
                   if (!confirm(`'${d.title}' 공유일을 삭제할까요?`)) return;
                   const res = await deleteCompanyDay(d.id);
                   if (!handleResult(res, "공유일을 삭제했습니다.") || !res.ok) return;
+                  if (res.data?.overdrawnUnknown)
+                    toast(
+                      "휴무일이 없어져 연차 차감이 늘었지만, 잔여를 넘은 구성원이 있는지 확인하지 못했습니다. 구성원에게 각자 잔여 연차를 확인해 달라고 알려 주세요.",
+                      "error",
+                    );
                   const over = res.data?.overdrawn ?? [];
                   if (over.length)
                     toast(

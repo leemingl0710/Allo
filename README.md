@@ -124,7 +124,8 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 - 일정마다 **알림**(시작 시각 / 10분 / 30분 / 1시간 / 하루 전)을 고를 수 있습니다. 담당자가 있으면 담당자에게, 없으면 프로젝트의 편집자 이상 전원에게, 개인 일정이면 본인에게 보냅니다.
 - 할 일은 마감 전날과 당일 오전 9시(KST)에 알립니다.
 - 브라우저 푸시는 `/notifications` 또는 `/settings`에서 **푸시 알림 켜기**를 누르면 됩니다. localhost 또는 HTTPS에서만 동작합니다.
-- 알림은 `npm run worker`(상시 실행 서버용)가 만듭니다. Vercel 같은 서버리스 환경에서는 워커 대신 1분마다 `GET /api/cron/reminders`를 `Authorization: Bearer $CRON_SECRET` 헤더와 함께 호출하게 설정하세요.
+- 푸시 구독은 알려진 푸시 서비스(FCM · Mozilla · Apple · WNS) 주소만 받고, 계정당 최근 20개까지 둡니다(`src/lib/push-endpoint.ts`). 테스트 알림은 사용자별로 10분에 10번 · 하루 50번까지 보낼 수 있습니다.
+- 알림은 `npm run worker`(상시 실행 서버용)가 만듭니다. Vercel 같은 서버리스 환경에서는 워커 대신 1분마다 `GET /api/cron/reminders`를 `Authorization: Bearer $CRON_SECRET` 헤더와 함께 호출하게 설정하세요. 이 호출은 만료되고 하루가 지난 이메일 인증 기록도 지웁니다.
 - 시간대는 KST(+09:00) 기준입니다. 바꾸려면 `NEXT_PUBLIC_TZ_OFFSET_MINUTES`를 설정하세요.
 
 ## 테스트
