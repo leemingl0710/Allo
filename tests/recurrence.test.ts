@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { rrulestr } from "rrule";
+import { describe, expect, it, vi } from "vitest";
+import { RRule, rrulestr } from "rrule";
 import { buildRrule, describeRrule, expandEvent, MAX_RECURRING_DAYS, occurrenceStartsBetween, parseRrule, sameRrule } from "@/lib/recurrence";
 
 // KST 기준 시각 생성 헬퍼
@@ -81,6 +81,69 @@ describe("recurrence", () => {
           expect(occurrenceStartsBetween({ id: "x", start, end: start, rrule, exdates: [] }, from, to), `${rrule} ${start.toISOString()}`).toEqual(expected);
         }
     expect(total).toBeGreaterThan(1000);
+  });
+
+  describe("지원하지 않는 규칙은 rrule 라이브러리로 펼친다", () => {
+    const OFF = 9 * 3_600_000;
+    const HOUR = 3_600_000;
+    const [from, to] = [kst("2026-12-01T00:00:00"), kst("2027-03-01T00:00:00")];
+    const library = (rrule: string, start: Date, a: Date, b: Date) =>
+      rrulestr(rrule, { dtstart: new Date(start.getTime() + OFF) })
+        .between(new Date(a.getTime() + OFF), new Date(b.getTime() + OFF), true)
+        .map((d) => new Date(d.getTime() - OFF))
+        .filter((d) => d < b);
+
+    // [규칙, 시작, 조회 범위 안의 회차 수]
+    it.each([
+      ["FREQ=YEARLY", "2024-12-31T09:00:00", 1],
+      ["RRULE:FREQ=YEARLY;BYMONTH=1;BYMONTHDAY=5", "2020-01-05T09:00:00", 1],
+      ["FREQ=WEEKLY;COUNT=3", "2026-12-24T09:00:00", 3],
+      ["FREQ=DAILY;COUNT=3", "2026-01-01T09:00:00", 0],
+      ["FREQ=MONTHLY;BYDAY=1MO", "2026-01-05T09:00:00", 3],
+      ["FREQ=MONTHLY;BYDAY=MO;BYSETPOS=-1", "2026-01-26T09:00:00", 3],
+      ["FREQ=DAILY;BYHOUR=9", "2026-12-20T15:00:00", 70],
+      ["FREQ=DAILY;BYDAY=MO,TU", "2026-12-20T09:00:00", 20],
+      ["FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU", "2026-12-20T09:00:00", 11],
+    ])("%s", (rrule, startText, count) => {
+      const start = kst(startText);
+      const ev = { id: "x", start, end: new Date(start.getTime() + HOUR), rrule, exdates: [] as Date[] };
+      const expected = library(rrule, start, from, to);
+      expect(expected).toHaveLength(count);
+      expect(expandEvent(ev, from, to).map((o) => o.occurrenceStart)).toEqual(expected);
+      expect(occurrenceStartsBetween(ev, from, to)).toEqual(expected);
+      if (count) {
+        const exdates = [expected[0]];
+        expect(expandEvent({ ...ev, exdates }, from, to).map((o) => o.occurrenceStart)).toEqual(expected.slice(1));
+        expect(occurrenceStartsBetween({ ...ev, exdates }, from, to)).toEqual(expected.slice(1));
+      }
+      // 알림 작업처럼 하루씩 물어도 회차가 있는 날에만 나온다
+      const daily: Date[] = [];
+      for (let t = from.getTime(); t < to.getTime(); t += 24 * HOUR) daily.push(...occurrenceStartsBetween(ev, new Date(t), new Date(t + 24 * HOUR)));
+      expect(daily).toEqual(expected);
+    });
+
+    it("매년 두 달짜리 일정은 길이를 줄이지 않는다", () => {
+      const ev = { id: "y", start: kst("2025-01-01T00:00:00"), end: kst("2025-03-01T00:00:00"), rrule: "FREQ=YEARLY", exdates: [] };
+      const occ = expandEvent(ev, kst("2027-02-20T00:00:00"), kst("2027-02-21T00:00:00"));
+      expect(occ.map((o) => [o.occurrenceStart, o.occurrenceEnd])).toEqual([[kst("2027-01-01T00:00:00"), kst("2027-03-01T00:00:00")]]);
+    });
+
+    it("지원하는 규칙에는 라이브러리 계산을 쓰지 않는다", () => {
+      const between = vi.spyOn(RRule.prototype, "between");
+      try {
+        const run = (rrule: string) => {
+          const ev = { id: "s", start: from, end: new Date(from.getTime() + HOUR), rrule, exdates: [] };
+          expandEvent(ev, from, to);
+          occurrenceStartsBetween(ev, from, to);
+        };
+        for (const rule of ["FREQ=DAILY;INTERVAL=2", "FREQ=WEEKLY;BYDAY=MO,FR;UNTIL=20270201T145959Z", "RRULE:FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=15,-1"]) run(rule);
+        expect(between).not.toHaveBeenCalled();
+        run("FREQ=YEARLY");
+        expect(between).toHaveBeenCalledTimes(2);
+      } finally {
+        between.mockRestore();
+      }
+    });
   });
 
   it("시작일이 오래된 반복 일정도 조회 범위만큼만 계산한다", () => {
