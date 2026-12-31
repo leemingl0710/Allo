@@ -9,12 +9,12 @@ import { LoginLimitedError, signIn, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { codeSchema, emailSchema, loginSchema, signupSchema, usernameSchema } from "@/lib/validators";
-import { checkCode, consumeCode, issueCode, sendStatus, VerificationError } from "@/lib/verification";
+import { checkCode, consumeCode, issueCode, openLoginRequest, sendStatus, VerificationError } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 import { takeAttempt } from "../attempts";
 import { mailConfigured, sendsRealMail } from "@/lib/email";
 import { errorLabel } from "@/lib/error-label";
-import { checkFailureLimit, clientIp, loginAccountRule, loginCodeRules, MAIL_DOWN_MESSAGE, MAIL_PAUSE_RULE, usernameRules } from "@/lib/rate-limit";
+import { checkFailureLimit, clientIp, loginAccountRule, loginCodeRules, MAIL_DOWN_MESSAGE, serviceMailRules, usernameRules } from "@/lib/rate-limit";
 import { activeInvite, isJoinPath } from "@/lib/company";
 import { z } from "zod";
 
@@ -125,7 +125,8 @@ export async function requestLoginCode(rawLogin: string) {
     const { limited } = await takeAttempt(loginCodeRules({ ip: clientIp(await headers()), realMail: sendsRealMail() }));
     if (limited !== null) throw new UserError(limited);
     // 메일을 보낼 수 없는 상태는 계정과 상관없으므로 바로 알린다
-    if (!mailConfigured() || (await checkFailureLimit(db, [MAIL_PAUSE_RULE]))) throw new UserError(MAIL_DOWN_MESSAGE);
+    const down = mailConfigured() ? await checkFailureLimit(db, serviceMailRules(sendsRealMail())) : MAIL_DOWN_MESSAGE;
+    if (down) throw new UserError(down);
     const id = randomUUID();
     after(async () => {
       try {
@@ -133,10 +134,15 @@ export async function requestLoginCode(rawLogin: string) {
           where: login.includes("@") ? { email: login } : { username: login },
           select: { id: true, email: true },
         });
-        if (user && (await checkFailureLimit(db, [loginAccountRule(user.id)]))) await issueCode(user.email, "LOGIN_DEVICE", undefined, id);
+        if (!user || !(await checkFailureLimit(db, [loginAccountRule(user.id)]))) return;
+        await issueCode(user.email, "LOGIN_DEVICE", undefined, id).catch(async (e) => {
+          if (!(e instanceof VerificationError)) throw e;
+          // 재요청 대기나 발송 한도에 걸렸다. 화면에는 알리지 않고, 이미 보낸 번호를 쓸 수 있게 요청만 적어 둔다
+          console.warn("새 기기 로그인 인증번호를 새로 보내지 않음", e.message);
+          await openLoginRequest(id, user.email);
+        });
       } catch (e) {
-        // 재요청 대기나 발송 한도에 걸린 경우는 화면에 알리지 않는다
-        if (!(e instanceof VerificationError)) console.error("새 기기 로그인 인증번호 발급 실패", errorLabel(e));
+        console.error("새 기기 로그인 인증번호 발급 실패", errorLabel(e));
       }
     });
     return id;
@@ -160,7 +166,7 @@ export async function loginAction(_: LoginState, form: FormData): Promise<LoginS
     if (e instanceof LoginLimitedError) return { error: e.notice, ...(e.needsCode ? { needsCode: true, login } : retry) };
     if (e instanceof CredentialsSignin) return { error: "아이디(이메일) 또는 비밀번호가 올바르지 않습니다.", ...retry };
     // 확인하지 못한 경우(DB 오류, 횟수 제한 확인의 대기 시간 초과 등)는 틀렸다고 하지 않는다
-    if (e instanceof AuthError) return { error: "지금은 로그인을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요." };
+    if (e instanceof AuthError) return { error: "지금은 로그인을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.", ...retry };
     throw e;
   }
 }

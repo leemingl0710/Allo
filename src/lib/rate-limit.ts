@@ -159,7 +159,11 @@ export const loginAccountRule = (account: string): RateRule => ({
   message: (ms) => waitMessage(ms, "로그인 시도가 너무 많습니다."),
 });
 
-/** 새 기기 로그인 인증번호 요청 한 번에 적용할 제한 */
+/** 메일 제한 가운데 서비스 전체에 걸리는 것만. 누구에게 보내는지와 상관없으므로 요청한 화면에 바로 알려도 된다 */
+export const serviceMailRules = (realMail: boolean): RateRule[] =>
+  [MAIL_PAUSE_RULE, ...mailRules({ ip: null, realMail }), ...mailFailureRules({ ip: null, email: "", realMail })].filter((r) => r.key.startsWith("mail:"));
+
+/** 새 기기 로그인 인증번호 요청 한 번에 적용할 제한. 메일을 보냈는지와 상관없이 세므로 인증 메일의 IP 제한(MAIL_LIMITS.ip) 대신 쓴다 */
 export function loginCodeRules(by: Requester): RateRule[] {
   return countsIp(by) ? [{ key: hashed("login-code-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.loginCodeIp, message: waitMessage }] : [];
 }

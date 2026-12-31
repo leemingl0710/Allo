@@ -146,13 +146,33 @@ describe.skipIf(!url)("계정 보호 중 새 기기 로그인 (DB)", () => {
     expect(await login({ code, codeId })).toMatchObject({ id: user.id });
   });
 
-  it("만료된 번호와 다른 요청의 번호는 받지 않는다", async () => {
+  it("만료된 번호와 요청하지 않은 브라우저가 낸 번호는 받지 않는다", async () => {
     const { data: codeId } = await request();
     const { code } = state.codes[0];
     await expect(login({ code, codeId: "other" })).rejects.toMatchObject(rejected);
     await db.emailVerification.update({ where: { id: codeId }, data: { expiresAt: new Date(Date.now() - 1000) } });
     await expect(login({ code, codeId })).rejects.toMatchObject(rejected);
     expect(compare).not.toHaveBeenCalled();
+  });
+
+  it("다른 브라우저가 먼저 요청했거나 시도를 다 썼어도, 새로 요청하면 이미 보낸 번호로 로그인한다", async () => {
+    const { data: first } = await request();
+    const { code } = state.codes[0];
+    for (let i = 0; i < 5; i++) await expect(login({ code: wrongOf(code), codeId: first })).rejects.toMatchObject(rejected);
+    const { data: mine } = await request();
+    expect(state.codes).toHaveLength(1); // 5분 안에는 새로 보내지 않는다
+    await expect(login({ code: "", codeId: mine })).rejects.toMatchObject({ needsCode: true });
+    await expect(login({ code: wrongOf(code), codeId: mine })).rejects.toMatchObject(rejected);
+    expect(await login({ code, codeId: mine })).toMatchObject({ id: user.id });
+    expect(await db.emailVerification.count({ where: { email } })).toBe(0);
+  });
+
+  it("5분이 지나면 새 번호를 보내고, 만료되지 않은 이전 번호도 쓸 수 있다", async () => {
+    const { data: first } = await request();
+    await db.emailVerification.updateMany({ where: { email }, data: { createdAt: new Date(Date.now() - 5 * 60_000) } });
+    await request();
+    expect(state.codes).toHaveLength(2);
+    expect(await login({ code: state.codes[1].code, codeId: first })).toMatchObject({ id: user.id });
   });
 
   it("인증번호를 넣어도 IP별 제한은 그대로 센다", async () => {

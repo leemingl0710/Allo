@@ -5,7 +5,7 @@ import { useActionState, useEffect, useState, useTransition } from "react";
 import { loginAction, requestLoginCode } from "@/server/actions/auth";
 import { Button, Field, Input } from "@/components/ui";
 
-/** 서버의 RESEND_COOLDOWN_SEC(src/lib/verification.ts)와 맞춘다 */
+/** 연달아 누르지 않게 두는 간격. 서버가 새 번호를 보내는 간격(LOGIN_CODE_COOLDOWN_SEC)은 더 길고, 그사이에는 이미 보낸 번호를 쓴다 */
 const RESEND_SEC = 60;
 
 /** next: 로그인 뒤 돌아갈 초대 링크(/join/<코드>) */
@@ -66,7 +66,7 @@ function DeviceCode() {
         {error ? (
           <p className="text-red-700">{error}</p>
         ) : (
-          codeId && <p className="text-slate-600">계정이 있고 보호 중이면 인증번호를 보냈습니다. 10분 안에 입력해 주세요. 메일이 안 보이면 스팸함을 확인해 주세요.</p>
+          codeId && <p className="text-slate-600">계정이 있고 보호 중이면 인증번호를 보냈습니다. 10분 안에 입력해 주세요. 최근 5분 안에 보낸 번호가 있으면 새로 보내지 않으니 그 번호를 입력해 주세요. 메일이 안 보이면 스팸함을 확인해 주세요.</p>
         )}
       </div>
       <input type="hidden" name="codeId" value={codeId} />

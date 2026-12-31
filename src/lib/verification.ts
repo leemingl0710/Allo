@@ -23,6 +23,8 @@ import { FAILED_RETRY_SEC, SEND_FAILED_MESSAGE } from "@/lib/wait-send";
 
 export const CODE_TTL_MIN = 10;
 export const RESEND_COOLDOWN_SEC = 60;
+/** 새 기기 로그인 인증번호를 한 계정에 새로 보내는 간격. CODE_TTL_MIN보다 짧아서, 새로 보내지 않는 동안에는 늘 쓸 수 있는 번호가 있다 */
+export const LOGIN_CODE_COOLDOWN_SEC = 5 * 60;
 export const MAX_ATTEMPTS = 5;
 
 export class VerificationError extends Error {}
@@ -49,7 +51,7 @@ function scopeOf(email: string, purpose: VerificationPurpose, userId?: string) {
  * 메일은 응답 뒤에 보낸다. 발송 설정이 없으면 바로 오류를 내고, 응답 뒤 발송 결과는 기록에 남겨
  * 화면이 sendStatus로 확인한다(실패면 번호 확인 때도 다시 요청하라고 알린다).
  * 돌려주는 id는 발송 결과를 물어볼 때 쓴다 (주소만으로는 남의 가입 진행 여부를 알 수 없게).
- * 새 기기 로그인은 부르는 쪽이 미리 알려 준 id로 기록하고, 요청한 브라우저마다 번호를 따로 두어 이전 번호를 지우지 않는다.
+ * 새 기기 로그인은 부르는 쪽이 미리 알려 준 id로 기록하고, 이전 번호를 지우지 않는다. IP별 횟수는 부르는 쪽이 센다 (loginCodeRules).
  */
 export async function issueCode(email: string, purpose: VerificationPurpose, userId?: string, requestId?: string) {
   if (purpose === "CHANGE_EMAIL" && !userId) throw new Error("CHANGE_EMAIL requires userId");
@@ -59,8 +61,9 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
   }
   const scope = scopeOf(email, purpose, userId);
   const by = { ip: clientIp(await headers()), userId: scope.userId ?? undefined, realMail: sendsRealMail() };
-  const rules = mailRules(by);
-  const failureRules = mailFailureRules({ ...by, email });
+  const forLogin = purpose === "LOGIN_DEVICE";
+  const rules = mailRules(by).filter((r) => !forLogin || !r.key.startsWith("ip:"));
+  const failureRules = mailFailureRules({ ...by, email }).filter((r) => !forLogin || !r.key.startsWith("fail-ip:"));
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const created = await db.$transaction(async (tx) => {
     // 같은 주소의 동시 요청을 줄 세워 쿨다운 확인과 발급을 원자적으로 만든다
@@ -70,7 +73,7 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
     // 발송에 실패한 기록은 메일이 가지 않았으므로 실패한 때부터 FAILED_RETRY_SEC만 기다리게 한다
     // (둘 다 찍힌 기록은 메일이 갔을 수 있으므로 원래 쿨다운을 지킨다)
     const recent = await tx.emailVerification.findFirst({
-      where: { email, purpose },
+      where: { email, purpose, ...(forLogin ? { codeHash: { not: "" } } : {}) }, // 번호 없는 기록은 openLoginRequest가 만든 것
       orderBy: { createdAt: "desc" },
       select: { createdAt: true, sentAt: true, sendFailedAt: true },
     });
@@ -78,7 +81,7 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
       const since = (d: Date) => Math.floor((Date.now() - d.getTime()) / 1000);
       const wait = recent.sendFailedAt && !recent.sentAt
         ? FAILED_RETRY_SEC - since(recent.sendFailedAt)
-        : RESEND_COOLDOWN_SEC - since(recent.createdAt);
+        : (forLogin ? LOGIN_CODE_COOLDOWN_SEC : RESEND_COOLDOWN_SEC) - since(recent.createdAt);
       if (wait > 0) throw new VerificationError(`${wait}초 후에 다시 요청할 수 있습니다.`);
     }
     // 이전 번호를 지우기 전에 확인한다: 제한에 걸려도 이미 받은 번호는 계속 쓸 수 있다
@@ -86,7 +89,7 @@ export async function issueCode(email: string, purpose: VerificationPurpose, use
     if (failing) throw new VerificationError(failing);
     const taken = await takeRateLimit(tx, rules);
     if (taken.limited !== null) throw new VerificationError(taken.limited);
-    if (purpose !== "LOGIN_DEVICE") await tx.emailVerification.deleteMany({ where: scope });
+    if (!forLogin) await tx.emailVerification.deleteMany({ where: scope });
     const { id } = await tx.emailVerification.create({
       data: {
         ...(requestId ? { id: requestId } : {}),
@@ -193,24 +196,33 @@ export async function consumeCode(tx: Prisma.TransactionClient, id: string) {
   if (count === 0) throw new VerificationError("인증번호가 이미 사용되었습니다. 다시 요청해 주세요.");
 }
 
+/** 새 번호를 보내지 않은 새 기기 로그인 요청의 기록. 이 요청으로도 그 계정에 이미 보낸 번호를 입력할 수 있게 시도 횟수만 센다 */
+export async function openLoginRequest(id: string, email: string) {
+  await db.emailVerification.create({
+    data: { id, email, purpose: "LOGIN_DEVICE", codeHash: "", expiresAt: new Date(Date.now() + CODE_TTL_MIN * 60_000) },
+  });
+}
+
 /**
  * 새 기기 로그인 인증번호 확인. id는 요청할 때 받은 값이고, 계정이 없으면 email을 null로 넘긴다.
+ * 시도 횟수는 요청(id)마다 세고, 번호는 그 계정에 보낸 것 가운데 만료되지 않은 것이면 어느 것이든 받는다:
+ * 다른 브라우저의 요청이 섞여도 메일함에 있는 번호로 로그인할 수 있게.
  * 왜 맞지 않는지는 알리지 않는다: 계정이 없는 경우와 구별되지 않게, 하는 일도 똑같이 한다.
  * 맞힌 확인도 시도 횟수로 센다. 번호 하나로 비밀번호를 확인할 수 있는 횟수도 MAX_ATTEMPTS번까지다.
  */
 export async function checkLoginCode(id: string, email: string | null, code: string) {
-  const where = { id, email: email ?? "", purpose: "LOGIN_DEVICE" as const };
+  const live = { email: email ?? "", purpose: "LOGIN_DEVICE" as const, expiresAt: { gt: new Date() } };
   const { count } = await db.emailVerification.updateMany({
-    where: { ...where, attempts: { lt: MAX_ATTEMPTS }, expiresAt: { gt: new Date() } },
+    where: { ...live, id, attempts: { lt: MAX_ATTEMPTS } },
     data: { attempts: { increment: 1 } },
   });
-  const v = await db.emailVerification.findFirst({ where, select: { codeHash: true } });
-  return count === 1 && v?.codeHash === hashCode(where.email, code);
+  const sent = await db.emailVerification.findFirst({ where: { ...live, codeHash: hashCode(live.email, code) }, select: { id: true } });
+  return count === 1 && sent !== null;
 }
 
-/** 로그인에 쓴 인증번호를 소모한다. 동시에 온 요청이 먼저 썼으면 false. 그 계정의 다른 새 기기 로그인 번호도 함께 지운다 */
-export async function consumeLoginCode(id: string, email: string) {
-  const { count } = await db.emailVerification.deleteMany({ where: { id, email, purpose: "LOGIN_DEVICE" } });
+/** 로그인에 쓴 인증번호를 소모한다. 동시에 온 요청이 먼저 썼으면 false. 그 계정의 다른 새 기기 로그인 번호와 요청도 함께 지운다 */
+export async function consumeLoginCode(email: string, code: string) {
+  const { count } = await db.emailVerification.deleteMany({ where: { email, purpose: "LOGIN_DEVICE", codeHash: hashCode(email, code) } });
   if (count === 0) return false;
   await db.emailVerification.deleteMany({ where: { email, purpose: "LOGIN_DEVICE" } });
   return true;
