@@ -264,11 +264,12 @@ export async function loadLeaveBalance(client: Client, userId: string, companyId
 /**
  * 휴무일을 지운 뒤: userIds 중 잔여를 넘게 쓴 사람의 이름과 잔여 (userIds 순서대로).
  * 한동안 홈을 열지 않았거나 연차 기능이 꺼져 있었으면 지급 내역이 밀려 있으므로, 맞춘 뒤 잔여를 센다.
- * 휴무일은 이미 지웠으므로, 맞추기가 다른 처리와 겹쳐도 실패로 돌리지 않고 저장된 내역으로 센다.
+ * 맞추지 못한 옛 지급 내역으로 세면 넘지 않은 사람이 넘은 것으로 나올 수 있으므로, 맞추기가 실패하면 세지 않고 그대로 던진다
+ * (부르는 쪽이 '확인하지 못함'으로 알린다).
  */
 export async function findOverdrawn(companyId: string, userIds: string[], today: string) {
   if (userIds.length === 0) return [];
-  await syncCompanyGrants(companyId, { id: { in: userIds } }, today).catch((e) => console.error(e));
+  await syncCompanyGrants(companyId, { id: { in: userIds } }, today);
   const where = { userId: { in: userIds }, companyId, archivedAt: null };
   const [grants, usages, users] = await Promise.all([
     db.leaveGrant.findMany({ where, select: { userId: true, grantedOn: true, expiresOn: true, days: true } }),
