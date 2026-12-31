@@ -1,6 +1,5 @@
 "use server";
 
-import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { reissueSession, rememberDevice, requireUser, signOutByUser } from "@/auth";
@@ -8,6 +7,7 @@ import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
 import { notifyEmailChanged } from "@/lib/email-changed";
+import { hashPassword } from "@/lib/password-hash";
 import { checkCode, consumeCode, issueCode, sendStatus } from "@/lib/verification";
 import { isWriteConflict, run, UserError } from "../action-utils";
 import { verifyCurrentPassword } from "../attempts";
@@ -71,7 +71,7 @@ export async function changePassword(input: unknown) {
     const { currentPassword, newPassword } = changePasswordSchema.parse(input);
     await verifyCurrentPassword(user.id, currentPassword, "현재 비밀번호가 올바르지 않습니다.");
     // 다른 기기의 세션과 푸시 연결은 끝내고, 이 기기는 새 세션으로 이어 쓴다 (푸시는 화면이 syncPush로 다시 연결한다)
-    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const passwordHash = await hashPassword(newPassword);
     const [{ sessionVersion }] = await db.$transaction([
       db.user.update({
         where: { id: user.id },

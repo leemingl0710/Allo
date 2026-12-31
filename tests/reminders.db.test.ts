@@ -1,7 +1,7 @@
-import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startOfAppDay } from "@/lib/dates";
+import { hashPassword } from "@/lib/password-hash";
 import { currentPasswordRules } from "@/lib/rate-limit";
 
 /**
@@ -56,7 +56,7 @@ describe.skipIf(!url)("9시 이후 받을 사람이 바뀐 할 일 (DB)", () => 
   beforeEach(async () => {
     await clean();
     await db.reminderRun.deleteMany();
-    const passwordHash = await bcrypt.hash("pw", 4);
+    const passwordHash = await hashPassword("pw");
     await db.user.createMany({
       data: USERS.map((n) => ({ id: `rdt_${n}`, email: `rdt_${n}@test.local`, name: n, passwordHash })),
     });

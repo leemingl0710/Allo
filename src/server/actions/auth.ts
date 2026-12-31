@@ -1,6 +1,5 @@
 "use server";
 
-import bcrypt from "bcryptjs";
 import { AuthError, CredentialsSignin } from "next-auth";
 import { headers } from "next/headers";
 import { liveUserId, LoginLimitedError, signIn, signOutByUser } from "@/auth";
@@ -12,6 +11,7 @@ import { run, UserError } from "../action-utils";
 import { takeAttempt } from "../attempts";
 import { sendsRealMail } from "@/lib/email";
 import { errorLabel } from "@/lib/error-label";
+import { hashPassword } from "@/lib/password-hash";
 import { clientIp, usernameRules } from "@/lib/rate-limit";
 import { activeInvite, isJoinPath } from "@/lib/company";
 import { z } from "zod";
@@ -71,7 +71,7 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
     const verificationId = await checkCode(email, "SIGNUP", code);
     if (await db.user.findUnique({ where: { username }, select: { id: true } })) return { error: "이미 사용 중인 아이디입니다." };
     if (await db.user.findUnique({ where: { email }, select: { id: true } })) return { error: "이미 가입된 이메일입니다." };
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await hashPassword(password);
     // 계정 생성과 인증번호 소모를 함께 처리: 생성이 실패하면 인증번호도 그대로 남는다
     await db.$transaction(async (tx) => {
       await tx.user.create({

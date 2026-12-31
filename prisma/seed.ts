@@ -6,10 +6,10 @@
  *  'Allo 데모' 회사: demo가 관리자, team이 구성원. 연차는 홈 화면을 열 때 입사일과 연차 기준에 맞춰 지급된다
  */
 import { PrismaClient } from "@prisma/client";
-import bcrypt from "bcryptjs";
 import { buildRrule } from "../src/lib/recurrence";
 import { addDays, appToday, fromDateOnly, startOfAppDay } from "../src/lib/dates";
 import { addMonths } from "../src/lib/leave";
+import { hashPassword } from "../src/lib/password-hash";
 
 const db = new PrismaClient();
 const H = 3_600_000;
@@ -20,7 +20,7 @@ async function main() {
   // 데모 계정만 있는 'Allo 데모'만 지운다: 다른 사람이 속한 회사(마이그레이션으로 옮겨진 회사 등)는 건드리지 않는다
   await db.company.deleteMany({ where: { name: "Allo 데모", members: { every: { email: { in: emails } } } } });
   await db.user.deleteMany({ where: { email: { in: emails } } });
-  const passwordHash = await bcrypt.hash("password123", 10);
+  const passwordHash = await hashPassword("password123");
   const ymd = appToday();
   const company = await db.company.create({ data: { name: "Allo 데모" } });
   const demo = await db.user.create({

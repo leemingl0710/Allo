@@ -1,7 +1,7 @@
 import "server-only";
-import bcrypt from "bcryptjs";
 import { after } from "next/server";
 import { db } from "@/lib/db";
+import { verifyPassword } from "@/lib/password-hash";
 import { currentPasswordRules, pruneRateLimit, type RateRule, takeRateLimit } from "@/lib/rate-limit";
 import { UserError } from "./action-utils";
 
@@ -30,6 +30,6 @@ export async function verifyCurrentPassword(userId: string, password: string, me
   const attempt = await takeAttempt(currentPasswordRules(userId));
   if (attempt.limited !== null) throw new UserError(attempt.limited);
   const { passwordHash } = await db.user.findUniqueOrThrow({ where: { id: userId }, select: { passwordHash: true } });
-  if (!(await bcrypt.compare(password, passwordHash))) throw new UserError(message);
+  if (!(await verifyPassword(password, passwordHash)).ok) throw new UserError(message);
   attempt.refund();
 }
