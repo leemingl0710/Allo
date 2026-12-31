@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import bcrypt from "bcryptjs";
 import { PrismaClient, type Role } from "@prisma/client";
+import { hashPassword } from "@/lib/password-hash";
 import { INVITE_LIMITS, inviteRules } from "@/lib/rate-limit";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,7 +38,7 @@ describe.skipIf(!url)("프로젝트 멤버 (DB)", () => {
     (globalThis as unknown as { prisma?: PrismaClient }).prisma = db;
     members = await import("@/server/actions/members");
     profile = await import("@/server/actions/profile");
-    passwordHash = await bcrypt.hash("pw", 4);
+    passwordHash = await hashPassword("pw");
   });
   afterAll(async () => {
     if (!db) return;

@@ -1,7 +1,7 @@
 import type { NextAuthConfig } from "next-auth";
 import { sessionVersionOf } from "@/lib/signed-out";
 
-/** 미들웨어(Edge)에서도 쓰는 설정: DB/bcrypt 의존성 없음 */
+/** 미들웨어(Edge)에서도 쓰는 설정: DB/비밀번호 해시 의존성 없음 */
 export const authConfig = {
   pages: { signIn: "/login" },
   session: { strategy: "jwt" },

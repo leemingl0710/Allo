@@ -1,7 +1,6 @@
 import { cache } from "react";
 import NextAuth, { CredentialsSignin, type Session } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import bcrypt from "bcryptjs";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { authConfig } from "./auth.config";
@@ -13,10 +12,7 @@ import { clientIp, loginAccountRule, loginByCodeRules, loginCodeAccountRule, log
 import { addSignedOut, reissuedSessionCookies, RENEWED_SESSION_COOKIE, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
 import { checkLoginCode, consumeLoginCode } from "@/lib/verification";
-import { takeAttempt } from "@/server/attempts";
-
-/** 계정이 없을 때 대신 비교하는 해시. 어떤 비밀번호인지는 아무도 모르고, 비용(10)은 실제 해시와 같다 */
-const DUMMY_HASH = "$2b$10$On6VUE9LQSUGv5sNckojuuk8bq02MQpRVvMr2r5eGu0gx2kcRKcIq";
+import { checkPassword, takeAttempt } from "@/server/attempts";
 
 /** 로그인 시도 횟수를 넘겼다. notice는 화면에 보여 줄 안내, needsCode는 이메일 인증번호로 이 기기를 등록하면 로그인할 수 있는지 */
 export class LoginLimitedError extends CredentialsSignin {
@@ -58,7 +54,7 @@ const nextAuth = NextAuth({
         const codeAttempt = byCode ? await takeAttempt(loginByCodeRules(account)) : null;
         if (codeAttempt && codeAttempt.limited !== null) throw new LoginLimitedError(codeAttempt.limited);
         // 계정이 있든 없든 같은 일을 한다
-        const ok = await bcrypt.compare(parsed.data.password, user?.passwordHash ?? DUMMY_HASH);
+        const ok = await checkPassword(user, parsed.data.password);
         if (!user || !ok) return null;
         if (byCode && !(await consumeLoginCode(user.email, code))) throw new LoginLimitedError(WRONG_CODE_MESSAGE, true);
         attempt.refund();
