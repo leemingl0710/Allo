@@ -49,8 +49,9 @@ function DeviceCode() {
     startRequest(async () => {
       const res = await requestLoginCode(form ? String(new FormData(form).get("login")) : "").catch(() => null);
       if (!res?.ok) return setError(res?.error ?? "인증번호를 요청하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+      setCodeId(res.data?.id ?? "");
+      if (res.data?.down) return setError(`${res.data.down} 이미 받은 인증번호가 있으면 그 번호를 입력해 주세요.`);
       setError("");
-      setCodeId(res.data ?? "");
       setCooldown(RESEND_SEC);
     });
 

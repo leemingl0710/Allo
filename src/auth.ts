@@ -8,7 +8,7 @@ import { authConfig } from "./auth.config";
 import { db } from "@/lib/db";
 import { sendsRealMail } from "@/lib/email";
 import { KNOWN_DEVICE_COOKIE, KNOWN_DEVICE_MAX_AGE, knownDeviceId, knownDeviceValue, readKnownDevice } from "@/lib/known-device";
-import { clientIp, loginAccountRule, loginByCodeRules, loginRules } from "@/lib/rate-limit";
+import { clientIp, loginAccountRule, loginByCodeRules, loginCodeAccountRule, loginRules } from "@/lib/rate-limit";
 import { addSignedOut, reissuedSessionCookies, RENEWED_SESSION_COOKIE, sessionId, sessionToken, sessionVersionOf, SIGNED_OUT_COOKIE, SIGNED_OUT_MAX_AGE } from "@/lib/signed-out";
 import { loginSchema } from "@/lib/validators";
 import { checkLoginCode, consumeLoginCode } from "@/lib/verification";
@@ -45,15 +45,16 @@ const nextAuth = NextAuth({
         const by = { ip: clientIp(request.headers), realMail: sendsRealMail() };
         const device = await readKnownDevice((await cookies()).get(KNOWN_DEVICE_COOKIE)?.value);
         const deviceId = knownDeviceId(device, user);
-        const rules = loginRules({ ...by, account: user?.id ?? login, deviceId });
-        const accountKey = loginAccountRule(user?.id ?? login).key;
+        const account = user?.id ?? login;
+        const rules = loginRules({ ...by, account, deviceId });
+        const accountKey = loginAccountRule(account).key;
         let attempt = await takeAttempt(rules);
         // 계정 전체 제한에만 걸렸으면 이메일 인증번호를 확인한 뒤에만 비밀번호를 본다. IP 제한은 그대로 센다
         const byCode = attempt.limited !== null && attempt.ruleKey === accountKey;
-        if (byCode && code) attempt = await takeAttempt(rules.filter((r) => r.key !== accountKey));
+        if (byCode && code) attempt = await takeAttempt([...rules.filter((r) => r.key !== accountKey), loginCodeAccountRule(account)]);
         if (attempt.limited !== null) throw new LoginLimitedError(attempt.limited, byCode && !code);
         if (byCode && !(await checkLoginCode(codeId, user?.email ?? null, code))) throw new LoginLimitedError(WRONG_CODE_MESSAGE, true);
-        const codeAttempt = byCode ? await takeAttempt(loginByCodeRules(user?.id ?? login)) : null;
+        const codeAttempt = byCode ? await takeAttempt(loginByCodeRules(account)) : null;
         if (codeAttempt && codeAttempt.limited !== null) throw new LoginLimitedError(codeAttempt.limited);
         // 계정이 있든 없든 같은 일을 한다
         const ok = await bcrypt.compare(parsed.data.password, user?.passwordHash ?? DUMMY_HASH);

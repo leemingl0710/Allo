@@ -44,6 +44,8 @@ export const ATTEMPT_LIMITS = {
   loginAccount: [{ ms: HOUR, max: 50 }],
   /** 새 기기 로그인 인증번호 요청. 계정이 있는지, 메일을 보냈는지와 상관없이 센다 */
   loginCodeIp: [{ ms: 10 * MIN, max: 10 }, { ms: DAY, max: 40 }],
+  /** 보호 중인 계정 하나에 인증번호를 내는 횟수. 요청별 · IP별 제한에 더한 전체 상한이라, 주인이 막히지 않게 아주 넉넉히 둔다 */
+  loginCodeAccount: [{ ms: HOUR, max: 2000 }],
   /** 보호 중인 계정에 맞는 인증번호를 내고 비밀번호를 확인하는 횟수. 맞는 번호를 낸 때만 세므로 번호를 모르는 사람은 채울 수 없다 */
   loginByCode: [{ ms: HOUR, max: 10 }],
   /** 기기 하나에서 한 계정. IP 제한이 함께 걸리지 않으므로 loginAccountIp만큼 좁게 둔다 */
@@ -158,6 +160,13 @@ export function loginRules(by: Requester & { account: string; deviceId?: string 
 export const loginAccountRule = (account: string): RateRule => ({
   key: hashed("login-account", account),
   windows: ATTEMPT_LIMITS.loginAccount,
+  message: (ms) => waitMessage(ms, "로그인 시도가 너무 많습니다."),
+});
+
+/** 계정 보호 중에 인증번호를 확인하기 전에 계정마다 적용할 제한 */
+export const loginCodeAccountRule = (account: string): RateRule => ({
+  key: hashed("login-code-account", account),
+  windows: ATTEMPT_LIMITS.loginCodeAccount,
   message: (ms) => waitMessage(ms, "로그인 시도가 너무 많습니다."),
 });
 

@@ -117,6 +117,7 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
 
 /**
  * 계정 보호 중에 새 기기를 등록할 인증번호를 계정 이메일로 보낸다. 돌려준 id는 로그인할 때 번호와 함께 낸다.
+ * down은 지금 새 메일을 보낼 수 없다는 안내다 (이미 받은 번호는 그때도 쓸 수 있다).
  * 계정이 있는지, 보호 중인지에 따라 응답이 달라지지 않게 확인과 발송은 응답 뒤에 하고 결과는 기록에만 남긴다.
  */
 export async function requestLoginCode(rawLogin: string) {
@@ -126,7 +127,6 @@ export async function requestLoginCode(rawLogin: string) {
     if (limited !== null) throw new UserError(limited);
     // 메일을 보낼 수 없는 상태는 계정과 상관없으므로 바로 알린다
     const down = mailConfigured() ? await checkFailureLimit(db, serviceMailRules(sendsRealMail())) : MAIL_DOWN_MESSAGE;
-    if (down) throw new UserError(down);
     const id = randomUUID();
     after(async () => {
       try {
@@ -145,7 +145,7 @@ export async function requestLoginCode(rawLogin: string) {
         console.error("새 기기 로그인 인증번호 발급 실패", errorLabel(e));
       }
     });
-    return id;
+    return { id, down };
   });
 }
 

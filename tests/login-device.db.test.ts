@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { KNOWN_DEVICE_COOKIE, knownDeviceId, readKnownDevice } from "@/lib/known-device";
-import { loginAccountRule } from "@/lib/rate-limit";
+import { loginAccountRule, loginCodeAccountRule } from "@/lib/rate-limit";
 
 /**
  * 계정 보호 중에 이메일 인증번호로 새 기기를 등록하고 로그인하는 흐름을 실제 DB 기록으로 확인한다 (메일은 보내지 않는다).
@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   after: [] as (() => Promise<unknown>)[],
   codes: [] as { to: string; code: string }[],
   authorize: undefined as unknown,
+  mailUp: true,
 }));
 vi.mock("server-only", () => ({}));
 vi.mock("next/headers", () => ({
@@ -41,7 +42,7 @@ vi.mock("next-auth/providers/credentials", () => ({ default: (options: unknown) 
 vi.mock("@/lib/email", () => ({
   MailAccountError: class extends Error {},
   MailUncertainError: class extends Error {},
-  mailConfigured: () => true,
+  mailConfigured: () => state.mailUp,
   sendsRealMail: () => false,
   sendMail: async (mail: { to: string; code: string }) => void state.codes.push(mail),
   verificationMail: (to: string, code: string) => ({ to, code }),
@@ -69,6 +70,7 @@ describe.skipIf(!url)("계정 보호 중 새 기기 로그인 (DB)", () => {
     await clean();
     state.ip = `2001:db8:${[0, 0].map(() => Math.floor(Math.random() * 0xffff).toString(16)).join(":")}::1`;
     state.cookies.clear();
+    state.mailUp = true;
     state.after = [];
     state.codes = [];
     user = await db.user.create({ data: { username: "ldtowner", name: "주인", email, passwordHash: await bcrypt.hash(password, 4), emailVerifiedAt: new Date() } });
@@ -90,7 +92,8 @@ describe.skipIf(!url)("계정 보호 중 새 기기 로그인 (DB)", () => {
   const request = async (login = email) => {
     const res = await requestLoginCode(login);
     await flush();
-    return res as { ok: true; data: string };
+    if (!res.ok || !res.data) throw new Error("요청 실패");
+    return { data: res.data.id, down: res.data.down };
   };
   const login = (extra: Record<string, string> = {}) =>
     (state.authorize as Authorize)({ login: email, password, ...extra }, new Request("http://localhost", { headers: { "x-forwarded-for": state.ip } }));
@@ -192,6 +195,22 @@ describe.skipIf(!url)("계정 보호 중 새 기기 로그인 (DB)", () => {
     expect(compare).not.toHaveBeenCalled();
   });
 
+  it("메일을 보낼 수 없는 동안에는 계정과 상관없이 알리고, 이미 받은 번호로는 로그인할 수 있다", async () => {
+    await request();
+    state.mailUp = false;
+    const { data: codeId, down } = await request();
+    expect(down).toMatch(/^인증 메일을 보낼 수 없습니다/);
+    expect((await request("nobody@ldt.test")).down).toBe(down);
+    expect(await login({ code: state.codes[0].code, codeId })).toMatchObject({ id: user.id });
+  });
+
+  it("인증번호를 내는 횟수는 계정마다 전체 상한이 있다", async () => {
+    const { data: codeId } = await request();
+    await db.rateLimitHit.createMany({ data: Array.from({ length: 2000 }, () => ({ key: loginCodeAccountRule(user.id).key })) });
+    await expect(login({ code: state.codes[0].code, codeId })).rejects.toMatchObject({ notice: expect.stringMatching(/^로그인 시도가 너무 많습니다/) });
+    expect(compare).not.toHaveBeenCalled();
+  });
+
   it("인증번호를 넣어도 IP별 제한은 그대로 센다", async () => {
     const { data: codeId } = await request();
     for (let i = 0; i < 10; i++) await expect(login({ code: "abc", codeId })).rejects.toMatchObject(rejected);
@@ -201,8 +220,11 @@ describe.skipIf(!url)("계정 보호 중 새 기기 로그인 (DB)", () => {
   it("번호 요청의 응답은 계정이 있든 없든, 보호 중이든 아니든, 재요청 대기 중이든 같고 메일은 보호 중인 계정에만 간다", async () => {
     const other = await db.user.create({ data: { username: "ldtother", name: "다른", email: "other@ldt.test", passwordHash: "x", emailVerifiedAt: new Date() } });
     await protect("nobody@ldt.test");
-    const uuid = { ok: true, data: expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/) };
-    for (const who of [email, "ldtowner", other.email, "nobody@ldt.test"]) expect(await request(who)).toEqual(uuid);
+    const uuid = { ok: true, data: { id: expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/), down: null } };
+    for (const who of [email, email, "ldtowner", other.email, "nobody@ldt.test"]) {
+      expect(await requestLoginCode(who)).toEqual(uuid);
+      await flush();
+    }
     expect(state.codes.map((c) => c.to)).toEqual([email]);
     // 없는 계정도 번호를 냈을 때의 안내가 같다
     await expect(login({ login: "nobody@ldt.test", code: "123456", codeId: "x" })).rejects.toMatchObject(rejected);
