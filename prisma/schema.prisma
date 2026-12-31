@@ -192,6 +192,8 @@ model Todo {
   eventId     String?
   assigneeId  String?
   createdById String
+  /// 떠난 멤버가 만들어 프로젝트 소유자가 넘겨받은 할 일 (마감 알림을 멤버 전체에게 보낸다)
+  handedOver  Boolean   @default(false)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 

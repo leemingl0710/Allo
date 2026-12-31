@@ -50,7 +50,11 @@ export async function updateTodo(id: string, input: unknown) {
       throw new UserError("다른 사람의 할 일을 개인 할 일로 옮길 수 없습니다.");
     await validateLinks(user.id, data);
     // 권한은 읽어 둔 프로젝트와 작성자로 확인했으므로, 그사이 바뀌었으면 저장하지 않는다
-    const { count } = await db.todo.updateMany({ where: { id, projectId: t.projectId, createdById: t.createdById }, data });
+    const { count } = await db.todo.updateMany({
+      where: { id, projectId: t.projectId, createdById: t.createdById },
+      // 넘겨받은 표시는 떠난 멤버가 있던 프로젝트에서만 뜻이 있으므로 다른 곳으로 옮기면 지운다
+      data: data.projectId === t.projectId ? data : { ...data, handedOver: false },
+    });
     if (count === 0) throw new UserError("할 일이 그사이 변경되었습니다. 새로고침한 뒤 다시 시도하세요.");
     revalidateTodos([t.projectId, data.projectId]);
   });

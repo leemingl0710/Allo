@@ -64,9 +64,9 @@ describe.skipIf(!url)("9시 이후 받을 사람이 바뀐 할 일 (DB)", () => 
   });
 
   /** 어제 만든 오늘 마감 할 일. createdBy가 gone이면 만든 사람이 이미 나간 할 일이다 */
-  const addTodo = (createdBy: string, assignee: string | null = null) =>
+  const addTodo = (createdBy: string, assignee: string | null = null, projectId: string | null = P) =>
     db.todo.create({
-      data: { id: "rdt_t", title: "t", projectId: P, createdById: `rdt_${createdBy}`, assigneeId: assignee && `rdt_${assignee}`, dueDate: at(0), updatedAt: at(-12) },
+      data: { id: "rdt_t", title: "t", projectId, createdById: `rdt_${createdBy}`, assigneeId: assignee && `rdt_${assignee}`, dueDate: at(0), updatedAt: at(-12) },
     });
   const runAt = async (hour: number) => {
     vi.setSystemTime(at(hour));
@@ -125,6 +125,40 @@ describe.skipIf(!url)("9시 이후 받을 사람이 바뀐 할 일 (DB)", () => 
     await db.projectInvite.create({ data: { id: "rdt_i", projectId: P, inviterId: "rdt_owner", inviteeId: "rdt_editor", role: "EDITOR" } });
     await as("editor", 10.8, () => members.respondInvite("rdt_i", true));
     expect(await runAt(11)).toEqual(["editor", "owner"]);
+  });
+
+  it("넘겨받은 팀 할 일은 보기 전용이 아닌 멤버 전체에게 알린다", async () => {
+    await db.projectMember.create({ data: { projectId: P, userId: "rdt_guest", role: "EDITOR" } });
+    await addTodo("guest");
+    await as("owner", 8, () => members.removeMember(P, "rdt_guest"));
+    expect(await db.todo.findUniqueOrThrow({ where: { id: "rdt_t" } })).toMatchObject({ createdById: "rdt_owner", handedOver: true });
+    expect(await runAt(9)).toEqual(["editor", "owner"]);
+  });
+
+  it("넘겨받은 팀 할 일도 담당자가 멤버면 담당자에게만 알린다", async () => {
+    await db.projectMember.create({ data: { projectId: P, userId: "rdt_guest", role: "EDITOR" } });
+    await addTodo("guest", "editor");
+    await as("guest", 8, () => members.leaveProject(P));
+    expect(await runAt(9)).toEqual(["editor"]);
+  });
+
+  it("소유자가 만든 팀 할 일은 소유자에게만 알린다", async () => {
+    await addTodo("owner");
+    expect(await runAt(9)).toEqual(["owner"]);
+  });
+
+  it("개인 할 일은 본인에게만 알린다", async () => {
+    await addTodo("editor", null, null);
+    expect(await runAt(9)).toEqual(["editor"]);
+  });
+
+  it("9시 이후 편집자가 된 멤버에게 넘겨받은 할 일을 알린다", async () => {
+    await db.projectMember.create({ data: { projectId: P, userId: "rdt_guest", role: "EDITOR" } });
+    await addTodo("guest");
+    await as("guest", 8, () => members.leaveProject(P));
+    expect(await runAt(9)).toEqual(["editor", "owner"]);
+    await as("owner", 9.8, () => members.changeMemberRole(P, "rdt_viewer", "EDITOR"));
+    expect(await runAt(10)).toEqual(["editor", "owner", "viewer"]);
   });
 
   it("받을 사람이 그대로인 할 일은 고친 것으로 표시하지 않는다", async () => {

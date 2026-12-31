@@ -74,15 +74,23 @@ describe.skipIf(!url)("프로젝트 멤버 (DB)", () => {
     ]);
     return [e.map((x) => x.ownerId), t.map((x) => x.createdById), m.map((x) => x.ownerId)].map((ids) => ids.map((id) => id.slice(4)));
   };
+  /** 넘겨받은 것으로 표시된 할 일의 작성자 */
+  const handedOver = async () => {
+    const todos = await db.todo.findMany({ where: { handedOver: true, createdById: { startsWith: "mdt_" } } });
+    return todos.map((t) => [t.projectId, t.createdById.slice(4)]);
+  };
   const each = (...names: string[]) => [names, names, names];
   const withdraw = (who: string, decisions: Record<string, string> = {}) => as(who, () => profile.deleteAccount({ password: "pw", decisions }));
 
   it("나가면 만든 자료가 프로젝트 소유자에게 넘어가고, 개인 자료는 그대로다", async () => {
     await addItems("editor");
     await addItems("editor", null);
+    await addItems("owner");
     expect(await as("editor", () => members.leaveProject(P))).toMatchObject({ ok: true });
-    expect(await authors()).toEqual(each("owner"));
+    expect(await authors()).toEqual(each("owner", "owner"));
     expect(await authors(null)).toEqual(each("editor"));
+    // 떠난 사람의 팀 할 일만 표시하고, 소유자가 만든 것과 개인 할 일은 표시하지 않는다
+    expect(await handedOver()).toEqual([[P, "owner"]]);
     // 최근 수정 순서가 바뀌지 않게 수정 시각은 그대로 둔다
     expect((await db.memo.findFirstOrThrow({ where: { projectId: P } })).updatedAt).toEqual(at);
     expect((await db.event.findFirstOrThrow({ where: { projectId: P } })).updatedAt).toEqual(at);
@@ -114,6 +122,7 @@ describe.skipIf(!url)("프로젝트 멤버 (DB)", () => {
     await addItems("admin");
     expect(await as("owner", () => members.removeMember(P, "mdt_editor"))).toMatchObject({ ok: true });
     expect((await authors()).map((a) => a.sort())).toEqual(each("admin", "owner"));
+    expect(await handedOver()).toEqual([[P, "owner"]]);
     expect(await withdraw("editor")).toMatchObject({ ok: true });
     expect((await authors()).map((a) => a.sort())).toEqual(each("admin", "owner"));
   });
@@ -125,6 +134,7 @@ describe.skipIf(!url)("프로젝트 멤버 (DB)", () => {
     expect(await withdraw("guest")).toMatchObject({ ok: true });
     expect(await withdraw("editor")).toMatchObject({ ok: true });
     expect(await authors()).toEqual(each("owner", "owner"));
+    expect(await handedOver()).toEqual([[P, "owner"], [P, "owner"]]);
     expect(await authors(null)).toEqual(each());
   });
 
@@ -133,6 +143,7 @@ describe.skipIf(!url)("프로젝트 멤버 (DB)", () => {
     expect(await withdraw("owner")).toMatchObject({ ok: false }); // 처리 방법을 고르지 않음
     expect(await withdraw("owner", { [P]: "mdt_editor" })).toMatchObject({ ok: true });
     expect(await authors()).toEqual(each("editor"));
+    expect(await handedOver()).toEqual([[P, "editor"]]);
     expect(await db.projectMember.findUniqueOrThrow({ where: { projectId_userId: { projectId: P, userId: "mdt_editor" } } })).toMatchObject({ role: "OWNER" });
   });
 
@@ -193,13 +204,35 @@ describe.skipIf(!url)("프로젝트 멤버 (DB)", () => {
     expect(await invite("admin")).toMatchObject({ error: "해당 이메일로 가입한 사용자가 없습니다." });
   });
 
+  it.each([
+    ["개인 할 일", null],
+    ["다른 프로젝트", "mdt_p2"],
+  ])("넘겨받은 할 일을 %s로 옮기면 표시를 지운다", async (_, to) => {
+    const todos = await import("@/server/actions/todos");
+    await db.project.create({
+      data: { id: "mdt_p2", name: "mdt_p2", ownerId: "mdt_owner", members: { create: { userId: "mdt_owner", role: "OWNER" } } },
+    });
+    await addItems("editor");
+    await as("editor", () => members.leaveProject(P));
+    const { id } = await db.todo.findFirstOrThrow({ where: { projectId: P } });
+    expect(await as("owner", () => todos.updateTodo(id, { title: "t2", projectId: P }))).toMatchObject({ ok: true });
+    expect(await handedOver()).toEqual([[P, "owner"]]);
+    expect(await as("owner", () => todos.updateTodo(id, { title: "t2", projectId: to }))).toMatchObject({ ok: true });
+    expect(await handedOver()).toEqual([]);
+    expect(await db.todo.findUniqueOrThrow({ where: { id } })).toMatchObject({ projectId: to, createdById: "mdt_owner" });
+  });
+
   it("마이그레이션은 이미 떠난 사람의 자료만 소유자에게 넘긴다", async () => {
     await addItems("guest");
     await addItems("editor");
     await addItems("guest", null);
     const sql = readFileSync("prisma/migrations/20261231110000_hand_over_left_members_items/migration.sql", "utf8").replace(/^--.*$/gm, "");
-    for (const statement of sql.split(";").filter((s) => s.trim())) await db.$executeRawUnsafe(statement);
+    // 칸은 이미 추가되어 있으므로 자료를 옮기는 문장만 다시 실행한다
+    const updates = sql.split(";").map((s) => s.trim()).filter((s) => s.startsWith("UPDATE"));
+    expect(updates).toHaveLength(3);
+    for (const statement of updates) await db.$executeRawUnsafe(statement);
     expect((await authors()).map((a) => a.sort())).toEqual(each("editor", "owner"));
     expect(await authors(null)).toEqual(each("guest"));
+    expect(await handedOver()).toEqual([[P, "owner"]]);
   });
 });
