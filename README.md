@@ -87,9 +87,10 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 1. Supabase에서 프로젝트를 만든 뒤 **Connect → ORMs → Prisma**에서 연결 문자열 두 개를 복사합니다.
 2. `.env`를 다음처럼 바꿉니다.
    ```
-   DATABASE_URL="postgresql://postgres.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true"
+   DATABASE_URL="postgresql://postgres.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=5"
    DIRECT_URL="postgresql://postgres.<ref>:<pw>@aws-0-<region>.pooler.supabase.com:5432/postgres"
    ```
+   호스트 이름은 Connect 화면에 나온 것을 그대로 쓰고, `DATABASE_URL` 끝의 옵션만 위와 같은지 확인합니다. 비밀번호에 `@`, `#`, `/` 같은 특수문자가 있으면 URL 인코딩합니다(`@` → `%40`). 각 값의 뜻은 [아래](#supabase-연결-설정)에 있습니다.
 3. `npx prisma migrate deploy`를 실행합니다 (`pg_trgm` 확장도 마이그레이션이 만듭니다). 필요하면 `npm run db:seed`도 실행합니다.
 
 > **Vercel 운영 배포:** 운영(production) 빌드는 `vercel-build` 스크립트로 `prisma migrate deploy`를 먼저 돌린 뒤 빌드합니다. 새 마이그레이션은 main에 머지되면 운영 DB에 자동으로 적용되고, 미리보기 배포는 DB를 건드리지 않습니다.
@@ -104,6 +105,18 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 > npx prisma migrate deploy && npx prisma generate
 > ```
 > 스키마를 바꾼 뒤에는 `npm run dev`를 재시작하세요. 실행 중인 서버는 이전 Prisma 클라이언트를 계속 씁니다.
+
+### Supabase 연결 설정
+
+| 변수 | 연결 | 쓰는 곳 |
+|---|---|---|
+| `DATABASE_URL` | Transaction pooler, 포트 **6543**, `?pgbouncer=true&connection_limit=5` | 앱(Vercel 함수) |
+| `DIRECT_URL` | Session pooler, 포트 **5432**, 옵션 없음 | `prisma migrate deploy`(Vercel 운영 빌드) |
+
+- **`pgbouncer=true`는 꼭 넣습니다.** Supabase의 공용 풀러는 트랜잭션 모드에서 prepared statement를 지원하지 않습니다. 빼면 `prepared statement ... already exists` 같은 오류가 날 수 있습니다. 대신 쿼리마다 DB를 오가는 횟수가 늘어납니다.
+- **`connection_limit=5`**: 함수 인스턴스 하나가 여는 최대 연결 수입니다. 한 화면이 쿼리 여러 개를 동시에 보내므로 `1`이면 한 줄로 서서 몇 배 느려집니다. 무료 플랜은 풀러에 붙는 연결이 200개, 풀러가 DB에 여는 연결이 기본 15개까지입니다. 연결 수 초과 오류가 나면 `3`으로 낮추세요.
+- **`DIRECT_URL`에 `db.<ref>.supabase.co`를 쓰지 마세요.** 이 직접 연결 주소는 IPv4 추가 기능이 없으면 IPv6 전용이라 Vercel 빌드에서 연결하지 못할 수 있습니다. Session pooler는 IPv4를 지원합니다.
+- Vercel에서 값을 바꾼 뒤에는 **다시 배포**해야 적용됩니다.
 
 ## 이메일 인증 (Resend)
 
@@ -126,8 +139,36 @@ DB만 Supabase를 쓰고 인증은 Auth.js를 그대로 씁니다. 코드는 바
 - 할 일은 마감 전날과 당일 오전 9시(KST)에 알립니다.
 - 브라우저 푸시는 `/notifications` 또는 `/settings`에서 **푸시 알림 켜기**를 누르면 됩니다. localhost 또는 HTTPS에서만 동작합니다.
 - 푸시 구독은 알려진 푸시 서비스(FCM · Mozilla · Apple · WNS) 주소만 받고, 계정당 최근 20개까지 둡니다(`src/lib/push-endpoint.ts`). 테스트 알림은 사용자별로 10분에 10번 · 하루 50번까지 보낼 수 있습니다.
-- 알림은 `npm run worker`(상시 실행 서버용)가 만듭니다. Vercel 같은 서버리스 환경에서는 워커 대신 1분마다 `GET /api/cron/reminders`를 `Authorization: Bearer $CRON_SECRET` 헤더와 함께 호출하게 설정하세요. 이 호출은 만료되고 하루가 지난 이메일 인증 기록도 지웁니다.
+- 알림은 `npm run worker`(상시 실행 서버용)가 만듭니다. Vercel 같은 서버리스 환경에서는 워커 대신 [Supabase Cron이 1분마다 `GET /api/cron/reminders`를 부르게](#알림-작업-1분마다-부르기-vercel-무료-플랜) 설정합니다. **이 설정이 없으면 일정·할 일 알림이 만들어지지 않습니다.** 이 호출은 만료되고 하루가 지난 이메일 인증 기록도 지웁니다.
 - 시간대는 KST(+09:00) 기준입니다. 바꾸려면 `NEXT_PUBLIC_TZ_OFFSET_MINUTES`를 설정하세요.
+
+### 알림 작업 1분마다 부르기 (Vercel 무료 플랜)
+
+알림은 1분 간격으로 확인해야 하고, 호출이 10분 넘게 끊기면 그사이의 일정 알림을 놓칩니다. Vercel 무료(Hobby) 플랜의 예약 기능으로는 1분마다 부를 수 없어 Supabase의 `pg_cron`(예약)과 `pg_net`(HTTP 요청)을 씁니다. Supabase에서 한 번만 설정하면 됩니다.
+
+1. **비밀값 맞추기**: `openssl rand -hex 24`로 값을 만들어 Vercel **Settings → Environment Variables**의 `CRON_SECRET`(Production)에 넣고 **다시 배포(Redeploy)** 합니다. 환경 변수는 바꾼 뒤 새로 배포해야 적용됩니다. Sensitive로 저장한 값은 다시 볼 수 없으니, 지금 값을 모르면 새로 만드세요.
+2. **확장 켜기**: Supabase **Database → Extensions**에서 `pg_cron`과 `pg_net`을 켭니다. 4번의 SQL도 꺼져 있으면 켭니다.
+3. **Vault에 비밀값 넣기**: Supabase **Vault**에서 이름 `cron_secret`, 값은 1번과 **같은 값**으로 추가합니다. 화면 대신 SQL Editor로 넣어도 되지만, 값이 든 SQL은 저장하지 마세요.
+   ```sql
+   select vault.create_secret('<CRON_SECRET과 같은 값>', 'cron_secret');
+   -- 이미 있으면 바꾸기
+   select vault.update_secret((select id from vault.secrets where name = 'cron_secret'), '<새 값>');
+   ```
+4. **작업 등록**: [`scripts/supabase/reminders-cron.sql`](scripts/supabase/reminders-cron.sql)의 `app_url`을 운영 주소로 고쳐 SQL Editor에서 전체를 실행합니다. 다시 실행해도 작업이 겹쳐 생기지 않습니다. 고친 주소는 커밋하지 마세요.
+5. **확인**: 2~3분 뒤 SQL 파일 아래쪽의 확인 쿼리를 실행합니다. `net._http_response`의 `status_code`를 봅니다.
+
+   | 결과 | 뜻과 할 일 |
+   |---|---|
+   | `200` | 정상. `content`는 이번에 만든 알림 수입니다. |
+   | `401`, 내용이 `Unauthorized` | 두 비밀값이 다르거나, `CRON_SECRET`을 바꾼 뒤 다시 배포하지 않았습니다. |
+   | `401`, 내용이 Vercel 로그인 화면 | 배포 보호(Deployment Protection)에 막혔습니다. 미리보기 주소가 아닌 운영 도메인을 쓰세요. |
+   | `307` · `308` | 다른 주소로 넘어갑니다. 넘어간 최종 주소를 `app_url`에 쓰세요. |
+   | `500` | 앱 오류입니다. Vercel 로그를 확인하세요. |
+   | `timed_out`이 `true` | 55초 안에 끝나지 않았습니다. Vercel 로그를 확인하세요. |
+
+- 멈추려면 `select cron.unschedule('allo-reminders');`를 실행합니다.
+- 비밀값을 바꿀 때는 Vercel(재배포 포함)과 Vault를 함께 바꿉니다. SQL 파일은 다시 실행하지 않아도 됩니다.
+- 실행이 겹쳐도 같은 알림이 두 번 만들어지거나 같은 기기에 겹쳐 보내지지 않습니다.
 
 ## 테스트
 
@@ -159,4 +200,5 @@ src/server/queries.ts       조회 쿼리, src/server/search.ts 통합 검색
 src/app/(app)/*             로그인 후 화면, src/app/(auth)/* 로그인/회원가입
 scripts/db.ts               Docker 없이 쓰는 로컬 Postgres
 scripts/notify-worker.ts    알림 워커
+scripts/supabase/           Supabase SQL Editor에서 한 번 실행하는 SQL (알림 작업 예약)
 ```
