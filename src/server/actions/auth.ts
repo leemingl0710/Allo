@@ -2,21 +2,25 @@
 
 import bcrypt from "bcryptjs";
 import { AuthError, CredentialsSignin } from "next-auth";
+import { randomUUID } from "node:crypto";
 import { headers } from "next/headers";
+import { after } from "next/server";
 import { liveUserId, LoginLimitedError, signIn, signOutByUser } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
-import { codeSchema, emailSchema, signupSchema, usernameSchema } from "@/lib/validators";
-import { checkCode, consumeCode, issueCode, sendStatus, VerificationError } from "@/lib/verification";
+import { codeSchema, emailSchema, loginSchema, signupSchema, usernameSchema } from "@/lib/validators";
+import { checkCode, consumeCode, issueCode, openLoginRequest, sendStatus, VerificationError } from "@/lib/verification";
 import { run, UserError } from "../action-utils";
 import { takeAttempt } from "../attempts";
-import { sendsRealMail } from "@/lib/email";
+import { mailConfigured, sendsRealMail } from "@/lib/email";
 import { errorLabel } from "@/lib/error-label";
-import { clientIp, usernameRules } from "@/lib/rate-limit";
+import { checkFailureLimit, clientIp, loginAccountRule, loginCodeRules, MAIL_DOWN_MESSAGE, serviceMailRules, usernameRules } from "@/lib/rate-limit";
 import { activeInvite, isJoinPath } from "@/lib/company";
 import { z } from "zod";
 
 export type FormState = { error?: string } | undefined;
+/** needsCode: 계정 보호 중이라 이메일 인증번호가 필요하다. login은 다시 입력하지 않게 돌려주는 값 */
+export type LoginState = { error?: string; needsCode?: boolean; login?: string } | undefined;
 
 /** 아이디 중복 확인. 사용할 수 있으면 정규화된 아이디를 돌려준다 */
 export async function checkUsername(rawUsername: string) {
@@ -111,18 +115,60 @@ export async function signupAction(_: FormState, form: FormData): Promise<FormSt
   }
 }
 
-export async function loginAction(_: FormState, form: FormData): Promise<FormState> {
+/**
+ * 계정 보호 중에 새 기기를 등록할 인증번호를 계정 이메일로 보낸다. 돌려준 id는 로그인할 때 번호와 함께 낸다.
+ * down은 지금 새 메일을 보낼 수 없다는 안내다 (이미 받은 번호는 그때도 쓸 수 있다).
+ * 계정이 있는지, 보호 중인지에 따라 응답이 달라지지 않게 확인과 발송은 응답 뒤에 하고 결과는 기록에만 남긴다.
+ */
+export async function requestLoginCode(rawLogin: string) {
+  return run(async () => {
+    const login = loginSchema.shape.login.parse(rawLogin);
+    const { limited } = await takeAttempt(loginCodeRules({ ip: clientIp(await headers()), realMail: sendsRealMail() }));
+    if (limited !== null) throw new UserError(limited);
+    // 메일을 보낼 수 없는 상태는 계정과 상관없으므로 바로 알린다
+    const down = mailConfigured() ? await checkFailureLimit(db, serviceMailRules(sendsRealMail())) : MAIL_DOWN_MESSAGE;
+    const id = randomUUID();
+    after(async () => {
+      try {
+        const user = await db.user.findUnique({
+          where: login.includes("@") ? { email: login } : { username: login },
+          select: { id: true, email: true },
+        });
+        if (!user) return;
+        const issued =
+          (await checkFailureLimit(db, [loginAccountRule(user.id)])) &&
+          (await issueCode(user.email, "LOGIN_DEVICE", undefined, id).catch((e) =>
+            // 재요청 대기나 발송 한도에 걸린 것은 화면에 알리지 않는다
+            console.warn("새 기기 로그인 인증번호를 새로 보내지 않음", e instanceof VerificationError ? e.message : errorLabel(e)),
+          ));
+        // 새로 보내지 않았으면 이미 보낸 번호를 쓸 수 있게 요청만 적어 둔다
+        if (!issued) await openLoginRequest(id, user.email);
+      } catch (e) {
+        console.error("새 기기 로그인 인증번호 발급 실패", errorLabel(e));
+      }
+    });
+    return { id, down };
+  });
+}
+
+export async function loginAction(_: LoginState, form: FormData): Promise<LoginState> {
+  const login = String(form.get("login") ?? "");
+  const code = String(form.get("code") ?? "");
   try {
     await signIn("credentials", {
-      login: String(form.get("login") ?? ""),
+      login,
       password: String(form.get("password") ?? ""),
+      code,
+      codeId: String(form.get("codeId") ?? ""),
       redirectTo: isJoinPath(String(form.get("next") ?? "")) ? String(form.get("next")) : "/today",
     });
   } catch (e) {
-    if (e instanceof LoginLimitedError) return { error: e.notice };
-    if (e instanceof CredentialsSignin) return { error: "아이디(이메일) 또는 비밀번호가 올바르지 않습니다." };
+    // 인증번호를 넣고 비밀번호만 틀렸으면 같은 번호로 다시 해 볼 수 있게 인증번호 칸을 그대로 둔다
+    const retry = code ? { needsCode: true, login } : {};
+    if (e instanceof LoginLimitedError) return { error: e.notice, ...(e.needsCode ? { needsCode: true, login } : retry) };
+    if (e instanceof CredentialsSignin) return { error: "아이디(이메일) 또는 비밀번호가 올바르지 않습니다.", ...retry };
     // 확인하지 못한 경우(DB 오류, 횟수 제한 확인의 대기 시간 초과 등)는 틀렸다고 하지 않는다
-    if (e instanceof AuthError) return { error: "지금은 로그인을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요." };
+    if (e instanceof AuthError) return { error: "지금은 로그인을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요.", ...retry };
     throw e;
   }
 }

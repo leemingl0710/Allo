@@ -311,9 +311,10 @@ model ReminderRun {
 enum VerificationPurpose {
   SIGNUP
   CHANGE_EMAIL
+  LOGIN_DEVICE
 }
 
-/// 이메일 인증번호 (가입 전 / 이메일 변경 시)
+/// 이메일 인증번호 (가입 전 / 이메일 변경 시 / 계정 보호 중 새 기기 로그인)
 model EmailVerification {
   id           String              @id @default(cuid())
   email        String

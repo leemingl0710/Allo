@@ -65,7 +65,7 @@ describe.skipIf(!url)("요청 제한 함수 (DB)", () => {
     try {
       const results = await Promise.all(Array.from({ length: max + 5 }, () => take(mine)));
       expect(results.filter((r) => r.limited === null)).toHaveLength(max);
-      expect(await take(mine)).toEqual({ limited: "요청이 너무 많습니다. 10분 후에 다시 시도해 주세요." });
+      expect(await take(mine)).toMatchObject({ limited: "요청이 너무 많습니다. 10분 후에 다시 시도해 주세요." });
       expect((await take(others)).limited).toBeNull();
     } finally {
       await db.rateLimitHit.deleteMany({ where: { key: { in: [...mine, ...others].map((r) => r.key) } } });

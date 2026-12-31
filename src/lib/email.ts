@@ -1,6 +1,7 @@
 import "server-only";
 import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import type { VerificationPurpose } from "@prisma/client";
 import nodemailer, { type Transporter } from "nodemailer";
 import type SMTPPool from "nodemailer/lib/smtp-pool";
 import { Resend } from "resend";
@@ -284,8 +285,8 @@ async function sendViaResend(mail: Mail, key: string) {
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function verificationMail(to: string, code: string, purpose: "SIGNUP" | "CHANGE_EMAIL"): Mail {
-  const what = purpose === "SIGNUP" ? "회원가입" : "이메일 변경";
+export function verificationMail(to: string, code: string, purpose: VerificationPurpose): Mail {
+  const what = { SIGNUP: "회원가입", CHANGE_EMAIL: "이메일 변경", LOGIN_DEVICE: "새 기기 로그인" }[purpose];
   const subject = `[Allo] ${what} 인증번호 ${code}`;
   const text = `Allo ${what} 인증번호는 ${code} 입니다.\n10분 안에 입력해 주세요.\n본인이 요청하지 않았다면 이 메일을 무시하세요.`;
   const html = `<!doctype html><html><body style="margin:0;background:#f8fafc;font-family:-apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif">

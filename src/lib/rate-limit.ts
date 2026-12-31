@@ -42,6 +42,14 @@ export const ATTEMPT_LIMITS = {
   loginIp: [{ ms: 10 * MIN, max: 30 }, { ms: DAY, max: 200 }],
   loginAccountIp: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
   loginAccount: [{ ms: HOUR, max: 50 }],
+  /** 새 기기 로그인 인증번호 요청. 계정이 있는지, 메일을 보냈는지와 상관없이 센다 */
+  loginCodeIp: [{ ms: 10 * MIN, max: 10 }, { ms: DAY, max: 40 }],
+  /** 새 기기 로그인 인증번호 메일을 한 계정(받는 주소)에 보내는 수 */
+  loginCodeMail: [{ ms: HOUR, max: 5 }, { ms: DAY, max: 10 }],
+  /** 보호 중인 계정 하나에 인증번호를 내는 횟수. 요청별 · IP별 제한에 더한 전체 상한이라, 주인이 막히지 않게 아주 넉넉히 둔다 */
+  loginCodeAccount: [{ ms: HOUR, max: 2000 }],
+  /** 보호 중인 계정에 맞는 인증번호를 내고 비밀번호를 확인하는 횟수. 맞는 번호를 낸 때만 세므로 번호를 모르는 사람은 채울 수 없다 */
+  loginByCode: [{ ms: HOUR, max: 10 }],
   /** 기기 하나에서 한 계정. IP 제한이 함께 걸리지 않으므로 loginAccountIp만큼 좁게 둔다 */
   loginDevice: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
   /** 로그인한 사용자의 현재 비밀번호 확인 (비밀번호 변경 · 탈퇴 등을 합쳐서) */
@@ -151,9 +159,44 @@ export function loginRules(by: Requester & { account: string; deviceId?: string 
   const rules: RateRule[] = [];
   if (countsIp(by)) rules.push({ key: hashed("login-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.loginIp, message });
   rules.push({ key: hashed("login-account-ip", `${by.account}|${ipKeyValue(by.ip)}`), windows: ATTEMPT_LIMITS.loginAccountIp, message });
-  rules.push({ key: hashed("login-account", by.account), windows: ATTEMPT_LIMITS.loginAccount, message });
+  rules.push(loginAccountRule(by.account));
   return rules;
 }
+
+/** 계정 전체 로그인 제한. 이것에 걸린 계정은 이메일 인증번호로 새 기기를 등록하고 로그인할 수 있다 (src/auth.ts) */
+export const loginAccountRule = (account: string): RateRule => ({
+  key: hashed("login-account", account),
+  windows: ATTEMPT_LIMITS.loginAccount,
+  message: (ms) => waitMessage(ms, "로그인 시도가 너무 많습니다."),
+});
+
+/** 계정 보호 중에 인증번호를 확인하기 전에 계정마다 적용할 제한 */
+export const loginCodeAccountRule = (account: string): RateRule => ({
+  key: hashed("login-code-account", account),
+  windows: ATTEMPT_LIMITS.loginCodeAccount,
+  message: (ms) => waitMessage(ms, "로그인 시도가 너무 많습니다."),
+});
+
+/** 계정 보호 중에 인증번호를 확인한 뒤 비밀번호를 볼 때 적용할 제한 */
+export const loginByCodeRules = (account: string): RateRule[] => [
+  { key: hashed("login-by-code", account), windows: ATTEMPT_LIMITS.loginByCode, message: (ms) => waitMessage(ms, "로그인 시도가 너무 많습니다.") },
+];
+
+/** 메일 제한 가운데 서비스 전체에 걸리는 것만. 누구에게 보내는지와 상관없으므로 요청한 화면에 바로 알려도 된다 */
+export const serviceMailRules = (realMail: boolean): RateRule[] =>
+  [MAIL_PAUSE_RULE, ...mailRules({ ip: null, realMail }), ...mailFailureRules({ ip: null, email: "", realMail })].filter((r) => r.key.startsWith("mail:"));
+
+/** 새 기기 로그인 인증번호 요청 한 번에 적용할 제한. 메일을 보냈는지와 상관없이 세므로 인증 메일의 IP 제한(MAIL_LIMITS.ip) 대신 쓴다 */
+export function loginCodeRules(by: Requester): RateRule[] {
+  return countsIp(by) ? [{ key: hashed("login-code-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.loginCodeIp, message: waitMessage }] : [];
+}
+
+/** 새 기기 로그인 인증번호를 새로 보낼 때 계정마다 적용할 제한. 걸려도 요청한 화면에는 알리지 않는다 */
+export const loginCodeMailRule = (email: string): RateRule => ({
+  key: hashed("login-code-mail", email.toLowerCase()),
+  windows: ATTEMPT_LIMITS.loginCodeMail,
+  message: waitMessage,
+});
 
 /** 현재 비밀번호 확인 한 번에 적용할 제한 */
 export function currentPasswordRules(userId: string): RateRule[] {
@@ -201,7 +244,7 @@ async function limitedBy(client: HitClient, { key, windows, message }: RateRule,
 
 /**
  * 제한을 모두 확인하고, 통과하면 이번 요청을 기록해 그 기록의 id를 돌려준다 (발송이 실패하면 refundRateLimit으로 지운다).
- * 걸리면 기록하지 않고 안내 문구를 돌려준다 (거절된 요청까지 세면 계속 누르는 동안 영영 풀리지 않는다).
+ * 걸리면 기록하지 않고 안내 문구와 걸린 제한의 key를 돌려준다 (거절된 요청까지 세면 계속 누르는 동안 영영 풀리지 않는다).
  * 확인과 기록을 DB 함수(take_rate_limit) 호출 한 번으로 끝내 DB 왕복이 한 번이고, 트랜잭션 밖에서 불러도 된다.
  * 함수가 key별 잠금을 트랜잭션이 끝날 때까지(밖에서 부르면 호출이 끝날 때까지) 쥐므로 여러 인스턴스의 동시 요청도 정확히 센다.
  * 잠금은 항상 rules 순서(IP → 사용자 → 전체)로 잡아 서로 물리지 않고, IP에서 걸린 요청은 전체 잠금까지 가지 않는다.
@@ -210,12 +253,12 @@ export async function takeRateLimit(
   client: Pick<Prisma.TransactionClient, "$queryRaw">,
   rules: RateRule[],
   now?: Date,
-): Promise<{ limited: string } | { limited: null; hitIds: string[] }> {
+): Promise<{ limited: string; ruleKey: string } | { limited: null; hitIds: string[] }> {
   const hits = rules.map(({ key, windows }) => ({ id: randomUUID(), key, windows }));
   // now를 넘기지 않으면 함수가 잠금을 기다린 뒤의 시각을 쓴다
   const [blocked] = await client.$queryRaw<{ rule_index: number; wait_ms: number }[]>`
     SELECT rule_index, wait_ms FROM take_rate_limit(${JSON.stringify(hits)}::text::jsonb, ${now?.toISOString() ?? null}::text::timestamp)`;
-  if (blocked) return { limited: rules[blocked.rule_index].message(blocked.wait_ms) };
+  if (blocked) return { limited: rules[blocked.rule_index].message(blocked.wait_ms), ruleKey: rules[blocked.rule_index].key };
   return { limited: null, hitIds: hits.map((h) => h.id) };
 }
 
