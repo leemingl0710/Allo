@@ -6,6 +6,7 @@ import type { Prisma, VerificationPurpose } from "@prisma/client";
 import { db } from "@/lib/db";
 import { MailAccountError, MailUncertainError, mailConfigured, sendMail, sendsRealMail, verificationMail } from "@/lib/email";
 import { errorLabel } from "@/lib/error-label";
+import { hashSecret } from "@/lib/signed-out";
 import {
   checkFailureLimit,
   clientIp,
@@ -28,7 +29,7 @@ export class VerificationError extends Error {}
 
 function hashCode(email: string, code: string) {
   return createHash("sha256")
-    .update(`${email.toLowerCase()}:${code}:${process.env.AUTH_SECRET ?? ""}`)
+    .update(`${email.toLowerCase()}:${code}:${hashSecret()}`)
     .digest("hex");
 }
 

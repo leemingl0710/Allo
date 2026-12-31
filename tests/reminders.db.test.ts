@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { startOfAppDay } from "@/lib/dates";
+import { currentPasswordRules } from "@/lib/rate-limit";
 
 /**
  * 오전 9시 실행 뒤에 받을 사람이 바뀐 할 일도 그날 다시 알리는지 실제 DB에서 확인한다.
@@ -21,6 +22,7 @@ vi.mock("@/auth", async () => {
 });
 
 const P = "rdt_p";
+const USERS = ["owner", "editor", "viewer", "gone", "guest"];
 
 describe.skipIf(!url)("9시 이후 받을 사람이 바뀐 할 일 (DB)", () => {
   let db: PrismaClient;
@@ -29,7 +31,12 @@ describe.skipIf(!url)("9시 이후 받을 사람이 바뀐 할 일 (DB)", () => 
   let saveTodoReminders: typeof import("@/lib/reminders").saveTodoReminders;
   const at = (hour: number) => new Date(startOfAppDay(new Date("2026-12-30T03:00:00Z")).getTime() + hour * 3_600_000);
 
-  const clean = () => db.user.deleteMany({ where: { id: { startsWith: "rdt_" } } });
+  const clean = async () => {
+    await db.user.deleteMany({ where: { id: { startsWith: "rdt_" } } });
+    // after()를 돌리지 않아 비밀번호 확인 기록이 남는다. 되풀이해 돌려도 쌓이지 않게 여기서 지운다
+    const keys = USERS.flatMap((n) => currentPasswordRules(`rdt_${n}`).map((r) => r.key));
+    await db.rateLimitHit.deleteMany({ where: { key: { in: keys } } });
+  };
 
   beforeAll(async () => {
     db = new PrismaClient({ datasourceUrl: url });
@@ -51,7 +58,7 @@ describe.skipIf(!url)("9시 이후 받을 사람이 바뀐 할 일 (DB)", () => 
     await db.reminderRun.deleteMany();
     const passwordHash = await bcrypt.hash("pw", 4);
     await db.user.createMany({
-      data: ["owner", "editor", "viewer", "gone", "guest"].map((n) => ({ id: `rdt_${n}`, email: `rdt_${n}@test.local`, name: n, passwordHash })),
+      data: USERS.map((n) => ({ id: `rdt_${n}`, email: `rdt_${n}@test.local`, name: n, passwordHash })),
     });
     await db.project.create({ data: { id: P, name: P, ownerId: "rdt_owner" } });
     await db.projectMember.createMany({

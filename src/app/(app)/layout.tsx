@@ -16,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 pl-14 md:px-6">
           <SearchBox />
-          <HeaderActions user={{ name: user.name, email: user.email }} unread={unread} projects={projects} />
+          <HeaderActions user={{ id: user.id, name: user.name, email: user.email }} unread={unread} projects={projects} />
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-6xl px-4 py-5 md:px-6 md:py-6">{children}</div>

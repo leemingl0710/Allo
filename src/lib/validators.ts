@@ -10,9 +10,7 @@ export const loginSchema = z.object({
   password: z.string().min(1, "비밀번호를 입력하세요."),
 });
 
-export const passwordSchema = z.string().min(8, "비밀번호는 8자 이상이어야 합니다.").max(100);
-
-/** 가입용 비밀번호. 규칙은 가입 화면과 함께 쓰는 password.ts에 있다 */
+/** 새로 정하는 비밀번호(가입 · 변경). 규칙은 가입 화면과 함께 쓰는 password.ts에 있다 */
 export const signupPasswordSchema = z.string().refine(isSignupPassword, SIGNUP_PASSWORD_MESSAGE);
 
 export const usernameSchema = z
@@ -52,11 +50,12 @@ export const profileSchema = z.object({
   email: emailSchema,
   /** 이메일을 바꿀 때만 필요 */
   code: z.string().trim().optional(),
+  currentPassword: z.string().optional(),
 });
 
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "현재 비밀번호를 입력하세요."),
-  newPassword: passwordSchema,
+  newPassword: signupPasswordSchema,
 });
 
 const optionalId = z

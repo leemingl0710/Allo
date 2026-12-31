@@ -19,6 +19,8 @@ model User {
   name            String
   /// 이메일 인증 완료 시각 (가입·이메일 변경 시 인증번호 확인)
   emailVerifiedAt DateTime?
+  /// 비밀번호를 바꾸거나 모든 기기에서 로그아웃하면 올라간다. 세션에 적힌 번호와 다르면 끝난 세션이다 (src/auth.ts)
+  sessionVersion  Int       @default(0)
   /// 소속 회사. 없으면 개인 계정 (연차는 본인이 직접 관리). 한 사람은 한 회사에만 속한다
   companyId       String?
   /// 소속 회사의 관리자: 연차 기준 · 회사 공유일 · 구성원 · 초대를 관리한다
@@ -331,10 +333,10 @@ model EmailVerification {
   @@index([email, purpose])
 }
 
-/// 요청 제한 기록: 인증 메일을 요청할 때마다 key별로 한 줄. 하루 지난 기록은 요청 때 지운다 (src/lib/rate-limit.ts)
+/// 요청 제한 기록: 인증 메일 요청 · 비밀번호 확인 등 제한하는 요청마다 key별로 한 줄. 하루 지난 기록은 요청 때 지운다 (src/lib/rate-limit.ts)
 model RateLimitHit {
   id        String   @id @default(cuid())
-  /// "ip:해시" / "user:해시" / "mail:total" / 발송 실패("fail-…", "mail:fail-total") / 발송 멈춤("mail:pause")
+  /// "<종류>:해시" / "mail:total" / 발송 실패("fail-…", "mail:fail-total") / 발송 멈춤("mail:pause")
   key       String
   createdAt DateTime @default(now())
 

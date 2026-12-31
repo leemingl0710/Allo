@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 /**
  * 인증 메일 요청 제한이 실제 DB의 잠금·트랜잭션에서도 맞는지 확인한다 (메일은 보내지 않는다).
- * 요청 제한 기록을 모두 지우므로 TEST_DATABASE_URL을 직접 준 때만, 그리고 로컬 DB에서만 돈다.
+ * 메일 요청 제한 기록을 모두 지우므로 TEST_DATABASE_URL을 직접 준 때만, 그리고 로컬 DB에서만 돈다.
  *   TEST_DATABASE_URL=postgresql://allo:allo@localhost:5433/<DB> npx vitest run tests/verification.db.test.ts
  */
 const url = process.env.TEST_DATABASE_URL;
@@ -34,8 +34,11 @@ describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
     ({ issueCode, deleteExpiredVerifications } = await import("@/lib/verification"));
     email = await import("@/lib/email");
   });
+  // 다른 DB 테스트 파일과 동시에 돌므로 메일 제한의 기록만 지우고 센다
+  const failures = { key: { contains: "fail-" } };
+  const requests = { OR: ["ip:", "user:", "mail:"].map((kind) => ({ key: { startsWith: kind } })), NOT: failures };
   const clean = async () => {
-    await db.rateLimitHit.deleteMany();
+    await db.rateLimitHit.deleteMany({ where: { OR: [requests, failures] } });
     await db.emailVerification.deleteMany({ where: { email: { endsWith: "@vdt.test" } } });
   };
   beforeEach(async () => {
@@ -67,8 +70,8 @@ describe.skipIf(!url)("인증 메일 요청 제한 (DB)", () => {
     expect(await burst("a", 70)).toBe(60);
     expect(await total()).toBe(60);
     await flush();
-    expect(await db.rateLimitHit.count({ where: { key: { not: { contains: "fail-" } } } })).toBe(0);
-    expect(await db.rateLimitHit.count({ where: { key: { contains: "fail-" } } })).toBe(180);
+    expect(await db.rateLimitHit.count({ where: requests })).toBe(0);
+    expect(await db.rateLimitHit.count({ where: failures })).toBe(180);
     vi.mocked(email.sendMail).mockResolvedValue(undefined);
     expect(await burst("b", 5)).toBe(5);
     await flush();

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import type { Prisma } from "@prisma/client";
+import { hashSecret } from "@/lib/signed-out";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -29,6 +30,24 @@ export const MAIL_FAILURE_LIMITS = {
   email: [{ ms: 10 * MIN, max: 10 }],
   /** 서비스 전체 (한 시간에 600번꼴). 장애가 끝난 뒤 모두가 오래 막히지 않게 넉넉히, 짧은 창으로만 둔다 */
   total: [{ ms: 10 * MIN, max: 100 }],
+} satisfies Record<string, Window[]>;
+
+/**
+ * 비밀번호 확인 · 아이디 중복 확인 제한. 비밀번호는 틀린 횟수만 센다 (맞으면 기록을 지운다).
+ * 로그인은 한 곳(IP)에서 한 계정에 시도하는 횟수를 가장 좁게 잡고, 계정 전체는 다른 곳에서 쌓인 실패로
+ * 주인이 막히지 않게 더 넉넉히, 한 시간 안에 풀리는 창으로 둔다. IP 전체도 한 사무실이 함께 쓸 수 있어 넉넉히 둔다.
+ * 그 계정으로 로그인한 적 있는 기기는 이 셋 대신 기기별로만 센다 (src/lib/known-device.ts).
+ */
+export const ATTEMPT_LIMITS = {
+  loginIp: [{ ms: 10 * MIN, max: 30 }, { ms: DAY, max: 200 }],
+  loginAccountIp: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
+  loginAccount: [{ ms: HOUR, max: 50 }],
+  /** 기기 하나에서 한 계정. IP 제한이 함께 걸리지 않으므로 loginAccountIp만큼 좁게 둔다 */
+  loginDevice: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
+  /** 로그인한 사용자의 현재 비밀번호 확인 (비밀번호 변경 · 탈퇴 등을 합쳐서) */
+  currentPassword: [{ ms: 10 * MIN, max: 10 }, { ms: HOUR, max: 20 }],
+  /** 가입 화면의 아이디 중복 확인 */
+  usernameIp: [{ ms: 10 * MIN, max: 30 }, { ms: DAY, max: 200 }],
 } satisfies Record<string, Window[]>;
 
 /** 프로젝트 초대 요청 제한 (보내는 사람 기준, 실패한 요청도 센다). 새 팀을 한꺼번에 초대할 수 있게 넉넉히 둔다 */
@@ -79,7 +98,7 @@ const isLoopback = (ip: string) => ip === "::1" || ip.startsWith("127.");
 
 /** IP와 사용자 id, 이메일 주소를 그대로 남기지 않는다 */
 const hashed = (kind: string, value: string) =>
-  `${kind}:${createHash("sha256").update(`${kind}:${value}:${process.env.AUTH_SECRET ?? ""}`).digest("hex").slice(0, 32)}`;
+  `${kind}:${createHash("sha256").update(`${kind}:${value}:${hashSecret()}`).digest("hex").slice(0, 32)}`;
 
 type Requester = { ip: string | null; userId?: string; realMail: boolean };
 
@@ -101,6 +120,11 @@ export function mailRules(by: Requester): RateRule[] {
   return rules;
 }
 
+/** 제한 없이 꼭 보내는 메일도 전체 발송량에는 센다 */
+export async function countTotalMail(client: HitClient) {
+  await client.rateLimitHit.createMany({ data: [{ key: "mail:total" }] });
+}
+
 /** 인증 메일 요청 하나에 적용할 발송 실패 제한. IP를 세지 않는 경우는 mailRules와 같다 */
 export function mailFailureRules(by: Requester & { email: string }): RateRule[] {
   const { ip, userId, email, realMail } = by;
@@ -112,6 +136,31 @@ export function mailFailureRules(by: Requester & { email: string }): RateRule[] 
   return rules;
 }
 
+/**
+ * 로그인 한 번에 적용할 제한. account는 사용자 id, 없는 계정이면 입력한 아이디·이메일.
+ * deviceId는 그 계정으로 로그인한 적 있는 기기일 때만 넘긴다: 같은 IP나 다른 곳에서 쌓인 실패와 상관없이 그 기기의 횟수로만 센다.
+ */
+export function loginRules(by: Requester & { account: string; deviceId?: string }): RateRule[] {
+  const message = (ms: number) => waitMessage(ms, "로그인 시도가 너무 많습니다.");
+  if (by.deviceId) return [{ key: hashed("login-device", `${by.account}|${by.deviceId}`), windows: ATTEMPT_LIMITS.loginDevice, message }];
+  const rules: RateRule[] = [];
+  if (countsIp(by)) rules.push({ key: hashed("login-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.loginIp, message });
+  rules.push({ key: hashed("login-account-ip", `${by.account}|${ipKeyValue(by.ip)}`), windows: ATTEMPT_LIMITS.loginAccountIp, message });
+  rules.push({ key: hashed("login-account", by.account), windows: ATTEMPT_LIMITS.loginAccount, message });
+  return rules;
+}
+
+/** 현재 비밀번호 확인 한 번에 적용할 제한 */
+export function currentPasswordRules(userId: string): RateRule[] {
+  const message = (ms: number) => waitMessage(ms, "비밀번호를 여러 번 잘못 입력했습니다.");
+  return [{ key: hashed("password", userId), windows: ATTEMPT_LIMITS.currentPassword, message }];
+}
+
+/** 아이디 중복 확인 한 번에 적용할 제한 */
+export function usernameRules(by: Requester): RateRule[] {
+  return countsIp(by) ? [{ key: hashed("username-ip", ipKeyValue(by.ip)), windows: ATTEMPT_LIMITS.usernameIp, message: waitMessage }] : [];
+}
+
 /** 프로젝트 초대 요청 하나에 적용할 제한 */
 export const inviteRules = (userId: string): RateRule[] => [{ key: hashed("invite", userId), windows: INVITE_LIMITS, message: waitMessage }];
 
@@ -120,9 +169,9 @@ export const testPushRules = (userId: string): RateRule[] => [
   { key: hashed("test-push", userId), windows: TEST_PUSH_LIMIT, message: waitMessage },
 ];
 
-export function waitMessage(waitMs: number) {
+export function waitMessage(waitMs: number, reason = "요청이 너무 많습니다.") {
   const min = Math.max(1, Math.ceil(waitMs / MIN));
-  return `요청이 너무 많습니다. ${min < 60 ? `${min}분` : `${Math.ceil(min / 60)}시간`} 후에 다시 시도해 주세요.`;
+  return `${reason} ${min < 60 ? `${min}분` : `${Math.ceil(min / 60)}시간`} 후에 다시 시도해 주세요.`;
 }
 
 /** 지금 요청하려면 더 기다려야 하는 시간(ms). 0이면 바로 가능. hits는 최근 것부터 */
@@ -148,23 +197,21 @@ async function limitedBy(client: HitClient, { key, windows, message }: RateRule,
 /**
  * 제한을 모두 확인하고, 통과하면 이번 요청을 기록해 그 기록의 id를 돌려준다 (발송이 실패하면 refundRateLimit으로 지운다).
  * 걸리면 기록하지 않고 안내 문구를 돌려준다 (거절된 요청까지 세면 계속 누르는 동안 영영 풀리지 않는다).
- * key별 잠금을 트랜잭션이 끝날 때까지 쥐므로 여러 인스턴스의 동시 요청도 정확히 센다.
+ * 확인과 기록을 DB 함수(take_rate_limit) 호출 한 번으로 끝내 DB 왕복이 한 번이고, 트랜잭션 밖에서 불러도 된다.
+ * 함수가 key별 잠금을 트랜잭션이 끝날 때까지(밖에서 부르면 호출이 끝날 때까지) 쥐므로 여러 인스턴스의 동시 요청도 정확히 센다.
  * 잠금은 항상 rules 순서(IP → 사용자 → 전체)로 잡아 서로 물리지 않고, IP에서 걸린 요청은 전체 잠금까지 가지 않는다.
  */
 export async function takeRateLimit(
-  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "rateLimitHit">,
+  client: Pick<Prisma.TransactionClient, "$queryRaw">,
   rules: RateRule[],
   now?: Date,
 ): Promise<{ limited: string } | { limited: null; hitIds: string[] }> {
-  for (const rule of rules) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`rate:${rule.key}`}))`;
-    const limited = await limitedBy(tx, rule, now ?? new Date()); // 잠금을 기다린 뒤의 시각
-    if (limited) return { limited };
-  }
-  const createdAt = now ?? new Date();
-  const data = rules.map(({ key }) => ({ id: randomUUID(), key, createdAt }));
-  await tx.rateLimitHit.createMany({ data });
-  return { limited: null, hitIds: data.map((h) => h.id) };
+  const hits = rules.map(({ key, windows }) => ({ id: randomUUID(), key, windows }));
+  // now를 넘기지 않으면 함수가 잠금을 기다린 뒤의 시각을 쓴다
+  const [blocked] = await client.$queryRaw<{ rule_index: number; wait_ms: number }[]>`
+    SELECT rule_index, wait_ms FROM take_rate_limit(${JSON.stringify(hits)}::text::jsonb, ${now?.toISOString() ?? null}::text::timestamp)`;
+  if (blocked) return { limited: rules[blocked.rule_index].message(blocked.wait_ms) };
+  return { limited: null, hitIds: hits.map((h) => h.id) };
 }
 
 /**

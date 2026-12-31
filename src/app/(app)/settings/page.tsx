@@ -16,7 +16,7 @@ import {
   MyHireDateForm,
 } from "@/components/settings/company-forms";
 import { Card, PageHeader } from "@/components/ui";
-import { PasswordForm, ProfileForm, WithdrawForm } from "@/components/settings/settings-forms";
+import { LogoutAllForm, PasswordForm, ProfileForm, WithdrawForm } from "@/components/settings/settings-forms";
 import { PushToggle } from "@/components/notifications/push-toggle";
 import { ScrollToHash } from "@/components/scroll-to-hash";
 
@@ -52,7 +52,11 @@ export default async function SettingsPage() {
       </Card>
       <Card className="p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold">비밀번호</h2>
-        <PasswordForm />
+        <PasswordForm userId={user.id} />
+      </Card>
+      <Card className="p-4 sm:p-5">
+        <h2 className="mb-4 text-sm font-semibold">로그인한 기기</h2>
+        <LogoutAllForm userId={user.id} />
       </Card>
       <Card className="p-4 sm:p-5">
         <h2 className="mb-4 text-sm font-semibold">브라우저 푸시 알림</h2>
@@ -150,7 +154,7 @@ export default async function SettingsPage() {
         </section>
       )}
 
-      <WithdrawForm shared={shared} />
+      <WithdrawForm userId={user.id} shared={shared} />
       <ScrollToHash />
     </div>
   );

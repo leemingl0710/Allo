@@ -2,12 +2,15 @@
 
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
-import { requireUser, signOut } from "@/auth";
+import { after } from "next/server";
+import { reissueSession, rememberDevice, requireUser, signOut } from "@/auth";
 import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { changePasswordSchema, emailSchema, profileSchema } from "@/lib/validators";
+import { notifyEmailChanged } from "@/lib/email-changed";
 import { checkCode, consumeCode, issueCode, sendStatus } from "@/lib/verification";
 import { isWriteConflict, run, UserError } from "../action-utils";
+import { verifyCurrentPassword } from "../attempts";
 import { leaveCompanyBlock } from "@/lib/company";
 import { markDueTodosChanged } from "@/lib/reminders";
 import { getOwnedSharedProjects } from "../queries";
@@ -36,13 +39,15 @@ export async function emailChangeCodeStatus(id: string) {
 export async function updateProfile(input: unknown) {
   return run(async () => {
     const user = await requireUser();
-    const { name, email, code } = profileSchema.parse(input);
+    const { name, email, code, currentPassword } = profileSchema.parse(input);
     if (email === user.email) {
       await db.user.update({ where: { id: user.id }, data: { name } });
     } else {
-      // 이메일 변경은 새 주소로 받은 인증번호가 있어야 한다
+      // 이메일 변경은 현재 비밀번호와 새 주소로 받은 인증번호가 있어야 한다
       if (await db.user.findUnique({ where: { email } })) throw new UserError("이미 사용 중인 이메일입니다.");
       if (!code) throw new UserError("새 이메일로 받은 인증번호를 입력하세요.");
+      if (!currentPassword) throw new UserError("현재 비밀번호를 입력하세요.");
+      await verifyCurrentPassword(user.id, currentPassword, "현재 비밀번호가 올바르지 않습니다.");
       const verificationId = await checkCode(email, "CHANGE_EMAIL", code, user.id);
       try {
         await db.$transaction(async (tx) => {
@@ -54,6 +59,7 @@ export async function updateProfile(input: unknown) {
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new UserError("이미 사용 중인 이메일입니다.");
         throw e;
       }
+      after(() => notifyEmailChanged(user.email, email));
     }
     revalidatePath("/", "layout");
   });
@@ -63,10 +69,34 @@ export async function changePassword(input: unknown) {
   return run(async () => {
     const user = await requireUser();
     const { currentPassword, newPassword } = changePasswordSchema.parse(input);
-    const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
-    if (!(await bcrypt.compare(currentPassword, u.passwordHash))) throw new UserError("현재 비밀번호가 올바르지 않습니다.");
-    await db.user.update({ where: { id: user.id }, data: { passwordHash: await bcrypt.hash(newPassword, 10) } });
+    await verifyCurrentPassword(user.id, currentPassword, "현재 비밀번호가 올바르지 않습니다.");
+    // 다른 기기의 세션과 푸시 연결은 끝내고, 이 기기는 새 세션으로 이어 쓴다 (푸시는 화면이 syncPush로 다시 연결한다)
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    const [{ sessionVersion }] = await db.$transaction([
+      db.user.update({
+        where: { id: user.id },
+        data: { passwordHash, sessionVersion: { increment: 1 } },
+        select: { sessionVersion: true },
+      }),
+      db.pushSubscription.deleteMany({ where: { userId: user.id } }),
+    ]);
+    await reissueSession(sessionVersion);
+    await rememberDevice({ id: user.id, sessionVersion });
   });
+}
+
+/** 이 기기를 포함해 모든 기기에서 로그아웃. 푸시 연결도 끊고, 다시 로그인한 기기는 PushSync가 다시 연결한다 */
+export async function logoutAllDevices() {
+  const res = await run(async () => {
+    const user = await requireUser();
+    await db.$transaction([
+      db.user.update({ where: { id: user.id }, data: { sessionVersion: { increment: 1 } } }),
+      db.pushSubscription.deleteMany({ where: { userId: user.id } }),
+    ]);
+  });
+  if (!res.ok) return res;
+  await signOut({ redirectTo: "/login" });
+  return res;
 }
 
 const withdrawSchema = z.object({
@@ -79,8 +109,7 @@ export async function deleteAccount(input: unknown) {
   const res = await run(async () => {
     const user = await requireUser();
     const { password, decisions } = withdrawSchema.parse(input);
-    const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
-    if (!(await bcrypt.compare(password, u.passwordHash))) throw new UserError("비밀번호가 올바르지 않습니다.");
+    await verifyCurrentPassword(user.id, password, "비밀번호가 올바르지 않습니다.");
 
     const withdraw = () => db.$transaction(async (tx) => {
       // 이 사람의 자료가 동시에 추가되지 않게 잠근다: 이관한 뒤에 생긴 자료는 계정과 함께 지워진다

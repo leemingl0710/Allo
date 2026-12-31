@@ -15,7 +15,9 @@ export function toast(message: string, kind: Toast["kind"] = "ok") {
 }
 
 /** 서버 액션 결과를 받아 실패 시 토스트, 성공 여부 반환 */
-export function handleResult(res: { ok: boolean; error?: string }, okMessage?: string) {
+export function handleResult(res: { ok: boolean; error?: string } | undefined, okMessage?: string) {
+  // 로그인이 끝나 다른 화면으로 옮겨 가는 중이면 결과가 없다
+  if (!res) return false;
   if (!res.ok) toast(res.error ?? "오류가 발생했습니다.", "error");
   else if (okMessage) toast(okMessage);
   return res.ok;

@@ -12,6 +12,7 @@ import type { EventDialogState } from "@/components/event/event-dialog";
 import type { ProjectOption } from "@/components/event/types";
 import { toast } from "@/components/toast";
 import { EVENTS_CHANGED } from "@/lib/events-changed";
+import { endSession } from "@/lib/memo-drafts";
 import { arePagesStale, markPagesStale } from "@/lib/stale-pages";
 
 // 일정 창은 rrule까지 가져와 무겁다. 모든 화면에 뜨는 머리글이므로 첫 로딩에서 빼고 따로 불러온다
@@ -26,7 +27,7 @@ export function HeaderActions({
   unread,
   projects,
 }: {
-  user: { name: string; email: string };
+  user: { id: string; name: string; email: string };
   unread: number;
   projects: ProjectOption[];
 }) {
@@ -160,7 +161,7 @@ export function HeaderActions({
               action={async () => {
                 // 같은 브라우저를 다음에 쓰는 사람에게 이 계정의 푸시 알림이 가지 않게 한다
                 await unlinkPushOnLogout();
-                await logoutAction();
+                await endSession(user.id, logoutAction);
               }}
             >
               <button role="menuitem" className="flex h-9 w-full items-center gap-2.5 rounded-md px-3 text-left text-sm text-slate-700 transition-colors hover:bg-slate-100">
