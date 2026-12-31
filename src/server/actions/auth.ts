@@ -1,7 +1,7 @@
 "use server";
 
 import bcrypt from "bcryptjs";
-import { AuthError } from "next-auth";
+import { AuthError, CredentialsSignin } from "next-auth";
 import { headers } from "next/headers";
 import { LoginLimitedError, signIn, signOut } from "@/auth";
 import { db } from "@/lib/db";
@@ -119,7 +119,9 @@ export async function loginAction(_: FormState, form: FormData): Promise<FormSta
     });
   } catch (e) {
     if (e instanceof LoginLimitedError) return { error: e.notice };
-    if (e instanceof AuthError) return { error: "아이디(이메일) 또는 비밀번호가 올바르지 않습니다." };
+    if (e instanceof CredentialsSignin) return { error: "아이디(이메일) 또는 비밀번호가 올바르지 않습니다." };
+    // 확인하지 못한 경우(DB 오류, 횟수 제한 확인의 대기 시간 초과 등)는 틀렸다고 하지 않는다
+    if (e instanceof AuthError) return { error: "지금은 로그인을 처리할 수 없습니다. 잠시 후 다시 시도해 주세요." };
     throw e;
   }
 }
